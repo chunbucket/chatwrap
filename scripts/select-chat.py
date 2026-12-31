@@ -130,6 +130,7 @@ def write_selection(
     title: str = "",
     labels: str = "",
     denylist_lines=None,
+    anonymize_initials: bool = True,
 ):
     clean_title = re.sub(r"[\r\n\t]+", " ", (title or "").strip())[:48]
     clean_labels = ",".join(
@@ -146,6 +147,7 @@ def write_selection(
         "mode": "full_consented" if (mode == "full_consented" and consent) else "metadata_only",
         "consent": bool(mode == "full_consented" and consent),
         "export_media": bool(export_media),
+        "anonymize_initials": bool(anonymize_initials),
         "title": clean_title,
         "labels": clean_labels,
         "has_denylist": has_denylist,
@@ -311,48 +313,35 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
         </div>
 
         <div class="panel">
-          <div class="grid2">
-            <div class="field">
-              <label for="title-input">Wrapped Title (optional)</label>
-              <input id="title-input" type="text" name="title" maxlength="48" placeholder="e.g. SUMMER CREW">
-              <small>Generic nickname; chat display name is never copied.</small>
-            </div>
-            <div class="field">
-              <label for="labels-input">Participant Initials (optional)</label>
-              <input id="labels-input" type="text" name="labels" maxlength="64" placeholder="e.g. A, B, C">
-              <small>Blank auto-assigns A, B, C… (never phones/emails).</small>
-            </div>
-          </div>
-
-          <div class="field">
-            <label for="deny-input">Words / Companies / Names to Redact with ████ (optional)</label>
-            <input id="deny-input" type="text" name="denylist" maxlength="500" placeholder="comma-separated, saved locally to scratch/denylist.txt">
-          </div>
-
           <label class="chk-row">
             <input type="checkbox" name="export_media" value="yes" checked>
             <span>Include EXIF-stripped photos &amp; coarse 0.1° map pins</span>
           </label>
 
+          <label class="chk-row">
+            <input type="checkbox" name="anonymize_initials" value="yes" checked>
+            <span>Anonymize participants to initials (A, B, C…)</span>
+          </label>
+
           <label class="mode-card">
-            <input type="radio" name="mode" value="metadata_only" checked>
+            <input type="radio" name="mode" value="full_consented" checked>
             <span>
-              <strong>Metadata-Only (Strictest — Default)</strong><br>
+              <strong>Full Wrapped (Recommended — Stories, 2004 AIM Highlights, Core Principles &amp; Vault Links)</strong><br>
+              <small>Pre-redacts phones, emails, handles &amp; tokens locally into <code>scratch/redacted-excerpts.json</code>, then uses your coding agent (cloud or local model) to run full semantic analysis and detect employers/companies to redact with ████.</small>
+            </span>
+          </label>
+
+          <label class="consent-box" id="consent-box">
+            <input type="checkbox" name="consent" value="yes" id="consent-chk" required>
+            <span><strong>Confirm before building:</strong> My coding agent will read pre-redacted excerpts to write monthly stories, highlights, and principles. (If using a cloud-backed agent, excerpts may be sent to its remote model provider; switch to Metadata-Only or a local model to stay offline.)</span>
+          </label>
+
+          <label class="mode-card">
+            <input type="radio" name="mode" value="metadata_only">
+            <span>
+              <strong>Metadata-Only (Strictest — Stats, Map &amp; Photos Only)</strong><br>
               <small>Builds stats, 365-day waveform, leaderboard, EXIF-stripped photos &amp; coarse map locally. Zero message text ever enters agent context.</small>
             </span>
-          </label>
-
-          <label class="mode-card">
-            <input type="radio" name="mode" value="full_consented">
-            <span>
-              <strong>Full Wrapped (Stories, 2004 AIM Highlights, Core Principles &amp; Vault Links)</strong><br>
-              <small>Locally pre-redacts phones, emails, handles, tokens &amp; your redaction list into <code>scratch/redacted-excerpts.json</code>, then lets your coding agent draft the full wrapped.</small>
-            </span>
-          </label>
-
-          <label class="consent-box" id="consent-box" hidden>
-            <input type="checkbox" name="consent" value="yes" id="consent-chk">
-            <span><strong>Explicit consent required:</strong> I understand pre-redacted excerpts will be read by my coding agent to write monthly stories, highlights, and principles, and cloud-backed agents may transmit context to their remote model provider.</span>
           </label>
         </div>
 
@@ -565,6 +554,7 @@ def main(argv=None):
                 return
 
             export_media = (form.get("export_media") or [""])[0] == "yes"
+            anonymize_initials = (form.get("anonymize_initials") or ["yes"])[0] == "yes"
             title = (form.get("title") or [""])[0]
             labels = (form.get("labels") or [""])[0]
             raw_deny = (form.get("denylist") or [""])[0]
@@ -590,6 +580,7 @@ def main(argv=None):
                 title=title,
                 labels=labels,
                 denylist_lines=deny_lines,
+                anonymize_initials=anonymize_initials,
             )
             result["status"] = "selected"
             result["stateFile"] = state_label
