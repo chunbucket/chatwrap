@@ -1,0 +1,3114 @@
+import { WORLD_CAMERA } from './map-filters.js';
+import {
+  applyAnchoredZoom,
+  applyScreenPan,
+  clampCamera,
+  classifyWheelGesture,
+  clusterMapPhotos,
+  computePinClickAction,
+  fitCameraToPoints,
+  mapScalePx,
+  mercY,
+  projectPoint,
+  stepCameraAnimation,
+} from './map-gestures.js';
+
+const DEFAULT_PALETTE = ['#c84900', '#004eb8', '#6a24d6', '#137a46', '#b8254b', '#0e7488'];
+let COLORS = {};
+let MEMBER_IDS = [];
+let CHAT_TITLE = 'Group Chat';
+let WRAP_YEAR = 2026;
+const FONT_UI = 'Tahoma, "Trebuchet MS", sans-serif';
+const FONT_TITLE = '"Trebuchet MS", Tahoma, sans-serif';
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const FULL_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+const VIEW_ORDER = ['map', 'photos', 'vault', 'aim', 'principles'];
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function colorize(s) {
+  let out = esc(s).replace(/█+/g, m => `<span class="redacted-bar" aria-label="redacted">${m}</span>`);
+  if (!MEMBER_IDS.length) return out;
+  const pat = new RegExp(`(?<!-)\\b(${MEMBER_IDS.map(escapeRegExp).join('|')})(['’]s)?\\b(?!-factor)`, 'g');
+  return out.replace(pat, (m, ch, poss) => `<strong class="c-${esc(ch)}">${esc(ch)}${poss || ''}</strong>`);
+}
+
+function fmtNum(n) {
+  return Number(n || 0).toLocaleString('en-US');
+}
+
+function dayOfYear(iso) {
+  const d = new Date(iso + 'T12:00:00');
+  const start = new Date(`${WRAP_YEAR}-01-01T12:00:00`);
+  return Math.max(0, Math.min(365, Math.round((d - start) / 86400000)));
+}
+
+function injectMemberStyles(members) {
+  const styleEl = document.createElement('style');
+  styleEl.id = 'dynamic-member-styles';
+  styleEl.textContent = members.map(m => {
+    const id = String(m.id).replace(/[^a-zA-Z0-9_-]/g, '');
+    const col = m.color || '#004eb8';
+    return `
+      .c-${id} { color: ${col}; font-weight: 700; }
+      .lb-badge.${id}, .p-tile-who.${id} { background: ${col}; }
+      .lb-fill.${id} { background: linear-gradient(180deg, color-mix(in srgb, ${col} 62%, white) 0%, ${col} 60%, color-mix(in srgb, ${col} 78%, black) 100%); }
+      .aim-handle.${id} { color: ${col}; }
+    `;
+  }).join('\n');
+  document.head.appendChild(styleEl);
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h);
+}
+
+function startClock() {
+  const el = document.getElementById('xp-clock');
+  const tick = () => {
+    const d = new Date();
+    const h = d.getHours();
+    const m = String(d.getMinutes()).padStart(2, '0');
+    el.textContent = `${h % 12 || 12}:${m} ${h >= 12 ? 'PM' : 'AM'}`;
+  };
+  tick();
+  setInterval(tick, 15000);
+}
+
+async function boot() {
+  startClock();
+  const [data, landGeo] = await Promise.all([
+    fetch('data/wrapped-data.json').then(r => r.json()),
+    fetch('data/land.geojson').then(r => r.json()),
+  ]);
+
+  const daily = data.daily || [];
+  const meta = data.meta || {};
+  CHAT_TITLE = meta.title || 'Group Chat';
+  WRAP_YEAR = Number(meta.year || (daily[0]?.date ? daily[0].date.slice(0, 4) : 2026));
+  const inferredIds = Object.keys(daily[0] || {}).filter(k => k !== 'date' && k !== 'total');
+  const members = (Array.isArray(meta.members) && meta.members.length)
+    ? meta.members.map((m, i) => ({
+        id: String(m.id || m.label || `M${i + 1}`),
+        label: String(m.label || m.id || `M${i + 1}`),
+        color: m.color || DEFAULT_PALETTE[i % DEFAULT_PALETTE.length],
+      }))
+    : (inferredIds.length ? inferredIds : ['A', 'B', 'C']).map((id, i) => ({
+        id,
+        label: id,
+        color: DEFAULT_PALETTE[i % DEFAULT_PALETTE.length],
+      }));
+  MEMBER_IDS = members.map(m => m.id);
+  COLORS = Object.fromEntries(members.map(m => [m.id, m.color]));
+  injectMemberStyles(members);
+
+  const photos = (data.photos || []).map((p, i) => ({ ...p, idx: i, dayIdx: dayOfYear(p.date) }));
+  const landmarks = (data.landmarks || []).map(l => ({ ...l, dayIdx: dayOfYear(l.date) }));
+  const arcs = (data.travelArcs || []).map(a => ({ ...a, dayIdx: dayOfYear(a.date) }));
+  const peakMoments = data.peakMoments || [];
+  const principles = data.principles || [];
+
+  // Reversible time-only preview: underlying geotagged locations stay intact for
+  // time-window framing without rendering location-filter buttons.
+  let mapTimeScope = 'month'; // 'month' | 'ytd'
+  let lastFittedMonthKey = '';
+
+  // Hydrate dynamic chrome & member filter buttons from data.meta
+  const membersJoined = MEMBER_IDS.length > 1
+    ? `${MEMBER_IDS.slice(0, -1).join(', ')} & ${MEMBER_IDS[MEMBER_IDS.length - 1]}`
+    : (MEMBER_IDS[0] || '');
+  document.title = `${CHAT_TITLE} ${WRAP_YEAR} — Interactive Wrapped`;
+  const winTitleEl = document.getElementById('xp-window-title');
+  if (winTitleEl) winTitleEl.textContent = `${CHAT_TITLE} ${WRAP_YEAR} — Interactive Wrapped (${membersJoined})`;
+  const msgTapTotal = Number(data.totals?.messages || 0) + Number(data.totals?.tapbacks || 0);
+  const tbMsgEl = document.getElementById('tb-msg-count');
+  if (tbMsgEl) tbMsgEl.textContent = `${fmtNum(msgTapTotal)} msgs & tapbacks`;
+  const odoTapEl = document.getElementById('odo-tapbacks');
+  if (odoTapEl) odoTapEl.textContent = `(${fmtNum(msgTapTotal)} w/ tapbacks)`;
+  const trayMemEl = document.getElementById('xp-tray-members');
+  if (trayMemEl) trayMemEl.textContent = MEMBER_IDS.join(' · ');
+  const addrInit = document.getElementById('xp-addr-text');
+  if (addrInit) addrInit.textContent = `${CHAT_TITLE} ${WRAP_YEAR} \\ 01 Map & Timeline`;
+
+  document.getElementById('tb-photo-count').textContent = `${photos.length} photos`;
+  document.getElementById('tab-photos-lbl').textContent = `02 Photos (${photos.length})`;
+  document.getElementById('tb-photos-pill').textContent = `02 Photos (${photos.length})`;
+
+  const memberFilterHtml = `<button type="button" class="xp-btn on" data-who="all">All</button>` +
+    members.map(m => `<button type="button" class="xp-btn" data-who="${esc(m.id)}"><span class="c-${esc(m.id)}">${esc(m.label)}</span></button>`).join('');
+  const photoWhoEl = document.getElementById('photo-who-filters');
+  if (photoWhoEl) photoWhoEl.innerHTML = memberFilterHtml;
+  const vaultWhoEl = document.getElementById('vault-who');
+  if (vaultWhoEl) vaultWhoEl.innerHTML = memberFilterHtml;
+
+  // Cumulative message arrays (supports any 2-6+ members dynamically)
+  const cumTotal = [];
+  const cumBy = Object.fromEntries(MEMBER_IDS.map(id => [id, []]));
+  const runningBy = Object.fromEntries(MEMBER_IDS.map(id => [id, 0]));
+  let acc = 0;
+  for (const d of daily) {
+    acc += Number(d.total || 0);
+    cumTotal.push(acc);
+    for (const id of MEMBER_IDS) {
+      runningBy[id] += Number(d[id] || 0);
+      cumBy[id].push(runningBy[id]);
+    }
+  }
+  const maxDailyTotal = Math.max(20, ...daily.map(d => Number(d.total || 0)));
+
+  // Hydrate AIM Buddy List & chrome from actual totals
+  const aimWarnEl = document.getElementById('aim-warn-lbl');
+  if (aimWarnEl) aimWarnEl.textContent = `Warning Level: 0% · ${MEMBER_IDS.length} buddies online`;
+  const aimBuddyHead = document.getElementById('aim-buddy-head');
+  if (aimBuddyHead) aimBuddyHead.textContent = `Buddy List — ${CHAT_TITLE} (${MEMBER_IDS.length}/${MEMBER_IDS.length})`;
+  const aimBuddyList = document.getElementById('aim-buddy-list');
+  if (aimBuddyList) {
+    const sortedMems = [...MEMBER_IDS].sort((a, b) => (runningBy[b] || 0) - (runningBy[a] || 0));
+    aimBuddyList.innerHTML = sortedMems.map(id => `
+      <div><span class="b-dot"></span><strong class="c-${esc(id)}">${esc(id)}</strong> <span class="b-stat">${fmtNum(runningBy[id] || 0)} msgs</span></div>
+    `).join('');
+  }
+  const aimComposeBox = document.getElementById('aim-compose-box');
+  if (aimComposeBox) aimComposeBox.innerHTML = `Type message to ${esc(CHAT_TITLE)}...<span class="aim-cursor">|</span>`;
+
+  // Lazy image cache for MapQuest Polaroids (DO NOT eagerly preload 997 photos on boot!)
+  const imgCache = new Map();
+  const getImg = src => {
+    if (!src) return null;
+    if (!imgCache.has(src)) {
+      const im = new Image();
+      im.onload = () => scheduleMapDraw();
+      im.src = src;
+      imgCache.set(src, im);
+    }
+    return imgCache.get(src);
+  };
+  // Preload the 12 monthly breakdown hero photos
+  landmarks.forEach(l => { if (l.photo) getImg(l.photo); });
+
+  // App state (starts on January 2026 in sync across map, timeline & breakdown — zero autoplay!)
+  let activeView = 'map';
+  let activeLmIdx = 0;
+  let currentDay = landmarks[0] ? landmarks[0].dayIdx : 0;
+  let tourPlaying = false;
+  let photoFilterWho = 'all';
+  let photoDensity = 'medium';
+  let activeAimIdx = 0;
+  let mapHitPins = [];
+
+  const cam = { lon: 12, lat: 28, zoom: 1.05 };
+  const targetCam = { lon: 12, lat: 28, zoom: 1.05 };
+
+  // DOM refs
+  const addrEl = document.getElementById('xp-addr-text');
+  const mapStageWrap = document.getElementById('map-stage-wrap');
+  const mapCv = document.getElementById('map-canvas');
+  const mapCtx = mapCv.getContext('2d');
+  const mapBackBtn = document.getElementById('map-drill-back');
+  const mapAreaTray = document.getElementById('map-area-tray');
+  const mapTrayTitle = document.getElementById('map-tray-title');
+  const mapTraySub = document.getElementById('map-tray-sub');
+  const mapTrayStrip = document.getElementById('map-tray-strip');
+  const mapTrayBackBtn = document.getElementById('map-tray-back');
+  const mapTrayCloseBtn = document.getElementById('map-tray-close');
+  const waveCv = document.getElementById('wave-canvas');
+  const waveCtx = waveCv.getContext('2d');
+  const daySlider = document.getElementById('day-slider');
+  const odoTotal = document.getElementById('odo-total');
+  const odoPace = document.getElementById('odo-pace');
+  const mapDateBadge = document.getElementById('map-date-badge');
+  const lbBars = document.getElementById('lb-bars');
+  const summaryTxt = document.getElementById('month-summary-text');
+  const monthPills = document.getElementById('month-pills');
+  const tourBtn = document.getElementById('btn-tour');
+
+  // Unified Key Moments Slideshow DOM refs
+  const lmSlideHdr = document.getElementById('lm-slide-hdr');
+  const lmSlideMedia = document.getElementById('lm-slide-media');
+  const lmSlideCopy = document.getElementById('lm-slide-copy');
+  const lmSlideDots = document.getElementById('lm-slide-dots');
+
+  daySlider.max = String(daily.length - 1);
+  daySlider.value = String(currentDay);
+
+  // ── Single-Viewport Instant View Switcher ──────────────────────
+  function switchView(viewId) {
+    if (!VIEW_ORDER.includes(viewId)) return;
+    activeView = viewId;
+    document.querySelectorAll('.xp-view').forEach(v => {
+      const isMe = v.id === `view-${viewId}`;
+      v.classList.toggle('active', isMe);
+      if (isMe && addrEl) addrEl.textContent = `${CHAT_TITLE} ${WRAP_YEAR} \\ ${v.dataset.label}`;
+    });
+    document.querySelectorAll('.xp-tab').forEach(t => {
+      const on = t.dataset.view === viewId;
+      t.classList.toggle('on', on);
+      t.setAttribute('aria-selected', String(on));
+    });
+    document.querySelectorAll('.xp-tb-pill').forEach(p => {
+      p.classList.toggle('on', p.dataset.view === viewId);
+    });
+    if (viewId !== 'vault') {
+      stopVaultAutoScroll();
+    }
+    if (viewId === 'map') {
+      requestAnimationFrame(() => { syncMapSize(); drawWave(); });
+    } else if (viewId === 'photos') {
+      requestAnimationFrame(updateActiveRailMonth);
+    } else if (viewId === 'vault') {
+      void ensureVaultLoaded().then(() => requestAnimationFrame(syncAllGalleryMasonry));
+    }
+  }
+
+  document.querySelectorAll('[data-view]').forEach(el => {
+    el.addEventListener('click', () => switchView(el.dataset.view));
+  });
+  document.getElementById('btn-view-prev').addEventListener('click', () => {
+    const idx = (VIEW_ORDER.indexOf(activeView) - 1 + VIEW_ORDER.length) % VIEW_ORDER.length;
+    switchView(VIEW_ORDER[idx]);
+  });
+  document.getElementById('btn-view-next').addEventListener('click', () => {
+    const idx = (VIEW_ORDER.indexOf(activeView) + 1) % VIEW_ORDER.length;
+    switchView(VIEW_ORDER[idx]);
+  });
+
+  // ── Windows Picture & Fax Viewer Lightbox (+ Show on Map!) ─────
+  const viewerEl = document.getElementById('photo-viewer');
+  const viewerTitle = document.getElementById('viewer-title');
+  const viewerStage = document.getElementById('viewer-stage');
+  const viewerMeta = document.getElementById('viewer-meta');
+  const viewerCount = document.getElementById('viewer-count');
+  const viewerShowMap = document.getElementById('viewer-show-map');
+  let viewerIdx = 0;
+  let viewerScope = null;
+  let viewerCurrentPhoto = null;
+
+  function openViewer(idxOrObj, scopePhotos = null) {
+    viewerScope = Array.isArray(scopePhotos) && scopePhotos.length ? scopePhotos : null;
+    let ph = null;
+    if (viewerScope && typeof idxOrObj === 'number') {
+      const sIdx = viewerScope.findIndex(p => p.idx === idxOrObj);
+      viewerIdx = sIdx >= 0 ? sIdx : 0;
+      ph = viewerScope[viewerIdx];
+      viewerCount.textContent = `${viewerIdx + 1} / ${viewerScope.length}`;
+    } else if (typeof idxOrObj === 'number') {
+      viewerIdx = (idxOrObj + photos.length) % photos.length;
+      ph = photos[viewerIdx];
+      viewerCount.textContent = `${viewerIdx + 1} / ${photos.length}`;
+    } else {
+      const found = photos.findIndex(p => p.src === idxOrObj.src);
+      viewerIdx = found >= 0 ? found : 0;
+      ph = found >= 0 ? { ...photos[found], ...idxOrObj } : idxOrObj;
+      viewerCount.textContent = found >= 0 ? `${found + 1} / ${photos.length}` : 'attached photo';
+    }
+    viewerCurrentPhoto = ph;
+    viewerShowMap.hidden = !(ph && ph.date);
+    viewerTitle.textContent = `Windows Picture and Fax Viewer — ${ph.city || `${CHAT_TITLE} ${WRAP_YEAR}`} (${ph.date})`;
+    viewerStage.innerHTML = `<img src="${esc(ph.src)}" alt="${esc(ph.city || `${WRAP_YEAR} photo`)}">`;
+    const cap = ph.caption ? colorize(ph.caption) : `${esc(ph.city || String(WRAP_YEAR))} · geotagged photo`;
+    const whoId = ph.who || MEMBER_IDS[0] || 'A';
+    viewerMeta.innerHTML = `
+      <div style="display:flex;justify-content:space-between;gap:10px;margin-bottom:3px;">
+        <strong style="color:#003399;">${esc(ph.city || `${CHAT_TITLE} ${WRAP_YEAR}`)}</strong>
+        <span style="color:#4c5664;font-size:11px;">${esc(ph.date)} · sent by <strong class="c-${esc(whoId)}">${esc(whoId)}</strong></span>
+      </div>
+      <div>${cap}</div>
+    `;
+    viewerEl.hidden = false;
+  }
+  function closeViewer() { viewerEl.hidden = true; viewerScope = null; }
+
+  function stepViewer(delta) {
+    if (viewerScope && viewerScope.length) {
+      const next = (viewerIdx + delta + viewerScope.length) % viewerScope.length;
+      openViewer(viewerScope[next].idx, viewerScope);
+    } else {
+      openViewer(viewerIdx + delta);
+    }
+  }
+
+  document.getElementById('viewer-close').addEventListener('click', closeViewer);
+  viewerEl.addEventListener('click', e => { if (e.target === viewerEl) closeViewer(); });
+  document.getElementById('viewer-prev').addEventListener('click', () => stepViewer(-1));
+  document.getElementById('viewer-next').addEventListener('click', () => stepViewer(1));
+  viewerShowMap.addEventListener('click', () => {
+    const ph = viewerCurrentPhoto;
+    closeViewer();
+    if (!ph) return;
+    switchView('map');
+    stopTour();
+    setDay(dayOfYear(ph.date), false);
+    if (ph.lon != null && ph.lat != null) {
+      setTargetCamera({ lon: ph.lon, lat: ph.lat, zoom: 12.0 });
+    } else {
+      fitMapToSelectedTime();
+    }
+  });
+
+  // ── Responsive MapQuest Canvas Sizing ──────────────────────────
+  let mapCssW = 860, mapCssH = 480;
+  function syncMapSize() {
+    const rect = mapCv.getBoundingClientRect();
+    if (rect.width < 40 || rect.height < 40) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    mapCssW = rect.width;
+    mapCssH = rect.height;
+    const pw = Math.round(mapCssW * dpr);
+    const ph = Math.round(mapCssH * dpr);
+    if (mapCv.width !== pw || mapCv.height !== ph) {
+      mapCv.width = pw;
+      mapCv.height = ph;
+    }
+    mapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    scheduleMapDraw();
+  }
+  const ro = new ResizeObserver(() => { if (activeView === 'map') syncMapSize(); });
+  ro.observe(mapStageWrap);
+
+  // ── Month-by-Month Breakdown Renderer (Jan - Dec 2026) ─────────
+  function renderLandmarkSlideshow() {
+    const lm = landmarks[activeLmIdx];
+    if (!lm) return;
+    const moName = FULL_MONTHS[activeLmIdx] || lm.dateLabel || lm.date;
+    lmSlideHdr.textContent = `${moName} ${WRAP_YEAR}  ·  ${activeLmIdx + 1} / ${landmarks.length}`;
+
+    const phDate = lm.photoDate || lm.date;
+    const phCity = lm.photoCity || lm.city;
+    const phWho = lm.photoWho || MEMBER_IDS[0] || 'A';
+    if (lm.photo) {
+      lmSlideMedia.innerHTML = `
+        <img src="${esc(lm.photo)}" alt="${esc(moName)} photo from ${esc(phCity)}">
+        <span class="lm-slide-badge">${esc(phDate)} · ${esc(phCity)} · ${esc(phWho)}</span>
+        <span class="lm-slide-zoom">Click to enlarge</span>
+      `;
+      lmSlideMedia.setAttribute('role', 'button');
+      lmSlideMedia.setAttribute('tabindex', '0');
+      lmSlideMedia.setAttribute('aria-label', `Enlarge ${moName} ${WRAP_YEAR} photo from ${phCity}`);
+      const openMonthPhoto = () => {
+        openViewer({
+          src: lm.photo, date: phDate, city: phCity, who: phWho,
+          caption: lm.photoCaption ? `${lm.photoCaption} (${moName} ${WRAP_YEAR})` : `${moName} ${WRAP_YEAR} — ${lm.title}`,
+        });
+      };
+      lmSlideMedia.onclick = openMonthPhoto;
+      lmSlideMedia.onkeydown = e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMonthPhoto(); }
+      };
+    } else {
+      lmSlideMedia.innerHTML = `
+        <div class="lm-slide-empty" style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:12px;text-align:center;font-size:11px;color:#4d5970;background:#ece9d8;">
+          No mapped photo for ${esc(moName)}
+        </div>
+      `;
+      lmSlideMedia.removeAttribute('role');
+      lmSlideMedia.removeAttribute('tabindex');
+      lmSlideMedia.removeAttribute('aria-label');
+      lmSlideMedia.onclick = null;
+      lmSlideMedia.onkeydown = null;
+    }
+
+    const metaParts = [];
+    if (lm.msgCount) metaParts.push(`${fmtNum(lm.msgCount)} texts`);
+    const citiesLabel = Array.isArray(lm.cities) ? lm.cities.filter(Boolean).join(' · ') : (lm.cities || '');
+    if (citiesLabel) metaParts.push(citiesLabel);
+    else if (lm.city) metaParts.push(lm.city);
+
+    const cleanQuote = String(lm.quote || '').trim().replace(/^"|"$/g, '');
+    lmSlideCopy.innerHTML = `
+      <h3 class="lm-slide-title">${colorize(lm.title)}</h3>
+      <div class="lm-slide-meta">${esc(metaParts.join(' · '))}</div>
+      <p class="lm-slide-sub">${colorize(lm.subtitle)}</p>
+      ${cleanQuote ? `
+      <p class="lm-slide-quote">
+        “${colorize(cleanQuote)}”
+        ${lm.quoteWho ? `<span class="lm-slide-quote-attr">— <strong class="c-${esc(lm.quoteWho)}">${esc(lm.quoteWho)}</strong> (${esc(lm.quoteDate || lm.date)})</span>` : ''}
+      </p>` : ''}
+    `;
+    lmSlideCopy.scrollTop = 0;
+
+    lmSlideDots.querySelectorAll('.lm-dot-btn').forEach((btn, i) => {
+      const on = i === activeLmIdx;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+  }
+
+  function jumpToLandmark(idx) {
+    stopTour();
+    activeLmIdx = (idx + landmarks.length) % landmarks.length;
+    const lm = landmarks[activeLmIdx];
+    setDay(lm.dayIdx, true);
+    renderLandmarkSlideshow();
+  }
+
+  document.getElementById('lm-prev').addEventListener('click', () => jumpToLandmark(activeLmIdx - 1));
+  document.getElementById('lm-next').addEventListener('click', () => jumpToLandmark(activeLmIdx + 1));
+
+  lmSlideDots.innerHTML = landmarks.map((l, i) => {
+    const mIdx = Math.max(0, Math.min(11, parseInt(l.date.slice(5, 7), 10) - 1));
+    return `<button type="button" class="lm-dot-btn" data-idx="${i}" aria-pressed="false" title="${esc(FULL_MONTHS[mIdx])} ${WRAP_YEAR} — ${esc(l.title)}">${MONTHS[mIdx]}</button>`;
+  }).join('');
+  lmSlideDots.querySelectorAll('.lm-dot-btn').forEach(btn => {
+    btn.addEventListener('click', () => jumpToLandmark(Number(btn.dataset.idx)));
+  });
+
+  // ── Odometer, Leaderboard, Monthly Summary ─────────────────────
+  function updateTelemetry() {
+    const dIdx = Math.max(0, Math.min(daily.length - 1, Math.floor(currentDay)));
+    const d = daily[dIdx];
+    const tot = cumTotal[dIdx] || 0;
+    const avg = Math.round(tot / Math.max(1, dIdx + 1));
+    odoTotal.textContent = fmtNum(tot);
+    odoPace.textContent = `+${fmtNum(d.total)} ON ${d.date.slice(5)} · ${avg}/DAY`;
+    mapDateBadge.textContent = dIdx === daily.length - 1 ? `${d.date.replace(/-/g, '.')} · Full Year` : d.date.replace(/-/g, '.');
+
+    const rows = MEMBER_IDS.map(w => ({ who: w, val: (cumBy[w] && cumBy[w][dIdx]) || 0 })).sort((a, b) => b.val - a.val);
+    const maxV = Math.max(1, rows[0].val);
+    lbBars.innerHTML = rows.map((r, i) => {
+      const pct = Math.round((r.val / Math.max(1, tot)) * 100);
+      const wPct = Math.max(3, (r.val / maxV) * 100).toFixed(1);
+      return `
+        <div class="lb-row">
+          <span class="lb-rank">#${i + 1}</span>
+          <span class="lb-badge ${r.who}">${r.who}</span>
+          <div class="lb-track"><div class="lb-fill ${r.who}" style="width:${wPct}%"></div></div>
+          <span class="lb-num">${fmtNum(r.val)}</span>
+          <span class="lb-pct">${pct}%</span>
+        </div>
+      `;
+    }).join('');
+
+    const mIdx = Math.max(0, Math.min(11, parseInt(d.date.slice(5, 7), 10) - 1));
+    summaryTxt.innerHTML = colorize(data.monthlySummaries[mIdx] || '');
+    monthPills.querySelectorAll('button').forEach((b, i) => {
+      const on = i === mIdx;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+
+    if (mIdx < landmarks.length) {
+      activeLmIdx = mIdx;
+    }
+    renderLandmarkSlideshow();
+  }
+
+  // ── MapQuest Atlas Renderer ────────────────────────────────────
+  let animHandle = 0;
+  let lastMapFrameTs = 0;
+  let activeZoomAnchor = null;
+
+  function scheduleMapDraw() {
+    if (!animHandle) animHandle = requestAnimationFrame(renderMapFrame);
+  }
+  function setTargetCamera(pose, zoomAnchor = null) {
+    targetCam.lon = pose.lon; targetCam.lat = pose.lat; targetCam.zoom = pose.zoom;
+    clampCamera(targetCam);
+    activeZoomAnchor = zoomAnchor;
+    scheduleMapDraw();
+  }
+  function snapCamera(pose) {
+    cam.lon = pose.lon; cam.lat = pose.lat; cam.zoom = pose.zoom;
+    clampCamera(cam);
+    targetCam.lon = cam.lon; targetCam.lat = cam.lat; targetCam.zoom = cam.zoom;
+    activeZoomAnchor = null;
+    scheduleMapDraw();
+  }
+
+  function renderMapFrame(ts = performance.now()) {
+    animHandle = 0;
+    const dtMs = lastMapFrameTs ? (ts - lastMapFrameTs) : 16.67;
+    lastMapFrameTs = ts;
+    const W = mapCssW, H = mapCssH;
+    const ctx = mapCtx;
+
+    const animating = stepCameraAnimation(cam, targetCam, dtMs, W, H, activeZoomAnchor);
+    if (animating) {
+      animHandle = requestAnimationFrame(renderMapFrame);
+    } else {
+      activeZoomAnchor = null;
+      lastMapFrameTs = 0;
+    }
+
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.3, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.8);
+    bg.addColorStop(0, '#62c4fb'); bg.addColorStop(0.55, '#2b8ee0'); bg.addColorStop(1, '#145eb0');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+    const proj = (lon, lat) => projectPoint(cam, lon, lat, W, H);
+
+    // Adaptive graticule (30 deg world -> 5 deg regional -> 1 deg city focus) for honest scale feedback
+    ctx.save();
+    const gridStep = cam.zoom >= 13 ? 1 : cam.zoom >= 6 ? 5 : 30;
+    ctx.strokeStyle = gridStep === 1 ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.20)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash(gridStep === 1 ? [2, 5] : [4, 6]);
+    const minVisLon = Math.floor((cam.lon - 180 / Math.max(0.8, cam.zoom)) / gridStep) * gridStep;
+    const maxVisLon = Math.ceil((cam.lon + 180 / Math.max(0.8, cam.zoom)) / gridStep) * gridStep;
+    for (let lo = Math.max(-180, minVisLon); lo <= Math.min(180, maxVisLon); lo += gridStep) {
+      const [gx] = proj(lo, 0);
+      if (gx > 0 && gx < W) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
+    }
+    const minVisLat = Math.max(-55, Math.floor((cam.lat - 70 / Math.max(0.8, cam.zoom)) / gridStep) * gridStep);
+    const maxVisLat = Math.min(72, Math.ceil((cam.lat + 70 / Math.max(0.8, cam.zoom)) / gridStep) * gridStep);
+    for (let la = minVisLat; la <= maxVisLat; la += gridStep) {
+      const [, gy] = proj(cam.lon, la);
+      if (gy > 0 && gy < H) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // MapQuest continents
+    if (landGeo?.features) {
+      const landG = ctx.createLinearGradient(0, 0, 0, H);
+      landG.addColorStop(0, '#eef7df'); landG.addColorStop(0.55, '#e2f1cd'); landG.addColorStop(1, '#f4ebd0');
+      const traceAll = () => {
+        for (const feat of landGeo.features) {
+          const g = feat.geometry; if (!g) continue;
+          const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+          for (const poly of polys) {
+            const ring = poly[0];
+            if (!ring || ring.length < 3 || ring[0][1] < -60) continue;
+            ctx.beginPath();
+            for (let i = 0; i < ring.length; i++) {
+              const [x, y] = proj(ring[i][0], ring[i][1]);
+              if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            }
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+          }
+        }
+      };
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.fillStyle = 'transparent'; ctx.strokeStyle = 'rgba(140, 236, 255, 0.42)'; ctx.lineWidth = 7;
+      traceAll();
+      ctx.fillStyle = landG; ctx.strokeStyle = 'rgba(54, 118, 68, 0.85)'; ctx.lineWidth = 1.3;
+      traceAll();
+      ctx.restore();
+    }
+
+    const activeMoKey = getActiveMonthKey();
+    const visiblePhotos = getVisibleTimePhotos();
+
+    // Flight arcs (scoped to selected month or year-to-date)
+    for (const a of arcs) {
+      if (mapTimeScope === 'month') {
+        if (!a.date || !a.date.startsWith(activeMoKey)) continue;
+      } else if (a.dayIdx > currentDay) {
+        continue;
+      }
+      const fresh = mapTimeScope === 'month' || (currentDay - a.dayIdx) < 25;
+      const [x1, y1] = proj(a.lon1, a.lat1);
+      const [x2, y2] = proj(a.lon2, a.lat2);
+      const dist = Math.hypot(x2 - x1, y2 - y1);
+      if (dist < 6) continue;
+      const cx = (x1 + x2) * 0.5, cy = (y1 + y2) * 0.5 - Math.min(115, dist * 0.25);
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.globalAlpha = fresh ? 0.8 : 0.25; ctx.lineWidth = fresh ? 4.4 : 2.2;
+      ctx.stroke();
+      ctx.strokeStyle = COLORS[a.who] || '#0054e3'; ctx.globalAlpha = fresh ? 0.96 : 0.48; ctx.lineWidth = fresh ? 2.5 : 1.4;
+      if (!fresh) ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Dynamic screen-space clustering on coarse 0.1-deg spots (splits cleanly as user zooms in!)
+    const clusterRadius = W < 460 ? 58 : 74;
+    const clusters = clusterMapPhotos(visiblePhotos, cam, W, H, { radiusPx: clusterRadius });
+
+    // City / coarse-spot dots
+    if (mapTimeScope === 'month') {
+      for (const cl of clusters) {
+        if (cl.x < 12 || cl.x > W - 12 || cl.y < 12 || cl.y > H - 12) continue;
+        ctx.fillStyle = '#0f3664';
+        ctx.beginPath(); ctx.arc(cl.x, cl.y, 2.8, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.1; ctx.stroke();
+      }
+    } else {
+      for (const c of data.worldCities) {
+        if (dayOfYear(c.firstDate) > currentDay) continue;
+        const [x, y] = proj(c.lon, c.lat);
+        if (x < 12 || x > W - 12 || y < 12 || y > H - 12) continue;
+        ctx.fillStyle = '#0f3664';
+        ctx.beginPath(); ctx.arc(x, y, 2.8, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.1; ctx.stroke();
+      }
+    }
+
+    // Clickable Polaroid Pins & Stacked Cluster Cards (clicking drills into area instead of jumping to viewer)
+    mapHitPins = [];
+    const visibleClusters = clusters.filter(cl => cl.x >= -20 && cl.x <= W + 20 && cl.y >= -20 && cl.y <= H + 20).slice(0, 18);
+    const sz = W < 460 ? 44 : 58;
+    const boxes = [];
+    for (let i = 0; i < visibleClusters.length; i++) {
+      const cl = visibleClusters[i];
+      const ph = cl.latest;
+      const im = getImg(ph.src);
+      const px = cl.x, py = cl.y;
+      if (px < sz * 0.65 || px > W - sz * 0.65 || py < sz + 24 || py > H - 18) continue;
+      const fw = sz + 8, fh = sz + 20;
+      const fx = px - fw * 0.5, fy = py - fh - 9;
+      const b = { x1: fx - 3, y1: fy - 3, x2: fx + fw + 3, y2: fy + fh + 3 };
+      if (boxes.some(o => !(b.x2 < o.x1 || b.x1 > o.x2 || b.y2 < o.y1 || b.y1 > o.y2))) continue;
+      boxes.push(b);
+
+      ctx.save();
+      // Subtle coarse-area halo at deeper city zoom so approximate (~11 km) scale is visually honest
+      if (cam.zoom >= 10 && activeTrayClusterId && activeTrayClusterId === cl.id) {
+        const haloR = Math.max(12, Math.min(34, mapScalePx(cam.zoom, W, H) * (0.14 * Math.PI / 180)));
+        ctx.fillStyle = 'rgba(0, 84, 227, 0.14)';
+        ctx.strokeStyle = 'rgba(0, 84, 227, 0.48)';
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.arc(px, py, haloR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py - 10); ctx.stroke();
+      ctx.fillStyle = COLORS[ph.who] || '#0054e3';
+      ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4; ctx.stroke();
+
+      // Subtle stacked Polaroid silhouette behind multi-photo / multi-area groups
+      if (cl.isGroup) {
+        ctx.fillStyle = '#e7eef8';
+        ctx.strokeStyle = '#6f8fb0'; ctx.lineWidth = 1.1;
+        roundRect(ctx, fx + 3, fy - 3, fw, fh, 3);
+        ctx.fill(); ctx.stroke();
+      }
+
+      ctx.shadowColor = 'rgba(0,22,60,0.36)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
+      roundRect(ctx, fx, fy, fw, fh, 3);
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = (activeTrayClusterId && activeTrayClusterId === cl.id) ? '#0054e3' : '#6f8fb0';
+      ctx.lineWidth = (activeTrayClusterId && activeTrayClusterId === cl.id) ? 2.2 : 1.3;
+      ctx.stroke();
+
+      const ix = fx + 4, iy = fy + 4;
+      ctx.save(); ctx.beginPath(); ctx.rect(ix, iy, sz, sz); ctx.clip();
+      if (im && im.complete && im.naturalWidth > 0) {
+        const ar = im.naturalWidth / im.naturalHeight;
+        let dw = sz, dh = sz, dx = ix, dy = iy;
+        if (ar > 1) { dw = sz * ar; dx = ix - (dw - sz) * 0.5; }
+        else { dh = sz / ar; dy = iy - (dh - sz) * 0.5; }
+        ctx.drawImage(im, dx, dy, dw, dh);
+      } else {
+        ctx.fillStyle = '#dce8f8';
+        ctx.fillRect(ix, iy, sz, sz);
+      }
+      ctx.restore();
+
+      // Crisp count pill in top-right corner when grouped
+      if (cl.count > 1) {
+        const badgeTxt = String(cl.count);
+        ctx.font = `700 9px ${FONT_UI}`;
+        const bw = Math.max(17, ctx.measureText(badgeTxt).width + 8);
+        roundRect(ctx, fx + fw - bw + 3, fy - 5, bw, 15, 7);
+        ctx.fillStyle = cl.distinctSpots > 1 ? '#0054e3' : '#183b75';
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.2; ctx.stroke();
+        ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(badgeTxt, fx + fw - bw * 0.5 + 3, fy + 2.5);
+      }
+
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#18283e'; ctx.font = `700 9.5px ${FONT_UI}`;
+      ctx.fillText(cl.label, fx + fw * 0.5, fy + fh - 7);
+      ctx.restore();
+
+      mapHitPins.push({ x: fx, y: fy, w: fw, h: fh, cluster: cl });
+    }
+
+    // Sparse-time fallback notice when selected time window has 0 geotagged items
+    if (visiblePhotos.length === 0) {
+      const moIdx = Math.max(0, Math.min(11, parseInt(activeMoKey.slice(5, 7), 10) - 1));
+      const msg = mapTimeScope === 'month'
+        ? `No geotagged photos in ${FULL_MONTHS[moIdx]} ${WRAP_YEAR} — world overview`
+        : 'No geotagged photos in selected range — world overview';
+      ctx.save();
+      ctx.font = `700 11px ${FONT_UI}`;
+      const tw = Math.min(W - 40, ctx.measureText(msg).width + 24);
+      const bx = (W - tw) * 0.5;
+      const by = H - 56;
+      roundRect(ctx, bx, by, tw, 24, 3);
+      ctx.fillStyle = 'rgba(255, 255, 225, 0.94)'; ctx.fill();
+      ctx.strokeStyle = '#b99d40'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.fillStyle = '#18283e'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(msg, W * 0.5, by + 12);
+      ctx.restore();
+    }
+
+    // MapQuest Badge + True Latitude-Adjusted Scale Bar (top-left) & Compass Rose (top-right)
+    const curScalePx = Math.max(1, mapScalePx(cam.zoom, W, H));
+    const scaleMiles = Math.max(
+      1,
+      Math.round((50 / curScalePx) * (180 / Math.PI) * 69.05 * Math.max(0.25, Math.cos((cam.lat * Math.PI) / 180))),
+    );
+    const coarseNote = cam.zoom >= 12 ? ' · approx. area' : '';
+    const badgeW = cam.zoom >= 12 ? 196 : 148;
+    ctx.save();
+    roundRect(ctx, 10, 10, badgeW, 36, 3);
+    ctx.fillStyle = 'rgba(255,255,225,0.93)'; ctx.fill();
+    ctx.strokeStyle = '#b99d40'; ctx.lineWidth = 1.3; ctx.stroke();
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillStyle = '#003399'; ctx.font = `700 12px ${FONT_TITLE}`;
+    ctx.fillText('MapQuest® Atlas', 18, 15);
+    ctx.fillStyle = '#18283e'; ctx.fillRect(18, 33, 25, 4);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(43, 33, 25, 4);
+    ctx.strokeStyle = '#18283e'; ctx.lineWidth = 1; ctx.strokeRect(18, 33, 50, 4);
+    ctx.fillStyle = '#33465c'; ctx.font = `700 9.5px ${FONT_UI}`;
+    ctx.fillText(`${fmtNum(scaleMiles)} mi${coarseNote}`, 74, 30);
+
+    const rCx = W - 34, rCy = 34;
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.beginPath(); ctx.arc(rCx, rCy, 21, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#1c4c8c'; ctx.lineWidth = 1.4; ctx.stroke();
+    ctx.fillStyle = '#c84900';
+    ctx.beginPath(); ctx.moveTo(rCx, rCy - 13); ctx.lineTo(rCx + 3.5, rCy); ctx.lineTo(rCx - 3.5, rCy); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#1c4c8c';
+    ctx.beginPath(); ctx.moveTo(rCx, rCy + 13); ctx.lineTo(rCx + 3.5, rCy); ctx.lineTo(rCx - 3.5, rCy); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(rCx + 12, rCy); ctx.lineTo(rCx, rCy - 3); ctx.lineTo(rCx, rCy + 3); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(rCx - 12, rCy); ctx.lineTo(rCx, rCy - 3); ctx.lineTo(rCx, rCy + 3); ctx.closePath(); ctx.fill();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#c84900'; ctx.font = `700 9px ${FONT_UI}`;
+    ctx.fillText('N', rCx, rCy - 16);
+    ctx.restore();
+  }
+
+  // Interactive Drag-to-Pan, Trackpad/Wheel Zoom, Touch Pinch & Progressive Pin Drill-Down!
+  const activePointers = new Map();
+  let mapDragMoved = 0;
+  let lastPinchDist = 0;
+  let lastPinchMidX = 0;
+  let lastPinchMidY = 0;
+  let wheelGestureState = { lastTrackpadTs: null };
+  let mapDrillStack = [];
+  let activeTrayClusterId = null;
+  let activeTrayPhotos = [];
+
+  function syncDrillBackUI() {
+    const hasBack = mapDrillStack.length > 0;
+    if (mapBackBtn) mapBackBtn.hidden = !hasBack;
+    if (mapTrayBackBtn) mapTrayBackBtn.hidden = true; // Single unambiguous ← Back on the map stage
+  }
+
+  function closeAreaTray({ keepStack = true } = {}) {
+    activeTrayClusterId = null;
+    activeTrayPhotos = [];
+    if (mapAreaTray) mapAreaTray.hidden = true;
+    if (!keepStack) mapDrillStack = [];
+    syncDrillBackUI();
+    scheduleMapDraw();
+  }
+
+  function openAreaTray(title, clusterPhotos, clusterId = null) {
+    activeTrayClusterId = clusterId;
+    activeTrayPhotos = clusterPhotos || [];
+    if (!mapAreaTray || !activeTrayPhotos.length) {
+      closeAreaTray();
+      return;
+    }
+    const moIdx = Math.max(0, Math.min(11, parseInt(getActiveMonthKey().slice(5, 7), 10) - 1));
+    const periodLbl = mapTimeScope === 'month' ? `${FULL_MONTHS[moIdx]} ${WRAP_YEAR}` : `${WRAP_YEAR} YTD`;
+    mapTrayTitle.textContent = title;
+    mapTraySub.textContent = `${activeTrayPhotos.length} photo${activeTrayPhotos.length === 1 ? '' : 's'} · ${periodLbl} · click any photo to open`;
+    mapTrayStrip.innerHTML = activeTrayPhotos.map((ph, idx) => `
+      <button type="button" class="map-tray-item" role="listitem" data-tray-idx="${idx}" aria-label="View photo from ${esc(ph.city || title)} on ${esc(ph.date)} by ${esc(ph.who || 'G')}">
+        <img src="${esc(ph.src)}" alt="${esc(ph.city || title)} (${esc(ph.date)})" loading="lazy">
+        <span class="map-tray-meta">${esc((ph.date || '').slice(5))} · <strong class="c-${esc(ph.who || 'G')}">${esc(ph.who || 'G')}</strong></span>
+      </button>
+    `).join('');
+    mapTrayStrip.scrollLeft = 0;
+    mapTrayStrip.querySelectorAll('.map-tray-item').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = activeTrayPhotos[Number(btn.dataset.trayIdx)];
+        if (p) openViewer(p.idx, activeTrayPhotos);
+      });
+    });
+    mapAreaTray.hidden = false;
+    syncDrillBackUI();
+    requestAnimationFrame(() => syncMapSize());
+  }
+
+  function stepMapDrillBack() {
+    stopTour();
+    const prev = mapDrillStack.pop();
+    closeAreaTray({ keepStack: true });
+    if (prev) {
+      setTargetCamera(prev);
+    } else {
+      fitMapToSelectedTime();
+    }
+    syncDrillBackUI();
+  }
+
+  function handlePinClick(cluster) {
+    if (!cluster) return;
+    stopTour();
+    // Clicking an already-focused single-photo pin while its tray is open opens the full photo directly
+    if (cluster.count === 1 && activeTrayClusterId === cluster.id && mapAreaTray && !mapAreaTray.hidden) {
+      openViewer(cluster.latest.idx, cluster.photos);
+      return;
+    }
+    const radiusPx = mapCssW < 460 ? 58 : 74;
+    const plan = computePinClickAction(cluster, cam, mapCssW, mapCssH, { radiusPx });
+    if (plan.action === 'noop') return;
+
+    const movedSignificantly = Math.abs(plan.cam.zoom - cam.zoom) > 0.15
+      || Math.hypot(plan.cam.lon - cam.lon, plan.cam.lat - cam.lat) > 0.25;
+    if (movedSignificantly) {
+      mapDrillStack.push({ lon: cam.lon, lat: cam.lat, zoom: cam.zoom });
+      if (mapDrillStack.length > 8) mapDrillStack.shift();
+      setTargetCamera(plan.cam);
+    }
+
+    if (plan.openTray) {
+      openAreaTray(cluster.title, cluster.photos, cluster.id);
+    } else {
+      closeAreaTray({ keepStack: true });
+    }
+    syncDrillBackUI();
+  }
+
+  if (mapBackBtn) mapBackBtn.addEventListener('click', stepMapDrillBack);
+  if (mapTrayBackBtn) mapTrayBackBtn.addEventListener('click', stepMapDrillBack);
+  if (mapTrayCloseBtn) mapTrayCloseBtn.addEventListener('click', () => closeAreaTray({ keepStack: true }));
+
+  mapCv.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      // Keyboard-accessible drill-down: inspect all visible mapped photos in current viewport
+      const vis = getVisibleTimePhotos().filter(ph => {
+        const [px, py] = projectPoint(cam, ph.lon, ph.lat, mapCssW, mapCssH);
+        return px >= 0 && px <= mapCssW && py >= 0 && py <= mapCssH;
+      });
+      if (vis.length) {
+        const cities = [...new Set(vis.map(p => (p.city || '').split(' / ')[0]).filter(Boolean))];
+        const title = cities.length === 1 ? cities[0] : `${cities.slice(0, 2).join(' & ')}${cities.length > 2 ? ` +${cities.length - 2} more` : ''}`;
+        openAreaTray(title || 'Visible Map Area', vis, null);
+        const firstBtn = mapTrayStrip.querySelector('button');
+        if (firstBtn) firstBtn.focus();
+      }
+    } else if (e.key === 'Backspace' && mapDrillStack.length > 0) {
+      e.preventDefault();
+      stepMapDrillBack();
+    }
+  });
+
+  function clearCamPresetButtons() {
+    // Time-only mode keeps the active time scope intact during free pan/zoom
+  }
+
+  function zoomMapBy(factor, anchorX = mapCssW * 0.5, anchorY = mapCssH * 0.52, { immediate = false } = {}) {
+    stopTour();
+    clearCamPresetButtons();
+    const base = immediate ? cam : targetCam;
+    const res = applyAnchoredZoom(base, factor, anchorX, anchorY, mapCssW, mapCssH);
+    if (!res.changed) return;
+    if (immediate) {
+      snapCamera(res.cam);
+    } else {
+      setTargetCamera(res.cam, res.anchor);
+    }
+  }
+
+  mapCv.addEventListener('wheel', e => {
+    e.preventDefault();
+    const g = classifyWheelGesture(e, wheelGestureState);
+    if (g.markTrackpadTs != null) wheelGestureState.lastTrackpadTs = g.markTrackpadTs;
+    if (g.action !== 'zoom') return;
+    const r = mapCv.getBoundingClientRect();
+    zoomMapBy(g.factor, e.clientX - r.left, e.clientY - r.top, { immediate: g.immediate });
+  }, { passive: false });
+
+  function getPinchMetrics() {
+    const pts = [...activePointers.values()];
+    const [a, b] = pts;
+    return {
+      dist: Math.hypot(b.x - a.x, b.y - a.y),
+      midX: (a.x + b.x) * 0.5,
+      midY: (a.y + b.y) * 0.5,
+    };
+  }
+
+  mapCv.addEventListener('pointerdown', e => {
+    const r = mapCv.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    activePointers.set(e.pointerId, { x, y });
+    if (activePointers.size === 1) {
+      mapDragMoved = 0;
+    } else if (activePointers.size === 2) {
+      mapDragMoved = 999; // Suppress Polaroid click after multi-touch pinch
+      const pm = getPinchMetrics();
+      lastPinchDist = pm.dist;
+      lastPinchMidX = pm.midX;
+      lastPinchMidY = pm.midY;
+    }
+    try { mapCv.setPointerCapture(e.pointerId); } catch {}
+    mapCv.style.cursor = 'grabbing';
+  });
+
+  mapCv.addEventListener('pointermove', e => {
+    const r = mapCv.getBoundingClientRect();
+    const cx = e.clientX - r.left, cy = e.clientY - r.top;
+
+    if (activePointers.has(e.pointerId)) {
+      const prev = activePointers.get(e.pointerId);
+      const dx = cx - prev.x;
+      const dy = cy - prev.y;
+      activePointers.set(e.pointerId, { x: cx, y: cy });
+
+      if (activePointers.size === 2) {
+        const pm = getPinchMetrics();
+        if (lastPinchDist > 8 && pm.dist > 8) {
+          stopTour();
+          clearCamPresetButtons();
+          let next = applyScreenPan(cam, pm.midX - lastPinchMidX, pm.midY - lastPinchMidY, mapCssW, mapCssH);
+          const factor = pm.dist / lastPinchDist;
+          const zoomed = applyAnchoredZoom(next, factor, pm.midX, pm.midY, mapCssW, mapCssH);
+          if (zoomed.changed) next = zoomed.cam;
+          snapCamera(next);
+        }
+        lastPinchDist = pm.dist;
+        lastPinchMidX = pm.midX;
+        lastPinchMidY = pm.midY;
+        return;
+      }
+
+      if (activePointers.size === 1) {
+        mapDragMoved += Math.hypot(dx, dy);
+        if (mapDragMoved >= 4) {
+          stopTour();
+          clearCamPresetButtons();
+          snapCamera(applyScreenPan(cam, dx, dy, mapCssW, mapCssH));
+        }
+      }
+      return;
+    }
+
+    const hit = mapHitPins.some(p => cx >= p.x && cx <= p.x + p.w && cy >= p.y && cy <= p.y + p.h);
+    mapCv.style.cursor = hit ? 'pointer' : 'grab';
+  });
+
+  const finishMapDrag = e => {
+    if (!activePointers.has(e.pointerId)) return;
+    const wasSingleClick = activePointers.size === 1 && mapDragMoved < 6;
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) lastPinchDist = 0;
+
+    const r = mapCv.getBoundingClientRect();
+    const cx = e.clientX - r.left, cy = e.clientY - r.top;
+    const hit = mapHitPins.some(p => cx >= p.x && cx <= p.x + p.w && cy >= p.y && cy <= p.y + p.h);
+    mapCv.style.cursor = activePointers.size > 0 ? 'grabbing' : (hit ? 'pointer' : 'grab');
+    if (wasSingleClick) {
+      for (let i = mapHitPins.length - 1; i >= 0; i--) {
+        const p = mapHitPins[i];
+        if (cx >= p.x && cx <= p.x + p.w && cy >= p.y && cy <= p.y + p.h) {
+          handlePinClick(p.cluster);
+          return;
+        }
+      }
+    }
+  };
+  mapCv.addEventListener('pointerup', finishMapDrag);
+  mapCv.addEventListener('pointercancel', e => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) lastPinchDist = 0;
+    if (activePointers.size === 0) mapCv.style.cursor = 'grab';
+  });
+
+  document.getElementById('map-zoom-in').addEventListener('click', () => zoomMapBy(1.45));
+  document.getElementById('map-zoom-out').addEventListener('click', () => zoomMapBy(1 / 1.45));
+  document.getElementById('map-zoom-reset').addEventListener('click', () => {
+    stopTour();
+    closeAreaTray({ keepStack: false });
+    fitMapToSelectedTime();
+  });
+
+  // Read-only camera & pin telemetry for local automated QA verification
+  window.__wrappedMapCamera = {
+    getCamera: () => ({ ...cam }),
+    getTargetCamera: () => ({ ...targetCam }),
+    getTimeScope: () => mapTimeScope,
+    getVisibleCount: () => getVisibleTimePhotos().length,
+    getHitPins: () => mapHitPins.map(p => ({
+      x: p.x, y: p.y, w: p.w, h: p.h,
+      cx: p.x + p.w * 0.5, cy: p.y + p.h * 0.5,
+      id: p.cluster.id, label: p.cluster.label, title: p.cluster.title,
+      count: p.cluster.count, distinctSpots: p.cluster.distinctSpots, isGroup: p.cluster.isGroup,
+    })),
+    getDrillDepth: () => mapDrillStack.length,
+    isTrayOpen: () => Boolean(mapAreaTray && !mapAreaTray.hidden),
+    project: (lon, lat) => projectPoint(cam, lon, lat, mapCssW, mapCssH),
+  };
+
+  // ── 365-Day Interactive Waveform ───────────────────────────────
+  function drawWave() {
+    const W = waveCv.width, H = waveCv.height;
+    const ctx = waveCtx;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+    const padL = 6, padR = 6, top = 4, bot = H - 14, pw = W - padL - padR, ph = bot - top;
+    ctx.strokeStyle = '#c4d4e8'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, bot); ctx.lineTo(W - padR, bot); ctx.stroke();
+
+    const barW = Math.max(1.5, pw / daily.length - 0.35);
+    for (let i = 0; i < daily.length; i++) {
+      const d = daily[i], x = padL + (i / (daily.length - 1)) * pw;
+      const past = i <= currentDay;
+      let y = bot;
+      for (const who of MEMBER_IDS) {
+        const v = d[who] || 0; if (!v) continue;
+        const bh = (v / maxDailyTotal) * ph; y -= bh;
+        ctx.fillStyle = COLORS[who] || '#0054e3'; ctx.globalAlpha = past ? 0.92 : 0.22;
+        ctx.fillRect(x - barW * 0.5, y, barW, Math.max(1, bh));
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.font = `700 9.5px ${FONT_UI}`; ctx.fillStyle = '#4c5664'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    for (let m = 0; m < 12; m++) {
+      const mx = padL + (dayOfYear(`${WRAP_YEAR}-${String(m + 1).padStart(2, '0')}-01`) / Math.max(1, daily.length - 1)) * pw;
+      ctx.fillText(MONTHS[m], mx + 2, bot + 2);
+    }
+    const px = padL + (currentDay / (daily.length - 1)) * pw;
+    ctx.strokeStyle = '#0054e3'; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(px, top - 2); ctx.lineTo(px, bot + 2); ctx.stroke();
+  }
+
+  function getActiveMonthKey() {
+    const dIdx = Math.max(0, Math.min(daily.length - 1, Math.floor(currentDay)));
+    return (daily[dIdx]?.date || `${WRAP_YEAR}-01-15`).slice(0, 7);
+  }
+
+  function getVisibleTimePhotos() {
+    const activeMo = getActiveMonthKey();
+    if (mapTimeScope === 'month') {
+      return photos.filter(p => p.lat != null && p.lon != null && (p.month || (p.date || '').slice(0, 7)) === activeMo);
+    }
+    return photos.filter(p => p.lat != null && p.lon != null && p.dayIdx <= currentDay);
+  }
+
+  function fitMapToSelectedTime({ snap = false } = {}) {
+    const activeMo = getActiveMonthKey();
+    lastFittedMonthKey = `${mapTimeScope}:${activeMo}`;
+    const fit = fitCameraToPoints(getVisibleTimePhotos(), mapCssW, mapCssH, {
+      fallbackCam: WORLD_CAMERA,
+      minZoom: 1.05,
+      maxZoom: 7.5,
+      singleSpotZoom: 7.5,
+    });
+    if (snap) snapCamera(fit.cam);
+    else setTargetCamera(fit.cam);
+    return fit;
+  }
+
+  function setDay(dayVal, syncCam = false) {
+    const prevMo = getActiveMonthKey();
+    currentDay = Math.max(0, Math.min(daily.length - 1, Math.round(dayVal)));
+    daySlider.value = String(currentDay);
+    updateTelemetry();
+    drawWave();
+    if (getActiveMonthKey() !== prevMo) {
+      closeAreaTray({ keepStack: false });
+    }
+    if (syncCam) {
+      const scopeMoKey = `${mapTimeScope}:${getActiveMonthKey()}`;
+      if (!tourPlaying || scopeMoKey !== lastFittedMonthKey) {
+        fitMapToSelectedTime();
+      } else {
+        scheduleMapDraw();
+      }
+    } else {
+      scheduleMapDraw();
+    }
+  }
+
+  daySlider.addEventListener('input', () => { stopTour(); setDay(Number(daySlider.value), true); });
+  let waveDrag = false;
+  const scrubWave = e => {
+    const r = waveCv.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    setDay(frac * (daily.length - 1), true);
+  };
+  waveCv.addEventListener('pointerdown', e => { stopTour(); waveDrag = true; waveCv.setPointerCapture(e.pointerId); scrubWave(e); });
+  waveCv.addEventListener('pointermove', e => { if (waveDrag) scrubWave(e); });
+  waveCv.addEventListener('pointerup', () => { waveDrag = false; });
+
+  const timeScopeEl = document.getElementById('time-scope-pills');
+  function setMapTimeScope(scope) {
+    if (scope !== 'month' && scope !== 'ytd') return;
+    mapTimeScope = scope;
+    closeAreaTray({ keepStack: false });
+    if (timeScopeEl) {
+      timeScopeEl.querySelectorAll('button').forEach(b => {
+        const on = b.dataset.scope === scope;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+    }
+    fitMapToSelectedTime();
+  }
+  if (timeScopeEl) {
+    timeScopeEl.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        stopTour();
+        setMapTimeScope(btn.dataset.scope);
+      });
+    });
+  }
+
+  // Optional Play Tour toggle (OFF by default)
+  let tourTimer = 0;
+  function stopTour() {
+    tourPlaying = false;
+    clearInterval(tourTimer);
+    tourBtn.textContent = 'Play Tour';
+    tourBtn.classList.remove('on');
+  }
+  tourBtn.addEventListener('click', () => {
+    if (tourPlaying) { stopTour(); return; }
+    tourPlaying = true;
+    tourBtn.textContent = 'Pause Tour';
+    tourBtn.classList.add('on');
+    if (currentDay >= daily.length - 2) currentDay = 0;
+    fitMapToSelectedTime();
+    tourTimer = setInterval(() => {
+      if (currentDay >= daily.length - 1) { stopTour(); return; }
+      setDay(currentDay + 2, true);
+    }, 90);
+  });
+
+  monthPills.innerHTML = MONTHS.map((m, i) => `<button type="button" class="xp-btn" data-m="${i}" aria-pressed="false">${m}</button>`).join('');
+  monthPills.querySelectorAll('button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      stopTour();
+      const m = Number(btn.dataset.m);
+      const lm = landmarks[m];
+      setDay(lm ? lm.dayIdx : dayOfYear(`${WRAP_YEAR}-${String(m + 1).padStart(2, '0')}-15`), true);
+    });
+  });
+
+  // ── View 02: Apple Photos-Style 2026 Timeline + Scrubber Rail ──
+  const photosScroll = document.getElementById('photos-scroll');
+  const photosBody = document.getElementById('photos-timeline-body');
+  const photosCountLbl = document.getElementById('photos-count-lbl');
+  const railEl = document.getElementById('photos-rail');
+  const railTrack = document.getElementById('rail-track');
+  const railTooltip = document.getElementById('rail-tooltip');
+
+  let monthMetaMap = {};
+
+  function renderPhotosTimeline() {
+    const filtered = photos.filter(p => {
+      if (photoFilterWho !== 'all' && p.who !== photoFilterWho) return false;
+      return true;
+    });
+
+    // Group chronologically by month (Jan -> Dec)
+    const byMo = new Map();
+    for (let m = 1; m <= 12; m++) byMo.set(`${WRAP_YEAR}-${String(m).padStart(2, '0')}`, []);
+    for (const p of filtered) {
+      const mk = p.month || (p.date || '').slice(0, 7);
+      if (byMo.has(mk)) byMo.get(mk).push(p);
+    }
+
+    const activeMonths = [];
+    monthMetaMap = {};
+    let html = '';
+
+    for (let m = 0; m < 12; m++) {
+      const moKey = `${WRAP_YEAR}-${String(m + 1).padStart(2, '0')}`;
+      const list = byMo.get(moKey) || [];
+      if (!list.length) continue;
+      activeMonths.push(moKey);
+
+      // Compute top mapped places in this month (ranked by photo count, neutral fallback)
+      const cityCount = new Map();
+      for (const p of list) {
+        const c = (p.city || 'Unmapped').split(' / ')[0].replace(/^New York City$/i, 'NYC');
+        if (c === 'Transit' || c === 'Unmapped') continue;
+        cityCount.set(c, (cityCount.get(c) || 0) + 1);
+      }
+      const sortedCities = [...cityCount.entries()]
+        .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
+        .slice(0, 4)
+        .map(x => x[0]);
+      const citiesStr = sortedCities.join(' · ') || 'Unmapped';
+      monthMetaMap[moKey] = { label: `${FULL_MONTHS[m]} ${WRAP_YEAR}`, cities: citiesStr, count: list.length };
+
+      // Pick up to 2 editorial 2x2 hero shots per month (highest-reacted, then mapped photos)
+      const heroSet = new Set();
+      if (list.length >= 6) {
+        const ranked = [...list].sort((a, b) => {
+          const sa = (a.reacts || 0) * 10 + (a.city && a.city !== 'Unmapped' ? 2 : 0);
+          const sb = (b.reacts || 0) * 10 + (b.city && b.city !== 'Unmapped' ? 2 : 0);
+          return sb - sa;
+        });
+        heroSet.add(ranked[0].idx);
+        if (list.length >= 24 && ranked[1]) heroSet.add(ranked[1].idx);
+      }
+
+      html += `
+        <section class="photo-month-sec" id="mo-${moKey}" data-mo="${moKey}">
+          <header class="photo-month-hdr">
+            <div class="pm-hdr-left">
+              <span class="pm-hdr-title">${FULL_MONTHS[m]} ${WRAP_YEAR}</span>
+              <span class="pm-hdr-cities">${esc(citiesStr)}</span>
+            </div>
+            <div class="pm-hdr-right">
+              <span class="pm-hdr-cnt">${list.length} photo${list.length === 1 ? '' : 's'}</span>
+            </div>
+          </header>
+          <div class="photo-bento-grid">
+            ${list.map(p => {
+              const isHero = heroSet.has(p.idx);
+              const cShort = (p.city || 'Unmapped').split(' / ')[0].replace(/^New York City$/i, 'NYC');
+              const dtShort = `${MONTHS[m]} ${parseInt(p.date.slice(8, 10), 10)}`;
+              return `
+                <button type="button" class="p-tile ${isHero ? 'hero-tile' : ''}" data-idx="${p.idx}">
+                  <img src="${esc(p.src)}" alt="${esc(cShort)}" loading="lazy" decoding="async">
+                  ${p.reacts >= 1 ? `<span class="p-tile-react">❤️ ${p.reacts}</span>` : ''}
+                  <span class="p-tile-scrim">
+                    <span class="p-tile-loc">${esc(dtShort)} · ${esc(cShort)}</span>
+                    <span class="p-tile-who ${p.who}">${p.who}</span>
+                  </span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    photosBody.innerHTML = html || '<div style="padding:36px;text-align:center;color:#4c5664;">No photos match this filter.</div>';
+    photosCountLbl.textContent = `${filtered.length} photos · ${activeMonths.length} month${activeMonths.length === 1 ? '' : 's'}`;
+
+    photosBody.querySelectorAll('.p-tile').forEach(btn => {
+      btn.addEventListener('click', () => openViewer(Number(btn.dataset.idx)));
+    });
+
+    // Build right-edge Apple Photos-style Jan -> Dec scrubber rail
+    railTrack.innerHTML = MONTHS.map((m, i) => {
+      const moKey = `${WRAP_YEAR}-${String(i + 1).padStart(2, '0')}`;
+      const has = Boolean(monthMetaMap[moKey]);
+      return `<button type="button" class="rail-mo ${has ? '' : 'empty'}" data-mo="${moKey}">${m}</button>`;
+    }).join('');
+
+    updateActiveRailMonth();
+  }
+
+  function scrollToMonth(moKey, instant = false) {
+    const target = document.getElementById(`mo-${moKey}`);
+    if (!target) return;
+    photosScroll.scrollTo({
+      top: target.offsetTop,
+      behavior: instant ? 'auto' : 'smooth',
+    });
+  }
+
+  function updateActiveRailMonth() {
+    const secs = photosBody.querySelectorAll('.photo-month-sec');
+    if (!secs.length) return;
+    const st = photosScroll.scrollTop + 48;
+    let curMo = secs[0].dataset.mo;
+    for (const s of secs) {
+      if (s.offsetTop <= st) curMo = s.dataset.mo;
+      else break;
+    }
+    railTrack.querySelectorAll('.rail-mo').forEach(b => b.classList.toggle('on', b.dataset.mo === curMo));
+  }
+  photosScroll.addEventListener('scroll', updateActiveRailMonth, { passive: true });
+
+  // Interactive hover + click + drag scrubbing along the right-edge rail!
+  let railDragging = false;
+  function handleRailPointer(e, doScroll) {
+    const r = railEl.getBoundingClientRect();
+    const relY = Math.max(0, Math.min(r.height - 1, e.clientY - r.top));
+    const mIdx = Math.min(11, Math.max(0, Math.floor((relY / r.height) * 12)));
+    const moKey = `${WRAP_YEAR}-${String(mIdx + 1).padStart(2, '0')}`;
+    const meta = monthMetaMap[moKey];
+    if (meta) {
+      railTooltip.hidden = false;
+      railTooltip.style.top = `${Math.max(24, Math.min(r.height - 24, relY))}px`;
+      railTooltip.innerHTML = `${esc(meta.label)} (${meta.count})<small>${esc(meta.cities)}</small>`;
+      if (doScroll) scrollToMonth(moKey, railDragging);
+    } else {
+      railTooltip.hidden = true;
+    }
+  }
+  railEl.addEventListener('pointermove', e => handleRailPointer(e, railDragging));
+  railEl.addEventListener('pointerdown', e => {
+    railDragging = true;
+    railEl.setPointerCapture(e.pointerId);
+    handleRailPointer(e, true);
+  });
+  railEl.addEventListener('pointerup', () => { railDragging = false; });
+  railEl.addEventListener('pointerleave', () => { if (!railDragging) railTooltip.hidden = true; });
+
+  // Sender and Density Zoom controls
+  document.querySelectorAll('#photo-who-filters button[data-who]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      photoFilterWho = btn.dataset.who;
+      document.querySelectorAll('#photo-who-filters button[data-who]').forEach(b => b.classList.toggle('on', b === btn));
+      renderPhotosTimeline();
+    });
+  });
+  document.querySelectorAll('#photo-density button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      photoDensity = btn.dataset.dens;
+      document.querySelectorAll('#photo-density button').forEach(b => b.classList.toggle('on', b === btn));
+      photosScroll.classList.remove('dens-large', 'dens-medium', 'dens-dense');
+      photosScroll.classList.add(`dens-${photoDensity}`);
+    });
+  });
+  renderPhotosTimeline();
+
+  // ── View 03: 2004 AOL / AIM Highlights ─────────────────────────
+  const aimTabsEl = document.getElementById('aim-tabs');
+  const aimTitleEl = document.getElementById('aim-log-title');
+  const aimSubEl = document.getElementById('aim-log-sub');
+  const aimWinTitleEl = document.getElementById('aim-win-title');
+  const aimTransEl = document.getElementById('aim-transcript');
+  const aimAttachEl = document.getElementById('aim-attach');
+  const aimTypingEl = document.getElementById('aim-typing');
+
+  const aimNextBtn = document.getElementById('aim-next-btn');
+
+  function renderAimLog(idx) {
+    if (!peakMoments.length) {
+      activeAimIdx = 0;
+      aimTitleEl.textContent = 'No highlights added yet';
+      aimSubEl.textContent = 'Metadata-only mode — edit data/wrapped-data.json locally or add approved excerpts';
+      aimWinTitleEl.textContent = `${CHAT_TITLE} — Highlights — Instant Message`;
+      aimTypingEl.textContent = '0 highlight logs loaded';
+      aimTabsEl.innerHTML = '';
+      aimTransEl.innerHTML = `
+        <div class="aim-sys">*** No highlight bursts in this archive yet.</div>
+        <div class="aim-sys">*** Edit <code>data/wrapped-data.json</code> locally on disk (or run Option B after explicit consent) to populate <code>peakMoments[]</code>.</div>
+      `;
+      aimAttachEl.innerHTML = '';
+      if (aimNextBtn) aimNextBtn.disabled = true;
+      return;
+    }
+    if (aimNextBtn) aimNextBtn.disabled = false;
+    activeAimIdx = ((idx % peakMoments.length) + peakMoments.length) % peakMoments.length;
+    const m = peakMoments[activeAimIdx];
+    aimTitleEl.innerHTML = colorize(m.title);
+    aimSubEl.innerHTML = colorize(`${m.date} · ${m.stat}`);
+    aimWinTitleEl.textContent = `${CHAT_TITLE} — ${m.title} — Instant Message`;
+    aimTypingEl.textContent = `${m.lines[m.lines.length - 1]?.who || MEMBER_IDS[0] || 'A'} was last active in room`;
+
+    aimTabsEl.innerHTML = peakMoments.map((mo, i) => `
+      <button type="button" class="aim-tab ${i === activeAimIdx ? 'on' : ''}" data-idx="${i}" role="tab" aria-selected="${i === activeAimIdx}">
+        ${esc(mo.tab)}
+      </button>
+    `).join('');
+    aimTabsEl.querySelectorAll('.aim-tab').forEach(b => {
+      b.addEventListener('click', () => renderAimLog(Number(b.dataset.idx)));
+    });
+
+    aimTransEl.innerHTML = `
+      <div class="aim-sys">*** Topic: "${colorize(m.title)}" (${esc(m.date)})</div>
+      ${m.lines.map(ln => `
+        <div class="aim-line">
+          <div class="aim-who-col">
+            <span class="aim-handle ${ln.who}">${ln.who}:</span>
+            <span class="aim-ts">${esc(ln.time || '')}</span>
+          </div>
+          <div class="aim-txt">${colorize(ln.text)}</div>
+          ${ln.react ? `<span class="aim-react">${esc(ln.react)}</span>` : '<span></span>'}
+        </div>
+      `).join('')}
+    `;
+
+    if (m.photo) {
+      aimAttachEl.innerHTML = `
+        <div class="aim-attach-card" id="aim-inline-pic" role="button" tabindex="0">
+          <div class="aim-attach-tag">AIM Direct Image (click to enlarge)</div>
+          <img src="${esc(m.photo)}" alt="${esc(m.photoLabel || m.title)}">
+          <div class="aim-attach-name">${esc(m.photoLabel || `photo_${WRAP_YEAR}.jpg`)}</div>
+          <div class="aim-attach-cap">Attached from ${WRAP_YEAR} camera roll · ${esc(m.date)}</div>
+        </div>
+      `;
+      aimAttachEl.querySelector('#aim-inline-pic').addEventListener('click', () => {
+        openViewer({
+          src: m.photo, date: m.date, city: m.title, who: m.lines[0]?.who || MEMBER_IDS[0] || 'A',
+          caption: `${m.photoLabel || ''} · ${m.stat}`,
+        });
+      });
+    } else {
+      aimAttachEl.innerHTML = '';
+    }
+  }
+  if (aimNextBtn) aimNextBtn.addEventListener('click', () => { if (peakMoments.length) renderAimLog(activeAimIdx + 1); });
+  renderAimLog(0);
+
+  // ── View 05: Core Principles (All 5 Rules on 1 Page · Zero-Bounce In-Place Flip!) ──
+  const principlesEl = document.getElementById('principles-list');
+  const prCiteIdx = principles.map(() => 0);
+
+  function updatePrincipleCard(pi) {
+    const card = principlesEl.querySelector(`.pr-card[data-pi="${pi}"]`);
+    const p = principles[pi];
+    if (!card || !p) return;
+    const cites = p.citations || [];
+    const ci = prCiteIdx[pi] % Math.max(1, cites.length);
+    const c = cites[ci];
+
+    const counterEl = card.querySelector('.pr-counter');
+    if (counterEl) counterEl.textContent = `${ci + 1} / ${cites.length}`;
+
+    const boxEl = card.querySelector('.pr-cite-box');
+    if (boxEl && c) {
+      boxEl.classList.toggle('alt', ci % 2 === 1);
+      const topEl = boxEl.querySelector('.pr-cite-top');
+      if (topEl) {
+        topEl.innerHTML = `
+          <span><strong class="c-${c.who}">[${esc(c.date)}] &nbsp; ${esc(c.who)}:</strong></span>
+          <span class="pr-cite-badge">${esc(c.badge)}</span>
+        `;
+      }
+      const qEl = boxEl.querySelector('.pr-cite-q');
+      if (qEl) qEl.innerHTML = `“${colorize(c.quote)}”`;
+      boxEl.querySelectorAll('.pr-dot[data-di]').forEach(dot => {
+        dot.classList.toggle('on', Number(dot.dataset.di) === ci);
+      });
+    }
+  }
+
+  function stepPrinciple(pi, delta) {
+    const len = (principles[pi]?.citations || []).length || 1;
+    prCiteIdx[pi] = (prCiteIdx[pi] + delta + len) % len;
+    updatePrincipleCard(pi);
+  }
+  function stepAllPrinciples(delta) {
+    for (let i = 0; i < prCiteIdx.length; i++) {
+      const len = (principles[i]?.citations || []).length || 1;
+      prCiteIdx[i] = (prCiteIdx[i] + delta + len) % len;
+      updatePrincipleCard(i);
+    }
+  }
+
+  function renderPrinciples() {
+    const emptyPrinciplesCard = !principles.length ? `
+      <article class="pr-card">
+        <div class="pr-head">
+          <span class="pr-title">00 &nbsp; No principles added yet</span>
+          <span class="pr-counter">0 / 0</span>
+        </div>
+        <div class="pr-body">
+          <p class="pr-detail">Metadata-only mode keeps raw message text out of agent context. Edit <code>data/wrapped-data.json</code> locally on disk (or use Option B after explicit consent) to populate <code>principles[]</code>.</p>
+        </div>
+      </article>
+    ` : '';
+    principlesEl.innerHTML = emptyPrinciplesCard + principles.map((p, pi) => {
+      const cites = p.citations || [];
+      const ci = prCiteIdx[pi] % Math.max(1, cites.length);
+      const c = cites[ci];
+      const altCls = ci % 2 === 1 ? 'alt' : '';
+      return `
+        <article class="pr-card" data-pi="${pi}">
+          <div class="pr-head">
+            <span class="pr-title">${esc(p.num)} &nbsp; ${colorize(p.rule)}</span>
+            <span class="pr-counter">${ci + 1} / ${cites.length}</span>
+          </div>
+          <div class="pr-body">
+            <p class="pr-detail">${colorize(p.detail)}</p>
+            ${c ? `
+              <div class="pr-cite-box ${altCls}">
+                <div class="pr-cite-top">
+                  <span><strong class="c-${c.who}">[${esc(c.date)}] &nbsp; ${esc(c.who)}:</strong></span>
+                  <span class="pr-cite-badge">${esc(c.badge)}</span>
+                </div>
+                <div class="pr-cite-q">“${colorize(c.quote)}”</div>
+                <div class="pr-cite-foot">
+                  <div class="pr-dots">
+                    ${cites.map((_, di) => `<button type="button" class="pr-dot ${di === ci ? 'on' : ''}" data-pi="${pi}" data-di="${di}" aria-label="Example ${di + 1}"></button>`).join('')}
+                  </div>
+                  <div class="pr-arrows">
+                    <button type="button" class="pr-arr" data-pi="${pi}" data-dir="-1" aria-label="Previous example">◀</button>
+                    <button type="button" class="pr-arr" data-pi="${pi}" data-dir="1" aria-label="Next example">▶</button>
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        </article>
+      `;
+    }).join('') + `
+      <article class="pr-card closing-card">
+        <div class="pr-head">
+          <span class="pr-title">${esc(CHAT_TITLE)} // ${WRAP_YEAR} — End of Log</span>
+          <div class="pr-arrows">
+            <button type="button" class="pr-arr" id="pr-all-prev" title="Previous examples (←)" aria-label="Previous all">◀</button>
+            <button type="button" class="pr-arr" id="pr-all-next" title="Next examples (→)" aria-label="Next all">▶</button>
+          </div>
+        </div>
+        <div class="pr-body">
+          <blockquote class="closing-quote">
+            “${colorize(meta.closingQuote || 'Same room next year.')}”
+          </blockquote>
+          ${meta.closingAttr ? `<div class="closing-attr">${colorize(meta.closingAttr)}</div>` : ''}
+          <div class="closing-stats">
+            ${fmtNum(data.totals?.messages || 0)} texts · ${fmtNum(data.totals?.tapbacks || 0)} tapbacks · ${fmtNum(data.totals?.threads || 0)} inline threads · ${photos.length} photos · ${esc(membersJoined)}
+          </div>
+        </div>
+      </article>
+    `;
+
+    principlesEl.querySelectorAll('.pr-arr[data-pi]').forEach(btn => {
+      btn.addEventListener('click', () => stepPrinciple(Number(btn.dataset.pi), Number(btn.dataset.dir)));
+    });
+    principlesEl.querySelectorAll('.pr-dot[data-pi]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pi = Number(btn.dataset.pi);
+        prCiteIdx[pi] = Number(btn.dataset.di);
+        updatePrincipleCard(pi);
+      });
+    });
+    const allPrev = document.getElementById('pr-all-prev');
+    const allNext = document.getElementById('pr-all-next');
+    if (allPrev) {
+      allPrev.disabled = !principles.length;
+      allPrev.addEventListener('click', () => { if (principles.length) stepAllPrinciples(-1); });
+    }
+    if (allNext) {
+      allNext.disabled = !principles.length;
+      allNext.addEventListener('click', () => { if (principles.length) stepAllPrinciples(1); });
+    }
+  }
+  renderPrinciples();
+
+  // ── View 03: Vault (Visual Gallery + Inline Playback + Wide XP Lightbox) ──
+  const vaultSearchEl = document.getElementById('vault-search');
+  const vaultSortEl = document.getElementById('vault-sort');
+  const vaultCatsEl = document.getElementById('vault-cats');
+  const vaultDomsEl = document.getElementById('vault-domains');
+  const vaultMonthsEl = document.getElementById('vault-months');
+  const vaultWrapEl = document.getElementById('vault-list-wrap');
+  const vaultListEl = document.getElementById('vault-list');
+  const vaultMatchEl = document.getElementById('vault-match-cnt');
+  const vaultClearDomBtn = document.getElementById('vault-clear-dom');
+  const autoScrollBtn = document.getElementById('btn-vault-autoscroll');
+  const autoScrollStatusEl = document.getElementById('vault-autoscroll-status');
+  const vaultModalEl = document.getElementById('vault-modal');
+  const vmTitleEl = document.getElementById('vm-title');
+  const vmExtLinkEl = document.getElementById('vm-ext-link');
+  const vmBodyEl = document.getElementById('vm-body');
+  const vmFootEl = document.getElementById('vm-foot');
+  const vmCountEl = document.getElementById('vm-count');
+
+  let vaultData = null;
+  let vaultAllItems = [];
+  let vaultFilteredItems = [];
+  let localVaultManifest = {};
+  let localVaultExtended = null;
+  let localLinkPreviews = {};
+  let unavailableKeys = new Set();
+
+  const CLIENT_PRIV_RE = Array.isArray(meta.privateTerms) && meta.privateTerms.length
+    ? new RegExp(`(${meta.privateTerms.map(escapeRegExp).join('|')})`, 'i')
+    : null;
+  const CLIENT_TOKEN_RE = /(?:^|[?&])(token|access_token|auth|key|api_key|apikey|secret|sig|signature|password|passwd|session|sid|jwt|code|invite|magic|reset|verify|private|bearer)=/i;
+  const CLIENT_SENSITIVE_HOST_RE = /(^|\.)(mail\.google\.com|accounts\.|login\.|signin\.|auth\.|docs\.google\.com|drive\.google\.com|dropbox\.com|icloud\.com|notion\.so|figma\.com|linear\.app|slack\.com|discord\.com|venmo\.com|paypal\.com|stripe\.com|chase\.com|mercury\.com|fidelity\.com|calendar\.google\.com|localhost|local|internal)$/i;
+
+  function isSafeOnDemandPreviewUrl(rawUrl) {
+    if (!rawUrl || (CLIENT_PRIV_RE && CLIENT_PRIV_RE.test(rawUrl)) || CLIENT_TOKEN_RE.test(rawUrl)) return false;
+    try {
+      const u = new URL(rawUrl);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+      if (u.username || u.password) return false;
+      const h = (u.hostname || '').toLowerCase();
+      if (!h || !h.includes('.') || /^[\d.]+$/.test(h) || CLIENT_SENSITIVE_HOST_RE.test(h)) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  let vaultCat = 'all';
+  let vaultWho = 'all';
+  let vaultMonth = 'all';
+  let vaultDom = '';
+  let vaultQuery = '';
+  let vaultSort = 'top';
+  let vaultViewMode = 'gallery';
+  let vaultLimit = 60;
+  let modalItems = [];
+  let modalIdx = 0;
+  const stlCleanups = new Set();
+  let modalStlCleanup = null;
+
+  // Opt-in Vault Auto-Scroll (readable pace, stops at end, respects reduced motion, yields to manual interaction)
+  const AUTO_SCROLL_PX_PER_SEC = 68;
+  const reducedMotionMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let vaultAutoScrolling = false;
+  let vaultAutoScrollRaf = 0;
+  let vaultAutoScrollLastTs = 0;
+  let vaultAutoScrollCarry = 0;
+
+  function announceAutoScroll(msg) {
+    if (autoScrollStatusEl && msg) autoScrollStatusEl.textContent = msg;
+  }
+
+  function syncAutoScrollBtn() {
+    if (!autoScrollBtn) return;
+    if (reducedMotionMQ.matches) {
+      autoScrollBtn.classList.remove('on');
+      autoScrollBtn.setAttribute('aria-pressed', 'false');
+      autoScrollBtn.setAttribute('aria-disabled', 'true');
+      autoScrollBtn.textContent = '▶ Auto-Scroll';
+      autoScrollBtn.title = 'Auto-scroll disabled while Reduce Motion is enabled';
+      return;
+    }
+    autoScrollBtn.removeAttribute('aria-disabled');
+    autoScrollBtn.classList.toggle('on', vaultAutoScrolling);
+    autoScrollBtn.setAttribute('aria-pressed', String(vaultAutoScrolling));
+    autoScrollBtn.textContent = vaultAutoScrolling ? '⏸ Pause Scroll' : '▶ Auto-Scroll';
+    autoScrollBtn.title = vaultAutoScrolling ? 'Pause Vault auto-scroll' : 'Auto-scroll Vault content at a readable pace';
+  }
+
+  function getVaultScrollTarget() {
+    if (vaultWrapEl && vaultWrapEl.scrollHeight > vaultWrapEl.clientHeight + 4) {
+      return { el: vaultWrapEl, isDoc: false };
+    }
+    return { el: document.scrollingElement || document.documentElement, isDoc: true };
+  }
+
+  function stopVaultAutoScroll(reason = '') {
+    if (vaultAutoScrollRaf) {
+      cancelAnimationFrame(vaultAutoScrollRaf);
+      vaultAutoScrollRaf = 0;
+    }
+    const wasOn = vaultAutoScrolling;
+    vaultAutoScrolling = false;
+    vaultAutoScrollLastTs = 0;
+    vaultAutoScrollCarry = 0;
+    syncAutoScrollBtn();
+    if (wasOn && reason) announceAutoScroll(reason);
+  }
+
+  function stepVaultAutoScroll(ts) {
+    if (!vaultAutoScrolling) return;
+    if (reducedMotionMQ.matches || activeView !== 'vault' || document.hidden || !vaultModalEl.hidden || !viewerEl.hidden) {
+      stopVaultAutoScroll('Auto-scroll paused.');
+      return;
+    }
+    const { el, isDoc } = getVaultScrollTarget();
+    const viewH = isDoc ? window.innerHeight : el.clientHeight;
+    const maxScroll = Math.max(0, el.scrollHeight - viewH);
+    if (maxScroll <= 2) {
+      stopVaultAutoScroll('Reached end of Vault.');
+      return;
+    }
+    if (!vaultAutoScrollLastTs) vaultAutoScrollLastTs = ts;
+    const dt = Math.min(0.05, Math.max(0, (ts - vaultAutoScrollLastTs) / 1000));
+    vaultAutoScrollLastTs = ts;
+    vaultAutoScrollCarry += AUTO_SCROLL_PX_PER_SEC * dt;
+    const stepPx = Math.floor(vaultAutoScrollCarry);
+    if (stepPx >= 1) {
+      vaultAutoScrollCarry -= stepPx;
+      el.scrollTop = Math.min(maxScroll, el.scrollTop + stepPx);
+    }
+    if (el.scrollTop >= maxScroll - 1) {
+      stopVaultAutoScroll('Reached end of Vault.');
+      return;
+    }
+    vaultAutoScrollRaf = requestAnimationFrame(stepVaultAutoScroll);
+  }
+
+  function startVaultAutoScroll() {
+    if (reducedMotionMQ.matches) {
+      syncAutoScrollBtn();
+      announceAutoScroll('Auto-scroll is unavailable while Reduce Motion is enabled.');
+      return;
+    }
+    if (activeView !== 'vault' || !vaultModalEl.hidden || !viewerEl.hidden) return;
+    const { el, isDoc } = getVaultScrollTarget();
+    const viewH = isDoc ? window.innerHeight : el.clientHeight;
+    const maxScroll = Math.max(0, el.scrollHeight - viewH);
+    if (maxScroll <= 2) {
+      announceAutoScroll('Vault content already fits in view.');
+      return;
+    }
+    if (el.scrollTop >= maxScroll - 2) {
+      el.scrollTop = 0;
+    }
+    vaultAutoScrolling = true;
+    vaultAutoScrollLastTs = 0;
+    vaultAutoScrollCarry = 0;
+    syncAutoScrollBtn();
+    announceAutoScroll('Auto-scroll started.');
+    vaultAutoScrollRaf = requestAnimationFrame(stepVaultAutoScroll);
+  }
+
+  if (autoScrollBtn) {
+    syncAutoScrollBtn();
+    autoScrollBtn.addEventListener('click', () => {
+      if (vaultAutoScrolling) stopVaultAutoScroll('Auto-scroll paused.');
+      else startVaultAutoScroll();
+    });
+  }
+  reducedMotionMQ.addEventListener?.('change', () => {
+    if (reducedMotionMQ.matches && vaultAutoScrolling) {
+      stopVaultAutoScroll('Auto-scroll paused for Reduce Motion.');
+    } else {
+      syncAutoScrollBtn();
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && vaultAutoScrolling) stopVaultAutoScroll('Auto-scroll paused.');
+  });
+
+  // Yield immediately to manual wheel, touch, or pointer interaction
+  const yieldAutoScroll = reason => {
+    if (vaultAutoScrolling) stopVaultAutoScroll(reason);
+  };
+  if (vaultWrapEl) {
+    vaultWrapEl.addEventListener('wheel', () => yieldAutoScroll('Auto-scroll paused on manual scroll.'), { passive: true });
+    vaultWrapEl.addEventListener('touchstart', () => yieldAutoScroll('Auto-scroll paused on touch.'), { passive: true });
+    vaultWrapEl.addEventListener('pointerdown', () => yieldAutoScroll('Auto-scroll paused on interaction.'), { passive: true });
+  }
+  window.addEventListener('wheel', () => yieldAutoScroll('Auto-scroll paused on manual scroll.'), { passive: true });
+  window.addEventListener('touchstart', e => {
+    if (autoScrollBtn && autoScrollBtn.contains(e.target)) return;
+    yieldAutoScroll('Auto-scroll paused on touch.');
+  }, { passive: true });
+
+  function syncMasonrySpan(el) {
+    if (!el || vaultViewMode !== 'gallery') return;
+    const h = el.getBoundingClientRect().height;
+    if (h <= 0) return;
+    const gap = window.innerWidth <= 960 ? 8 : 12;
+    el.style.gridRowEnd = `span ${Math.ceil((h + gap) / 4)}`;
+  }
+
+  const galleryMasonryRO = new ResizeObserver(entries => {
+    if (vaultViewMode !== 'gallery') return;
+    for (const entry of entries) {
+      syncMasonrySpan(entry.target);
+    }
+  });
+
+  function syncAllGalleryMasonry() {
+    if (vaultViewMode !== 'gallery') return;
+    for (const child of vaultListEl.children) {
+      syncMasonrySpan(child);
+    }
+  }
+
+  function fmtBytes(b) {
+    if (!b) return '';
+    if (b >= 1048576) return `${(b / 1048576).toFixed(1)} MB`;
+    if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+    return `${b} B`;
+  }
+
+  function vaultFileKey(it) {
+    return `${it.date}|${it.who}|${it.name || ''}|${it.bytes || 0}`;
+  }
+
+  function parseEmbedInfo(url) {
+    if (!url) return null;
+    const sp = /open\.spotify\.com\/(?:intl-[a-z]+\/)?(track|album|playlist|episode)\/([A-Za-z0-9]+)/i.exec(url);
+    if (sp) return { type: 'spotify', kind: sp[1].toLowerCase(), id: sp[2] };
+    const yt = /(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i.exec(url);
+    if (yt) return { type: 'youtube', id: yt[1] };
+    return null;
+  }
+
+  function getPreviewSpec(it) {
+    if (it.unavailable) {
+      return { mode: 'unavailable', reason: it.unavailReason || null };
+    }
+    if (it.isPrivateLocal) {
+      if (it.kind === 'link') return null; // NEVER auto-fetch or embed private URLs
+      if (it.privType === 'CONTACT') return { mode: 'vcard', url: it.localUrl };
+      return { mode: 'image', url: it.localUrl, thumb: it.thumbUrl || null };
+    }
+    if (it.kind === 'media') {
+      const mode = it.cat === 'videos' ? 'video' : it.cat === 'gifs' ? 'gif' : 'image';
+      return { mode, url: it.localUrl, thumb: it.thumbUrl || null };
+    }
+    if (it.kind === 'file') {
+      const key = vaultFileKey(it);
+      const m = localVaultManifest[key];
+      if (m) return { mode: m.kind, url: m.url, thumb: m.thumb || null };
+      if (unavailableKeys.has(key)) return { mode: 'unavailable', reason: null };
+      return null;
+    }
+    const emb = parseEmbedInfo(it.url);
+    if (emb) return { mode: emb.type, ...emb, url: it.url };
+    return null;
+  }
+
+  function pauseOtherMedia(exceptEl = null) {
+    document.querySelectorAll('#view-vault video, #view-vault audio, #vault-modal video, #vault-modal audio').forEach(el => {
+      if (el !== exceptEl && !el.paused) {
+        try { el.pause(); } catch {}
+      }
+    });
+  }
+
+  function clearGalleryStls() {
+    for (const fn of stlCleanups) {
+      try { fn(); } catch {}
+    }
+    stlCleanups.clear();
+  }
+
+  function stopModalStl() {
+    if (modalStlCleanup) {
+      try { modalStlCleanup(); } catch {}
+      modalStlCleanup = null;
+    }
+  }
+
+  function parseSTL(buffer) {
+    const dv = new DataView(buffer);
+    const bytes = new Uint8Array(buffer);
+    let isBinary = false;
+    if (buffer.byteLength > 84) {
+      const triCount = dv.getUint32(80, true);
+      if (84 + triCount * 50 === buffer.byteLength) isBinary = true;
+    }
+    const tris = [];
+    if (isBinary) {
+      const triCount = dv.getUint32(80, true);
+      const step = Math.max(1, Math.floor(triCount / 8500));
+      for (let i = 0; i < triCount; i += step) {
+        const off = 84 + i * 50;
+        const nx = dv.getFloat32(off, true);
+        const ny = dv.getFloat32(off + 4, true);
+        const nz = dv.getFloat32(off + 8, true);
+        const ax = dv.getFloat32(off + 12, true), ay = dv.getFloat32(off + 16, true), az = dv.getFloat32(off + 20, true);
+        const bx = dv.getFloat32(off + 24, true), by = dv.getFloat32(off + 28, true), bz = dv.getFloat32(off + 32, true);
+        const cx = dv.getFloat32(off + 36, true), cy = dv.getFloat32(off + 40, true), cz = dv.getFloat32(off + 44, true);
+        tris.push([ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz]);
+      }
+      return { tris, totalTris: triCount, sampled: step > 1 };
+    }
+    // ASCII STL fallback
+    const text = new TextDecoder('utf-8').decode(bytes);
+    const vRe = /vertex\s+([+-]?\d*\.?\d+(?:[eE][+-]?\d+)?)\s+([+-]?\d*\.?\d+(?:[eE][+-]?\d+)?)\s+([+-]?\d*\.?\d+(?:[eE][+-]?\d+)?)/g;
+    const verts = [];
+    let m;
+    while ((m = vRe.exec(text)) !== null) {
+      verts.push(parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]));
+    }
+    const totalTris = Math.floor(verts.length / 9);
+    const step = Math.max(1, Math.floor(totalTris / 8500));
+    for (let i = 0; i < totalTris; i += step) {
+      const k = i * 9;
+      const ax = verts[k], ay = verts[k + 1], az = verts[k + 2];
+      const bx = verts[k + 3], by = verts[k + 4], bz = verts[k + 5];
+      const cx = verts[k + 6], cy = verts[k + 7], cz = verts[k + 8];
+      const ux = bx - ax, uy = by - ay, uz = bz - az;
+      const vx = cx - ax, vy = cy - ay, vz = cz - az;
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      tris.push([ax, ay, az, bx, by, bz, cx, cy, cz, nx / len, ny / len, nz / len]);
+    }
+    return { tris, totalTris, sampled: step > 1 };
+  }
+
+  function mountStlViewer(canvas, url, statusEl, metaEl, controls = {}) {
+    let destroyed = false;
+    let rafId = 0;
+    let rotY = 0.55;
+    let rotX = -0.42;
+    let zoom = 1.0;
+    let autoSpin = true;
+    let wireframe = false;
+    let mesh = null;
+    let visible = true;
+
+    const ctx2 = canvas.getContext('2d');
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(180, Math.round(rect.width));
+      const h = Math.max(140, Math.round(rect.height));
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      ctx2.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { w, h };
+    };
+
+    const drawMesh = () => {
+      if (destroyed) return;
+      const { w, h } = resize();
+      ctx2.clearRect(0, 0, w, h);
+      if (!mesh) return;
+
+      const cy = Math.cos(rotY), sy = Math.sin(rotY);
+      const cx = Math.cos(rotX), sx = Math.sin(rotX);
+      const scale = Math.min(w, h) * 0.38 * zoom;
+      const ox = w * 0.5, oy = h * 0.5;
+      const tris = mesh.tris;
+      const proj = new Array(tris.length);
+      let count = 0;
+
+      const lx = 0.42, ly = -0.58, lz = 0.70;
+      const rx = -0.55, ry = 0.30, rz = 0.78;
+
+      for (let i = 0; i < tris.length; i++) {
+        const t = tris[i];
+        const nx1 = t[9] * cy + t[11] * sy;
+        const nz1 = -t[9] * sy + t[11] * cy;
+        const ny2 = t[10] * cx - nz1 * sx;
+        const nz2 = t[10] * sx + nz1 * cx;
+
+        const ax1 = t[0] * cy + t[2] * sy, az1 = -t[0] * sy + t[2] * cy;
+        const ay2 = t[1] * cx - az1 * sx, az2 = t[1] * sx + az1 * cx;
+
+        const bx1 = t[3] * cy + t[5] * sy, bz1 = -t[3] * sy + t[5] * cy;
+        const by2 = t[4] * cx - bz1 * sx, bz2 = t[4] * sx + bz1 * cx;
+
+        const cx1 = t[6] * cy + t[8] * sy, cz1 = -t[6] * sy + t[8] * cy;
+        const cy2 = t[7] * cx - cz1 * sx, cz2 = t[7] * sx + cz1 * cx;
+
+        const avgZ = (az2 + bz2 + cz2) / 3;
+        const pA = 3.6 / (3.6 - az2 * 0.55);
+        const pB = 3.6 / (3.6 - bz2 * 0.55);
+        const pC = 3.6 / (3.6 - cz2 * 0.55);
+
+        const diff = Math.max(0, Math.abs(nx1 * lx + ny2 * ly + nz2 * lz));
+        const rim = Math.max(0, Math.abs(nx1 * rx + ny2 * ry + nz2 * rz));
+        const shade = Math.min(1, 0.20 + diff * 0.68 + rim * 0.22);
+
+        proj[count++] = {
+          z: avgZ,
+          ax: ox + ax1 * scale * pA, ay: oy - ay2 * scale * pA,
+          bx: ox + bx1 * scale * pB, by: oy - by2 * scale * pB,
+          cx: ox + cx1 * scale * pC, cy: oy - cy2 * scale * pC,
+          shade,
+        };
+      }
+
+      proj.length = count;
+      proj.sort((a, b) => a.z - b.z);
+
+      for (let i = 0; i < count; i++) {
+        const p = proj[i];
+        ctx2.beginPath();
+        ctx2.moveTo(p.ax, p.ay);
+        ctx2.lineTo(p.bx, p.by);
+        ctx2.lineTo(p.cx, p.cy);
+        ctx2.closePath();
+        if (wireframe) {
+          ctx2.strokeStyle = `rgba(125, 218, 255, ${(0.28 + p.shade * 0.55).toFixed(2)})`;
+          ctx2.lineWidth = 0.7;
+          ctx2.stroke();
+        } else {
+          const r = Math.round(115 + p.shade * 125);
+          const g = Math.round(145 + p.shade * 102);
+          const b = Math.round(188 + p.shade * 64);
+          ctx2.fillStyle = `rgb(${r},${g},${b})`;
+          ctx2.fill();
+        }
+      }
+    };
+
+    const tick = () => {
+      if (destroyed) return;
+      if (visible && mesh) {
+        if (autoSpin) rotY += 0.0085;
+        drawMesh();
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const io = new IntersectionObserver(entries => {
+      visible = entries.some(en => en.isIntersecting);
+    }, { threshold: 0.05 });
+    io.observe(canvas);
+
+    let dragging = false, lx = 0, ly = 0;
+    const onDown = e => {
+      dragging = true; lx = e.clientX; ly = e.clientY;
+      autoSpin = false;
+      if (controls.spinBtn) controls.spinBtn.textContent = '▶ Spin';
+      canvas.setPointerCapture(e.pointerId);
+    };
+    const onMove = e => {
+      if (!dragging) return;
+      rotY += (e.clientX - lx) * 0.012;
+      rotX = Math.max(-1.45, Math.min(1.45, rotX + (e.clientY - ly) * 0.012));
+      lx = e.clientX; ly = e.clientY;
+      drawMesh();
+    };
+    const onUp = () => { dragging = false; };
+    const onWheel = e => {
+      if (!controls.allowWheel) return;
+      e.preventDefault();
+      zoom = Math.max(0.45, Math.min(2.8, zoom * (e.deltaY < 0 ? 1.1 : 0.91)));
+      drawMesh();
+    };
+
+    canvas.addEventListener('pointerdown', onDown);
+    canvas.addEventListener('pointermove', onMove);
+    canvas.addEventListener('pointerup', onUp);
+    canvas.addEventListener('pointercancel', onUp);
+    if (controls.allowWheel) canvas.addEventListener('wheel', onWheel, { passive: false });
+
+    if (controls.spinBtn) {
+      controls.spinBtn.addEventListener('click', () => {
+        autoSpin = !autoSpin;
+        controls.spinBtn.textContent = autoSpin ? '⏸ Spin' : '▶ Spin';
+      });
+    }
+    if (controls.wireBtn) {
+      controls.wireBtn.addEventListener('click', () => {
+        wireframe = !wireframe;
+        controls.wireBtn.classList.toggle('on', wireframe);
+        drawMesh();
+      });
+    }
+    if (controls.resetBtn) {
+      controls.resetBtn.addEventListener('click', () => {
+        rotY = 0.55; rotX = -0.42; zoom = 1.0; autoSpin = true;
+        if (controls.spinBtn) controls.spinBtn.textContent = '⏸ Spin';
+        drawMesh();
+      });
+    }
+
+    const cleanup = () => {
+      destroyed = true;
+      cancelAnimationFrame(rafId);
+      io.disconnect();
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onUp);
+      if (controls.allowWheel) canvas.removeEventListener('wheel', onWheel);
+    };
+
+    fetch(url).then(r => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.arrayBuffer();
+    }).then(buf => {
+      if (destroyed) return;
+      const parsed = parseSTL(buf);
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const t of parsed.tris) {
+        for (let k = 0; k < 9; k += 3) {
+          if (t[k] < minX) minX = t[k]; if (t[k] > maxX) maxX = t[k];
+          if (t[k + 1] < minY) minY = t[k + 1]; if (t[k + 1] > maxY) maxY = t[k + 1];
+          if (t[k + 2] < minZ) minZ = t[k + 2]; if (t[k + 2] > maxZ) maxZ = t[k + 2];
+        }
+      }
+      const cx0 = (minX + maxX) / 2, cy0 = (minY + maxY) / 2, cz0 = (minZ + maxZ) / 2;
+      const maxSpan = Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1;
+      const inv = 2 / maxSpan;
+      for (const t of parsed.tris) {
+        for (let k = 0; k < 9; k += 3) {
+          t[k] = (t[k] - cx0) * inv;
+          t[k + 1] = (t[k + 1] - cy0) * inv;
+          t[k + 2] = (t[k + 2] - cz0) * inv;
+        }
+      }
+      mesh = parsed;
+      if (statusEl) statusEl.textContent = `${fmtNum(parsed.totalTris)} triangles · Drag to spin`;
+      if (metaEl) metaEl.textContent = `${(maxX - minX).toFixed(1)}×${(maxY - minY).toFixed(1)}×${(maxZ - minZ).toFixed(1)} mm`;
+      tick();
+    }).catch(err => {
+      if (!destroyed && statusEl) statusEl.textContent = `Could not load STL: ${err.message}`;
+    });
+
+    return cleanup;
+  }
+
+  function closeVaultModal() {
+    stopModalStl();
+    pauseOtherMedia(null);
+    vmBodyEl.innerHTML = '';
+    vaultModalEl.hidden = true;
+  }
+
+  function openVaultModal(it, listForNav = null) {
+    stopVaultAutoScroll();
+    stopModalStl();
+    const spec = getPreviewSpec(it);
+    if (!spec) return;
+    pauseOtherMedia(null);
+
+    if (listForNav) {
+      modalItems = listForNav.filter(x => {
+        const s = getPreviewSpec(x);
+        return s && s.mode !== 'spotify' && s.mode !== 'youtube';
+      });
+      modalIdx = Math.max(0, modalItems.findIndex(x => x._vid === it._vid));
+    }
+
+    const isFile = it.kind === 'file';
+    const isMedia = it.kind === 'media';
+    const mediaLabel = isMedia
+      ? (it.mtype === 'VIDEO' ? `Video (${it.ext})` : it.mtype === 'GIF' ? 'Animated GIF' : `Image (${it.ext})`)
+      : '';
+    const displayName = isFile ? it.name : isMedia ? mediaLabel : it.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 62);
+    const metaHtml = `
+      <div class="vp-meta-card">
+        <div class="vp-item-title">${isFile ? colorize(it.name) : esc(displayName)}${it.dupCount > 1 ? `<span class="vault-dup-chip">×${it.dupCount}</span>` : ''}${it.isArchive ? `<span class="vault-arch-chip">PRE-${WRAP_YEAR}</span>` : ''}</div>
+        <div class="vp-item-meta">
+          <span class="p-tile-who ${it.who}">${it.who}</span>
+          <span>${esc(it.date)}</span>
+          ${isFile ? `<span>· ${esc(it.ftype)} · ${fmtBytes(it.bytes)}</span>` : isMedia ? `<span>· ${esc(it.mtype)}${it.bytes ? ` · ${fmtBytes(it.bytes)}` : ''}</span>` : `<span>· ${esc(it.dom)}</span>`}
+          ${it.reacts ? `<span>· ❤️ ${it.reacts}</span>` : ''}
+          ${it.replies ? `<span>· 💬 ${it.replies}</span>` : ''}
+        </div>
+        ${it.note ? `<div class="vp-item-note">${colorize(it.note)}</div>` : ''}
+      </div>
+    `;
+
+    vmFootEl.hidden = modalItems.length <= 1;
+    vmCountEl.textContent = `${modalIdx + 1} / ${modalItems.length}`;
+    vaultModalEl.hidden = false;
+
+    if (spec.mode === 'unavailable') {
+      const uType = isFile ? it.ftype : it.mtype;
+      vmTitleEl.textContent = `Unavailable Locally — ${uType}`;
+      vmExtLinkEl.hidden = true;
+      const reasonTxt = spec.reason || `This ${uType} attachment is recorded in the chat history (${fmtBytes(it.bytes) || 'size unknown'}), but the raw file was not downloaded to this Mac's Messages attachment cache.`;
+      vmBodyEl.innerHTML = `
+        ${metaHtml}
+        <div class="vp-unavail-box">
+          <div class="vp-unavail-title">Attachment unavailable on local disk</div>
+          <div>${esc(reasonTxt)}</div>
+          <div>Its metadata, timestamp, sender, and chat context are preserved here without fabricating missing files.</div>
+        </div>
+      `;
+      return;
+    }
+
+    if (spec.mode === 'vcard') {
+      vmTitleEl.textContent = `Contact Card (.vcf) — Local Only (${it.date})`;
+      vmExtLinkEl.href = spec.url;
+      vmExtLinkEl.textContent = 'Download .vcf ↗';
+      vmExtLinkEl.hidden = false;
+      vmBodyEl.innerHTML = `
+        ${metaHtml}
+        <pre class="vm-vcard-pre" id="vm-vcard-pre">Loading local contact card...</pre>
+      `;
+      fetch(spec.url).then(r => (r.ok ? r.text() : 'Unable to read local contact card.')).then(txt => {
+        const pre = document.getElementById('vm-vcard-pre');
+        if (pre) pre.textContent = txt.slice(0, 6000);
+      }).catch(() => {
+        const pre = document.getElementById('vm-vcard-pre');
+        if (pre) pre.textContent = 'Unable to read local contact card.';
+      });
+      return;
+    }
+
+    if (spec.mode === 'pdf') {
+      vmTitleEl.textContent = `PDF Reader — ${it.name}`;
+      vmExtLinkEl.href = spec.url;
+      vmExtLinkEl.textContent = 'Open Tab ↗';
+      vmExtLinkEl.hidden = false;
+      vmBodyEl.innerHTML = `
+        ${metaHtml}
+        <iframe class="vm-pdf-frame" src="${esc(spec.url)}#toolbar=1&navpanes=0&view=FitH" title="${esc(it.name)}"></iframe>
+      `;
+      return;
+    }
+
+    if (spec.mode === 'image' || spec.mode === 'gif') {
+      const isGif = spec.mode === 'gif';
+      vmTitleEl.textContent = isGif ? `Animated GIF — ${it.date}` : `Windows Picture and Fax Viewer — ${it.date}`;
+      vmExtLinkEl.href = spec.url;
+      vmExtLinkEl.textContent = isGif ? 'Open GIF ↗' : 'Full Image ↗';
+      vmExtLinkEl.hidden = false;
+      vmBodyEl.innerHTML = `
+        <div class="vm-img-stage">
+          <img src="${esc(spec.url)}" alt="${esc(displayName)}">
+        </div>
+        ${metaHtml}
+      `;
+      return;
+    }
+
+    if (spec.mode === 'video') {
+      vmTitleEl.textContent = `Windows Media Player 9 — Video (${it.date})`;
+      vmExtLinkEl.href = spec.url;
+      vmExtLinkEl.textContent = 'Raw Video ↗';
+      vmExtLinkEl.hidden = false;
+      vmBodyEl.innerHTML = `
+        <div class="vm-img-stage">
+          <video id="vm-video-el" controls autoplay playsinline src="${esc(spec.url)}"></video>
+        </div>
+        ${metaHtml}
+      `;
+      document.getElementById('vm-video-el')?.play().catch(() => {});
+      return;
+    }
+
+    if (spec.mode === 'audio') {
+      vmTitleEl.textContent = `Windows Media Player 9 — ${it.name}`;
+      vmExtLinkEl.href = spec.url;
+      vmExtLinkEl.textContent = 'Raw Audio ↗';
+      vmExtLinkEl.hidden = false;
+      const eqDelays = [0.05, 0.24, 0.12, 0.36, 0.18, 0.42, 0.08, 0.29, 0.15, 0.33, 0.21, 0.10, 0.38, 0.26];
+      vmBodyEl.innerHTML = `
+        ${metaHtml}
+        <div class="vp-wmp-wrap">
+          <div class="vp-wmp-deck" id="vm-wmp-deck">
+            <div class="vp-wmp-screen">
+              <div class="vp-wmp-bars">${eqDelays.map(d => `<span class="vp-wmp-bar" style="animation-delay:${d}s;"></span>`).join('')}</div>
+              <div class="vp-wmp-track">${esc(it.name)}</div>
+              <div class="vp-wmp-sub">${esc(it.who)} · ${esc(it.date)} · ${fmtBytes(it.bytes)}</div>
+            </div>
+            <audio class="vp-wmp-audio" id="vm-audio-el" controls autoplay src="${esc(spec.url)}"></audio>
+          </div>
+        </div>
+      `;
+      const dk = document.getElementById('vm-wmp-deck');
+      const au = document.getElementById('vm-audio-el');
+      if (au && dk) {
+        au.addEventListener('play', () => dk.classList.add('playing'));
+        au.addEventListener('pause', () => dk.classList.remove('playing'));
+        au.addEventListener('ended', () => dk.classList.remove('playing'));
+        au.play().catch(() => {});
+      }
+      return;
+    }
+
+    if (spec.mode === 'stl') {
+      vmTitleEl.textContent = `3D CAD Viewer — ${it.name}`;
+      vmExtLinkEl.href = spec.url;
+      vmExtLinkEl.textContent = 'Download STL ↗';
+      vmExtLinkEl.hidden = false;
+      vmBodyEl.innerHTML = `
+        ${metaHtml}
+        <div class="vm-stl-stage">
+          <canvas id="vm-stl-canvas"></canvas>
+          <div class="vp-stl-status" id="vm-stl-status">Loading 3D mesh...</div>
+          <div class="vp-stl-hint">Drag to rotate · Scroll to zoom</div>
+        </div>
+        <div class="vp-stl-bar">
+          <div class="vp-stl-bar-btns">
+            <button type="button" class="xp-btn" id="vm-stl-spin">⏸ Spin</button>
+            <button type="button" class="xp-btn" id="vm-stl-wire">Wireframe</button>
+            <button type="button" class="xp-btn" id="vm-stl-reset">Reset</button>
+          </div>
+          <span class="vp-stl-meta" id="vm-stl-meta">${fmtBytes(it.bytes)}</span>
+        </div>
+      `;
+      modalStlCleanup = mountStlViewer(
+        document.getElementById('vm-stl-canvas'),
+        spec.url,
+        document.getElementById('vm-stl-status'),
+        document.getElementById('vm-stl-meta'),
+        {
+          allowWheel: true,
+          spinBtn: document.getElementById('vm-stl-spin'),
+          wireBtn: document.getElementById('vm-stl-wire'),
+          resetBtn: document.getElementById('vm-stl-reset'),
+        }
+      );
+    }
+  }
+
+  function stepVaultModal(delta) {
+    if (!modalItems.length) return;
+    modalIdx = (modalIdx + delta + modalItems.length) % modalItems.length;
+    openVaultModal(modalItems[modalIdx]);
+  }
+
+  document.getElementById('vm-close').addEventListener('click', closeVaultModal);
+  document.getElementById('vm-prev').addEventListener('click', () => stepVaultModal(-1));
+  document.getElementById('vm-next').addEventListener('click', () => stepVaultModal(1));
+  vaultModalEl.addEventListener('click', e => { if (e.target === vaultModalEl) closeVaultModal(); });
+
+  function badgeForVault(it) {
+    if (it.isPrivateLocal) {
+      return { lbl: it.privType || 'PRIVATE', cls: 'unavail' };
+    }
+    if (it.unavailable) {
+      return { lbl: it.mtype || it.ftype || 'FILE', cls: 'unavail' };
+    }
+    if (it.kind === 'media') {
+      if (it.cat === 'videos') return { lbl: 'VIDEO', cls: 'video' };
+      if (it.cat === 'gifs') return { lbl: 'GIF', cls: 'gif' };
+      return { lbl: it.ext || 'IMAGE', cls: 'image' };
+    }
+    if (it.kind === 'file') {
+      if (unavailableKeys.has(vaultFileKey(it))) return { lbl: it.ftype, cls: 'unavail' };
+      const cls = it.ftype === 'PDF' ? 'pdf' : it.ftype === '3D CAD' ? 'cad' : it.ftype === 'AUDIO' ? 'audio' : it.ftype === 'FILE' ? 'image' : 'voice';
+      return { lbl: it.ftype, cls };
+    }
+    const d = it.dom || '';
+    if (d.includes('spotify')) return { lbl: 'SPOTIFY', cls: 'music' };
+    if (d.includes('soundcloud') || d.includes('ra.co')) return { lbl: 'MUSIC', cls: 'music' };
+    if (d.includes('partiful')) return { lbl: 'PARTIFUL', cls: 'events' };
+    if (d.includes('luma')) return { lbl: 'LUMA', cls: 'events' };
+    if (d.includes('maps.')) return { lbl: 'MAPS', cls: 'events' };
+    if (d === 'x.com' || d === 'twitter.com') return { lbl: 'X.COM', cls: '' };
+    if (d.includes('instagram')) return { lbl: 'IG', cls: '' };
+    if (d.includes('youtube') || d.includes('youtu.be')) return { lbl: 'YOUTUBE', cls: '' };
+    if (d.includes('tiktok')) return { lbl: 'TIKTOK', cls: '' };
+    if (d.includes('reddit')) return { lbl: 'REDDIT', cls: '' };
+    if (d.includes('github')) return { lbl: 'GITHUB', cls: '' };
+    return { lbl: (it.cat || 'WEB').toUpperCase(), cls: it.cat === 'music' ? 'music' : it.cat === 'events' ? 'events' : '' };
+  }
+
+  function renderVaultSidebar() {
+    if (!vaultData) return;
+    const st = vaultData.stats;
+    const countCat = id => {
+      if (id === 'all') return vaultAllItems.filter(x => !x.isPrivateLocal).length;
+      if (id === 'private') return vaultAllItems.filter(x => x.isPrivateLocal).length;
+      if (id === 'archive') return vaultAllItems.filter(x => !x.isPrivateLocal && x.isArchive).length;
+      if (id === 'unavail') return vaultAllItems.filter(x => !x.isPrivateLocal && (x.unavailable || (x.kind === 'file' && unavailableKeys.has(vaultFileKey(x))))).length;
+      return vaultAllItems.filter(x => !x.isPrivateLocal && x.cat === id).length;
+    };
+
+    const cats = [
+      ['all',    'All Content',       countCat('all')],
+      ['files',  'Docs, Audio & CAD', countCat('files')],
+    ];
+    if (localVaultExtended) {
+      cats.push(['__div__', 'Localhost Media', 0]);
+      cats.push(['videos',  'Videos',           countCat('videos')]);
+      cats.push(['gifs',    'GIFs',             countCat('gifs')]);
+      cats.push(['images',  'Extra Images',     countCat('images')]);
+      cats.push(['archive', `Pre-${WRAP_YEAR} Archive`, countCat('archive')]);
+      if (countCat('unavail') > 0) cats.push(['unavail', 'Unavailable Locally', countCat('unavail')]);
+      if (countCat('private') > 0) {
+        cats.push(['__div__', '127.0.0.1 Only', 0]);
+        cats.push(['private', 'Private (Local Only)', countCat('private')]);
+      }
+      cats.push(['__div__', 'Link Folders', 0]);
+    }
+    cats.push(
+      ['music',  'Music & Sets',      countCat('music')],
+      ['events', 'Parties & Spots',   countCat('events')],
+      ['social', 'Social & Video',    countCat('social')],
+      ['tech',   'Tech & Builds',     countCat('tech')],
+      ['web',    'Web & Gear',        countCat('web')]
+    );
+
+    vaultCatsEl.innerHTML = cats.map(([id, lbl, cnt]) => {
+      if (id === '__div__') return `<div class="vault-cat-divider">${lbl}</div>`;
+      return `
+        <button type="button" class="vault-cat-btn ${vaultCat === id ? 'on' : ''}" data-cat="${id}">
+          <span>${lbl}</span>
+          <span class="vault-cat-cnt">${fmtNum(cnt)}</span>
+        </button>
+      `;
+    }).join('');
+    vaultCatsEl.querySelectorAll('.vault-cat-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        stopVaultAutoScroll();
+        vaultCat = btn.dataset.cat;
+        vaultDom = '';
+        vaultLimit = 60;
+        if (vaultWrapEl) vaultWrapEl.scrollTop = 0;
+        renderVaultSidebar();
+        renderVaultList();
+      });
+    });
+
+    vaultClearDomBtn.hidden = !vaultDom;
+    vaultDomsEl.innerHTML = (st.topDomains || []).map(([dom, cnt]) => `
+      <button type="button" class="vault-dom-pill ${vaultDom === dom ? 'on' : ''}" data-dom="${esc(dom)}">${esc(dom)} (${cnt})</button>
+    `).join('');
+    vaultDomsEl.querySelectorAll('.vault-dom-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        stopVaultAutoScroll();
+        const nextDom = vaultDom === btn.dataset.dom ? '' : btn.dataset.dom;
+        vaultDom = nextDom;
+        if (vaultDom) {
+          // If the active folder cannot contain this domain (e.g. Videos, Extra Images, Files, Private, or a different link folder),
+          // switch directly to All Content while preserving compatible filters (sender, month, search, sort, layout).
+          const catCompatible = vaultCat === 'all'
+            || (vaultCat === 'archive' && vaultAllItems.some(x => !x.isPrivateLocal && x.isArchive && x.dom === vaultDom))
+            || (vaultCat !== 'private' && vaultCat !== 'unavail' && vaultAllItems.some(x => !x.isPrivateLocal && x.cat === vaultCat && x.dom === vaultDom));
+          if (!catCompatible) vaultCat = 'all';
+        }
+        vaultLimit = 60;
+        if (vaultWrapEl) vaultWrapEl.scrollTop = 0;
+        renderVaultSidebar();
+        renderVaultList();
+      });
+    });
+
+    const hasOlder = vaultAllItems.some(x => x.isArchive);
+    vaultMonthsEl.innerHTML = `<button type="button" class="xp-btn ${vaultMonth === 'all' ? 'on' : ''}" data-mo="all">All</button>` +
+      MONTHS.map((m, i) => {
+        const key = `${WRAP_YEAR}-${String(i + 1).padStart(2, '0')}`;
+        return `<button type="button" class="xp-btn ${vaultMonth === key ? 'on' : ''}" data-mo="${key}">${m}</button>`;
+      }).join('') +
+      (hasOlder ? `<button type="button" class="xp-btn ${vaultMonth === 'older' ? 'on' : ''}" data-mo="older">Older</button>` : '');
+    vaultMonthsEl.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        stopVaultAutoScroll();
+        vaultMonth = btn.dataset.mo;
+        vaultLimit = 60;
+        if (vaultWrapEl) vaultWrapEl.scrollTop = 0;
+        renderVaultSidebar();
+        renderVaultList();
+      });
+    });
+  }
+
+  function renderGalleryCard(it) {
+    const spec = getPreviewSpec(it);
+    const mode = spec?.mode || 'link';
+    const isFile = it.kind === 'file';
+    const isMedia = it.kind === 'media';
+    const isUnavail = mode === 'unavailable';
+
+    const reactPill = (it.reacts || it.replies)
+      ? `<span class="vg-react-chip">${it.reacts ? `❤️ ${it.reacts}` : ''}${it.reacts && it.replies ? ' · ' : ''}${it.replies ? `💬 ${it.replies}` : ''}</span>`
+      : '';
+    const extraTags = `${it.dupCount > 1 ? `<span class="vault-dup-chip">×${it.dupCount}</span>` : ''}${it.isArchive ? `<span class="vault-arch-chip">PRE-${WRAP_YEAR}</span>` : ''}`;
+    const pvForFoot = (!it.isPrivateLocal && !isFile && mode === 'link') ? localLinkPreviews[it.url] : null;
+    const footHtml = `
+      <div class="vg-foot">
+        <div class="vg-foot-left">
+          <span class="p-tile-who ${it.who}">${it.who}</span>
+          <span>${esc(it.date)}</span>
+          ${extraTags}
+        </div>
+        <div class="vg-foot-right">
+          ${it.bytes ? `<span>${fmtBytes(it.bytes)}</span>` : ''}
+          ${(mode === 'audio' || (mode === 'link' && !pvForFoot?.image) || mode === 'spotify' || mode === 'unavailable') && reactPill ? reactPill : ''}
+        </div>
+      </div>
+    `;
+
+    if (isUnavail) {
+      const label = isFile ? it.name : `${it.mtype || 'Media'} (${it.ext || 'FILE'})`;
+      return `
+        <article class="vg-card is-unavail" data-vid="${it._vid}">
+          <div class="vg-unavail-stage">
+            <span class="vault-unavail-chip" style="margin-left:0;">Unavailable locally</span>
+            <div class="vg-title" style="white-space:normal;">${isFile ? colorize(label) : esc(label)}</div>
+            <div class="vg-unavail-msg">${esc(spec.reason || 'Not downloaded in local Messages cache')}</div>
+          </div>
+          <div class="vg-meta">
+            ${it.note ? `<div class="vg-note">${colorize(it.note)}</div>` : ''}
+            ${footHtml}
+          </div>
+        </article>
+      `;
+    }
+
+    if (mode === 'vcard') {
+      return `
+        <article class="vg-card is-private" data-vid="${it._vid}">
+          <div class="vg-vcard-stage">
+            <span class="vg-priv-pill">LOCAL ONLY · CONTACT CARD</span>
+            <div class="vg-title">Contact Card (.vcf · ${fmtBytes(it.bytes)})</div>
+            <div class="vg-vcard-actions">
+              <button type="button" class="xp-btn" data-act="modal">Inspect .vcf</button>
+              <a class="xp-btn" href="${esc(spec.url)}" download="contact.vcf" style="text-decoration:none;">Download .vcf</a>
+            </div>
+          </div>
+          <div class="vg-meta">
+            ${it.note ? `<div class="vg-note">${esc(it.note)}</div>` : ''}
+            ${footHtml}
+          </div>
+        </article>
+      `;
+    }
+
+    if (mode === 'image' || mode === 'gif') {
+      const src = spec.thumb || spec.url;
+      const tag = it.isPrivateLocal ? 'LOCAL ONLY' : (mode === 'gif' ? 'GIF' : (it.ext || 'PNG'));
+      return `
+        <article class="vg-card vg-media ${it.isPrivateLocal ? 'is-private' : ''}" data-vid="${it._vid}">
+          <div class="vg-stage img-stage" data-act="modal">
+            <img src="${esc(src)}" alt="" loading="lazy" decoding="async">
+            <span class="vg-corner-tag ${mode === 'gif' ? 'gif' : ''}">${esc(tag)}</span>
+            <div class="vg-corner-right">${reactPill}</div>
+          </div>
+          <div class="vg-meta">
+            ${it.note ? `<div class="vg-note">${it.isPrivateLocal ? esc(it.note) : colorize(it.note)}</div>` : ''}
+            ${footHtml}
+          </div>
+        </article>
+      `;
+    }
+
+    if (mode === 'video') {
+      return `
+        <article class="vg-card vg-video" data-vid="${it._vid}" data-video-url="${esc(spec.url)}">
+          <div class="vg-stage" data-act="play-video">
+            <img src="${esc(spec.url)}?poster=1" alt="" loading="lazy" decoding="async">
+            <div class="vg-play-overlay"><span class="vg-play-orb" aria-label="Play video">▶</span></div>
+            <span class="vg-corner-tag">${esc(it.ext || 'VIDEO')}</span>
+            <div class="vg-corner-right">
+              ${reactPill}
+              <button type="button" class="vg-expand-btn" data-act="modal" title="Open large player">⤢</button>
+            </div>
+          </div>
+          <div class="vg-meta">
+            ${it.note ? `<div class="vg-note">${colorize(it.note)}</div>` : ''}
+            ${footHtml}
+          </div>
+        </article>
+      `;
+    }
+
+    if (mode === 'audio') {
+      const eqDelays = [0.05, 0.24, 0.12, 0.36, 0.18, 0.42, 0.08, 0.29, 0.15, 0.33, 0.21];
+      return `
+        <article class="vg-card vg-audio" data-vid="${it._vid}">
+          <div class="vg-wmp-stage">
+            <div class="vg-wmp-head">
+              <span>WMP 9 · ${esc(it.ftype)}</span>
+              <span>${fmtBytes(it.bytes)}</span>
+            </div>
+            <div class="vg-wmp-vis" data-act="toggle-audio" title="Click to play / pause">
+              <div class="vg-wmp-eq">${eqDelays.map(d => `<span style="animation-delay:${d}s;"></span>`).join('')}</div>
+              <div class="vg-wmp-title">${esc(it.name)}</div>
+            </div>
+            <audio class="vg-wmp-audio" controls preload="none" src="${esc(spec.url)}"></audio>
+          </div>
+          <div class="vg-meta">
+            ${it.note ? `<div class="vg-note">${colorize(it.note)}</div>` : ''}
+            ${footHtml}
+          </div>
+        </article>
+      `;
+    }
+
+    if (mode === 'pdf') {
+      return `
+        <article class="vg-card vg-pdf" data-vid="${it._vid}">
+          <div class="vg-stage tall pdf-stage" data-act="modal">
+            ${spec.thumb ? `<img src="${esc(spec.thumb)}" alt="" loading="lazy">` : `<div class="vp-empty" style="text-align:center;">PDF Document</div>`}
+            <span class="vg-corner-tag pdf">PDF</span>
+            <div class="vg-corner-right">${reactPill}</div>
+          </div>
+          <div class="vg-meta">
+            <div class="vg-title" title="${esc(it.name)}">${colorize(it.name)}</div>
+            ${it.note ? `<div class="vg-note">${colorize(it.note)}</div>` : ''}
+            ${footHtml}
+          </div>
+        </article>
+      `;
+    }
+
+    if (mode === 'stl') {
+      return `
+        <article class="vg-card vg-stl" data-vid="${it._vid}" data-stl-url="${esc(spec.url)}">
+          <div class="vg-stl-stage">
+            <canvas class="vg-stl-cv"></canvas>
+            <span class="vg-corner-tag cad">3D CAD</span>
+            <div class="vg-corner-right">
+              <button type="button" class="vg-expand-btn" data-act="modal" title="Expand 3D viewer">⤢</button>
+            </div>
+            <div class="vg-stl-ctrls">
+              <button type="button" class="vg-expand-btn vg-stl-wire">Wire</button>
+              <span class="vg-stl-dim">Drag to spin</span>
+            </div>
+          </div>
+          <div class="vg-meta">
+            <div class="vg-title" title="${esc(it.name)}">${colorize(it.name)}</div>
+            ${it.note ? `<div class="vg-note">${colorize(it.note)}</div>` : ''}
+            ${footHtml}
+          </div>
+        </article>
+      `;
+    }
+
+    if (mode === 'youtube') {
+      const thumb = `https://i.ytimg.com/vi/${esc(spec.id)}/hqdefault.jpg`;
+      return `
+        <article class="vg-card vg-youtube" data-vid="${it._vid}" data-yt-id="${esc(spec.id)}">
+          <div class="vg-stage wide" data-act="play-yt">
+            <img src="${thumb}" alt="" loading="lazy">
+            <div class="vg-play-overlay"><span class="vg-play-orb yt" aria-label="Play YouTube video">▶</span></div>
+            <span class="vg-corner-tag">YOUTUBE</span>
+            <div class="vg-corner-right">
+              ${reactPill}
+              <a class="vg-expand-btn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" title="Open on YouTube">↗</a>
+            </div>
+          </div>
+          <div class="vg-meta">
+            ${it.note ? `<div class="vg-note">${colorize(it.note)}</div>` : `<div class="vg-title">${esc(it.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 46))}</div>`}
+            ${footHtml}
+          </div>
+        </article>
+      `;
+    }
+
+    if (mode === 'spotify') {
+      return `
+        <article class="vg-card vg-spotify" data-vid="${it._vid}">
+          <div class="vg-sp-stage mounted">
+            <iframe src="https://open.spotify.com/embed/${esc(spec.kind)}/${esc(spec.id)}?utm_source=generator" height="152" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy" title="Spotify"></iframe>
+          </div>
+          <div class="vg-meta">
+            ${it.note ? `<div class="vg-note">${colorize(it.note)}</div>` : ''}
+            ${footHtml}
+          </div>
+        </article>
+      `;
+    }
+
+    // Rich Site Preview or Clean Bookmark Card (never auto-fetch/embed private, sensitive, or tokenized URLs!)
+    const b = badgeForVault(it);
+    const pv = (!it.isPrivateLocal && !isFile) ? localLinkPreviews[it.url] : null;
+    const isLocalHost = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+    const canOnDemandFetch = Boolean(isLocalHost && localVaultExtended && !it.isPrivateLocal && !isFile && !pv && isSafeOnDemandPreviewUrl(it.url));
+
+    if (pv && pv.image) {
+      return `
+        <article class="vg-card vg-link vg-link-rich" data-vid="${it._vid}">
+          <a class="vg-stage link-stage" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" style="display:block;text-decoration:none;">
+            <img src="${esc(pv.image)}" alt="" loading="lazy" decoding="async">
+            <span class="vg-corner-tag">${esc(pv.siteName || it.dom)}</span>
+            <div class="vg-corner-right">${reactPill}</div>
+          </a>
+          <div class="vg-link-body">
+            ${pv.title ? `<a class="vg-link-title" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${colorize(pv.title)}</a>` : ''}
+            ${pv.summary && !it.note ? `<div class="vg-link-summary">${colorize(pv.summary)}</div>` : ''}
+            ${it.note ? `<div class="vg-link-quote">${colorize(it.note)}</div>` : ''}
+          </div>
+          <div class="vg-meta">${footHtml}</div>
+        </article>
+      `;
+    }
+
+    return `
+      <article class="vg-card vg-link ${it.isPrivateLocal ? 'is-private' : ''}" data-vid="${it._vid}">
+        <div class="vg-link-head">
+          <div class="vg-link-head-left">
+            ${pv && pv.icon ? `<img class="vg-link-icon" src="${esc(pv.icon)}" alt="" loading="lazy">` : ''}
+            <span class="vg-link-dom">${esc(isFile ? it.ftype : (pv?.siteName || it.dom))}</span>
+          </div>
+          ${it.isPrivateLocal
+            ? '<span class="vg-priv-pill">LOCAL ONLY</span>'
+            : canOnDemandFetch
+              ? `<button type="button" class="vg-fetch-btn" data-act="fetch-preview" title="Fetch safe direct preview">Preview</button>`
+              : `<span class="vault-badge ${b.cls}" style="width:auto;padding:2px 6px;">${esc(b.lbl)}</span>`}
+        </div>
+        <div class="vg-link-body">
+          ${pv && pv.title ? `<a class="vg-link-title" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${colorize(pv.title)}</a>` : ''}
+          ${pv && pv.summary ? `<div class="vg-link-summary">${colorize(pv.summary)}</div>` : ''}
+          ${it.note ? `<div class="vg-link-quote">${it.isPrivateLocal ? esc(it.note) : colorize(it.note)}</div>` : ''}
+          ${isFile
+            ? `<div class="vg-title" style="white-space:normal;">${colorize(it.name)}</div>`
+            : `<a class="vg-link-url" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 74))}${it.url.length > 84 ? '…' : ''}</a>`}
+        </div>
+        <div class="vg-meta">${footHtml}</div>
+      </article>
+    `;
+  }
+
+  function renderVaultList() {
+    if (!vaultData) return;
+    clearGalleryStls();
+    galleryMasonryRO.disconnect();
+    const q = vaultQuery.trim().toLowerCase();
+    let list = vaultAllItems.filter(it => {
+      if (vaultCat === 'private') {
+        if (!it.isPrivateLocal) return false;
+      } else {
+        // Keep privacy-excluded records strictly isolated inside Private (Local Only)
+        if (it.isPrivateLocal) return false;
+        if (vaultCat === 'archive') {
+          if (!it.isArchive) return false;
+        } else if (vaultCat === 'unavail') {
+          if (!(it.unavailable || (it.kind === 'file' && unavailableKeys.has(vaultFileKey(it))))) return false;
+        } else if (vaultCat !== 'all' && it.cat !== vaultCat) {
+          return false;
+        }
+      }
+      if (vaultWho !== 'all' && it.who !== vaultWho) return false;
+      if (vaultMonth === 'older') {
+        if (!it.isArchive) return false;
+      } else if (vaultMonth !== 'all' && it.month !== vaultMonth) {
+        return false;
+      }
+      if (vaultDom && it.dom !== vaultDom) return false;
+      if (q) {
+        const hay = `${it.name || ''} ${it.url || ''} ${it.dom || ''} ${it.note || ''} ${it.ftype || ''} ${it.mtype || ''} ${it.ext || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const isItemUnavail = x => (x.unavailable || (x.kind === 'file' && unavailableKeys.has(vaultFileKey(x)))) ? 1 : 0;
+    const unavailCmp = (a, b) => (vaultCat === 'unavail' ? 0 : (isItemUnavail(a) - isItemUnavail(b)));
+
+    if (vaultSort === 'top') {
+      list.sort((a, b) =>
+        unavailCmp(a, b)
+        || ((b.reacts * 3 + b.replies * 2 + (b.kind === 'file' ? 2 : 0)) - (a.reacts * 3 + a.replies * 2 + (a.kind === 'file' ? 2 : 0)))
+        || b.date.localeCompare(a.date)
+      );
+    } else if (vaultSort === 'newest') {
+      list.sort((a, b) => unavailCmp(a, b) || b.date.localeCompare(a.date));
+    } else {
+      list.sort((a, b) => unavailCmp(a, b) || a.date.localeCompare(b.date));
+    }
+
+    vaultFilteredItems = list;
+    vaultMatchEl.textContent = fmtNum(list.length);
+    vaultListEl.className = vaultViewMode === 'gallery' ? 'vault-gallery' : 'vault-list';
+
+    if (!list.length) {
+      vaultListEl.innerHTML = '<div class="vault-empty">No items match this filter.</div>';
+      return;
+    }
+
+    const slice = list.slice(0, vaultLimit);
+    const moreHtml = list.length > vaultLimit ? `
+      <div class="vault-more-wrap">
+        <button type="button" class="xp-btn" id="vault-load-more">Show more (${fmtNum(list.length - vaultLimit)} remaining)</button>
+      </div>
+    ` : '';
+
+    const privBannerHtml = vaultCat === 'private' ? `
+      <div class="vault-priv-banner">
+        <span><strong>Localhost Only (127.0.0.1) — Private Archive:</strong> Excluded from deployable files. Links are rendered as static text only and are never auto-fetched or embedded.</span>
+        <span class="vg-priv-pill">${fmtNum(list.length)} PRIVATE RECORDS</span>
+      </div>
+    ` : '';
+
+    if (vaultViewMode === 'gallery') {
+      vaultListEl.innerHTML = privBannerHtml + slice.map(renderGalleryCard).join('') + moreHtml;
+
+      // Observe every child for tight row-span masonry (zero vertical holes beside tall cards, preserving readable order!)
+      for (const child of vaultListEl.children) {
+        galleryMasonryRO.observe(child);
+        syncMasonrySpan(child);
+      }
+
+      // Wire direct inline playback & lightbox triggers right on the gallery cards!
+      vaultListEl.querySelectorAll('.vg-card').forEach(card => {
+        const it = vaultAllItems.find(x => x._vid === Number(card.dataset.vid));
+        if (!it) return;
+
+        // Inline Video play right on card thumbnail (mounts <video> on click to avoid GPU layer blowout!)
+        const vidStage = card.querySelector('[data-act="play-video"]');
+        if (vidStage && card.dataset.videoUrl) {
+          vidStage.addEventListener('click', e => {
+            if (e.target.closest('[data-act="modal"]')) return;
+            const url = card.dataset.videoUrl;
+            const expBtn = vidStage.querySelector('[data-act="modal"]');
+            vidStage.innerHTML = `<video class="live-playing" controls autoplay playsinline src="${esc(url)}"></video>`;
+            if (expBtn) {
+              const wrap = document.createElement('div');
+              wrap.className = 'vg-corner-right';
+              wrap.appendChild(expBtn);
+              vidStage.appendChild(wrap);
+            }
+            const video = vidStage.querySelector('video');
+            if (!video) return;
+            pauseOtherMedia(video);
+            video.play().catch(() => {});
+            card.classList.add('is-playing');
+            video.addEventListener('pause', () => card.classList.remove('is-playing'));
+            video.addEventListener('play', () => { pauseOtherMedia(video); card.classList.add('is-playing'); });
+          }, { once: true });
+        }
+
+        // Inline Audio / Voice WMP9 card playback
+        const audioEl = card.querySelector('audio.vg-wmp-audio');
+        const visEl = card.querySelector('[data-act="toggle-audio"]');
+        if (audioEl) {
+          audioEl.addEventListener('play', () => { pauseOtherMedia(audioEl); card.classList.add('is-playing'); });
+          audioEl.addEventListener('pause', () => card.classList.remove('is-playing'));
+          audioEl.addEventListener('ended', () => card.classList.remove('is-playing'));
+          if (visEl) {
+            visEl.addEventListener('click', () => {
+              if (audioEl.paused) audioEl.play().catch(() => {});
+              else audioEl.pause();
+            });
+          }
+        }
+
+        // Inline YouTube thumbnail -> live iframe swap
+        const ytStage = card.querySelector('[data-act="play-yt"]');
+        if (ytStage) {
+          ytStage.addEventListener('click', e => {
+            if (e.target.closest('a')) return;
+            pauseOtherMedia(null);
+            const id = card.dataset.ytId;
+            ytStage.innerHTML = `<iframe src="https://www.youtube.com/embed/${esc(id)}?autoplay=1&rel=0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen title="YouTube"></iframe>`;
+            card.classList.add('is-playing');
+          }, { once: true });
+        }
+
+        // Live Interactive 3D STL directly on the card!
+        if (card.dataset.stlUrl) {
+          const cv = card.querySelector('.vg-stl-cv');
+          const wireBtn = card.querySelector('.vg-stl-wire');
+          const dimEl = card.querySelector('.vg-stl-dim');
+          if (cv) {
+            const clean = mountStlViewer(cv, card.dataset.stlUrl, null, dimEl, { wireBtn, allowWheel: false });
+            stlCleanups.add(clean);
+          }
+        }
+
+        // Safe on-demand direct link preview (never auto-fetched, never available on private/tokenized URLs)
+        const fetchBtn = card.querySelector('[data-act="fetch-preview"]');
+        if (fetchBtn && !it.isPrivateLocal && isSafeOnDemandPreviewUrl(it.url)) {
+          fetchBtn.addEventListener('click', async e => {
+            e.stopPropagation();
+            fetchBtn.disabled = true;
+            fetchBtn.textContent = 'Loading…';
+            try {
+              const res = await fetch(`/api/local-link-preview?url=${encodeURIComponent(it.url)}`);
+              const data = await res.json();
+              if (data && !data.error && !data.blocked && (data.title || data.summary || data.image)) {
+                localLinkPreviews[it.url] = data;
+                const tmp = document.createElement('div');
+                tmp.innerHTML = renderGalleryCard(it).trim();
+                const freshCard = tmp.firstElementChild;
+                if (freshCard) {
+                  galleryMasonryRO.unobserve(card);
+                  card.replaceWith(freshCard);
+                  galleryMasonryRO.observe(freshCard);
+                  syncMasonrySpan(freshCard);
+                }
+              } else {
+                fetchBtn.textContent = data?.blocked ? 'Blocked' : 'No preview';
+              }
+            } catch {
+              fetchBtn.textContent = 'Unavailable';
+            }
+          });
+        }
+
+        // Wide XP Lightbox modal trigger (Images, GIFs, PDFs, Expand buttons, Unavailable details)
+        card.querySelectorAll('[data-act="modal"]').forEach(btn => {
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            openVaultModal(it, vaultFilteredItems);
+          });
+        });
+        if (card.classList.contains('is-unavail')) {
+          card.style.cursor = 'pointer';
+          card.addEventListener('click', () => openVaultModal(it, vaultFilteredItems));
+        }
+      });
+    } else {
+      // Compact List mode
+      vaultListEl.innerHTML = privBannerHtml + slice.map(it => {
+        const b = badgeForVault(it);
+        const isFile = it.kind === 'file';
+        const isMedia = it.kind === 'media';
+        const spec = getPreviewSpec(it);
+        const isUnavail = spec?.mode === 'unavailable';
+        const isPrev = Boolean(spec);
+        const playLbl = !spec || isUnavail ? ''
+          : spec.mode === 'audio' ? '▶ Play'
+          : spec.mode === 'video' ? '▶ Play'
+          : spec.mode === 'pdf' ? 'Read PDF'
+          : spec.mode === 'stl' ? '3D View'
+          : spec.mode === 'gif' ? 'View GIF'
+          : spec.mode === 'image' ? 'View'
+          : '';
+
+        let leftHtml;
+        if (spec && spec.thumb && isFile && spec.mode === 'pdf') {
+          leftHtml = `<div class="vault-left-col"><div class="vault-pdf-thumb"><img src="${esc(spec.thumb)}" alt="" loading="lazy"><span class="vault-pdf-tag">PDF</span></div></div>`;
+        } else if (spec && spec.thumb && (isMedia || spec.mode === 'image')) {
+          const tagTxt = isMedia ? (it.mtype === 'GIF' ? 'GIF' : it.ext) : 'PNG';
+          leftHtml = `<div class="vault-left-col"><div class="vault-media-thumb"><img src="${esc(spec.thumb)}" alt="" loading="lazy" decoding="async"><span class="vault-media-tag">${esc(tagTxt)}</span></div></div>`;
+        } else {
+          leftHtml = `<div class="vault-left-col"><span class="vault-badge ${b.cls}">${esc(b.lbl)}</span></div>`;
+        }
+
+        const extraBadges = `${it.dupCount > 1 ? `<span class="vault-dup-chip">×${it.dupCount}</span>` : ''}${it.isArchive ? `<span class="vault-arch-chip">PRE-${WRAP_YEAR}</span>` : ''}${isUnavail ? '<span class="vault-unavail-chip">Unavailable locally</span>' : ''}`;
+        let titleHtml;
+        if (isFile) {
+          titleHtml = `<div class="vault-filename">${colorize(it.name)}${playLbl ? `<span class="vault-play-chip">${playLbl}</span>` : ''}${extraBadges}</div>`;
+        } else if (isMedia) {
+          const mTitle = it.mtype === 'VIDEO' ? `Video (${it.ext})` : it.mtype === 'GIF' ? 'Animated GIF' : `Image (${it.ext})`;
+          titleHtml = `<div class="vault-filename">${esc(mTitle)}${playLbl ? `<span class="vault-play-chip">${playLbl}</span>` : ''}${extraBadges}</div>`;
+        } else {
+          titleHtml = `<a class="vault-link" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 88))}${it.url.length > 98 ? '…' : ''}</a>${extraBadges}`;
+        }
+
+        const subMeta = isFile
+          ? `${esc(it.ftype)} · ${fmtBytes(it.bytes)} · ${isUnavail ? 'not downloaded on local disk' : isPrev ? 'click to open' : 'local archive only'}`
+          : isMedia
+            ? `${esc(it.mtype)}${it.bytes ? ` · ${fmtBytes(it.bytes)}` : ''} · ${isUnavail ? 'not downloaded on local disk' : `local media${it.dupCount > 1 ? ` · ${it.dupCount} copies merged` : ''}`}`
+            : `${esc(it.dom)}`;
+
+        return `
+          <div class="vault-row ${isFile ? 'is-file' : ''} ${isUnavail ? 'is-unavail' : ''} ${isPrev && it.kind !== 'link' ? 'is-previewable' : ''}" data-vid="${it._vid}">
+            ${leftHtml}
+            <div class="vault-main">
+              ${titleHtml}
+              ${it.note ? `<div class="vault-note">${colorize(it.note)}</div>` : ''}
+              <div class="vault-submeta">${subMeta}</div>
+            </div>
+            <div class="vault-right">
+              <div class="vault-dt-who">
+                <span>${esc(it.date)}</span>
+                <span class="p-tile-who ${it.who}">${it.who}</span>
+              </div>
+              <div class="vault-pills">
+                ${it.reacts ? `<span class="vault-pill">❤️ ${it.reacts}</span>` : ''}
+                ${it.replies ? `<span class="vault-pill rep">💬 ${it.replies}</span>` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('') + moreHtml;
+
+      vaultListEl.querySelectorAll('.vault-row.is-previewable').forEach(row => {
+        row.addEventListener('click', () => {
+          const it = vaultAllItems.find(x => x._vid === Number(row.dataset.vid));
+          if (it) openVaultModal(it, vaultFilteredItems);
+        });
+      });
+    }
+
+    const moreBtn = document.getElementById('vault-load-more');
+    if (moreBtn) {
+      moreBtn.addEventListener('click', () => {
+        vaultLimit += 80;
+        renderVaultList();
+      });
+    }
+  }
+
+  let vaultLoadPromise = null;
+
+  async function ensureVaultLoaded() {
+    if (vaultData) return;
+    if (vaultLoadPromise) return vaultLoadPromise;
+    vaultLoadPromise = (async () => {
+      try {
+        const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+        const [vd, manifest, extData, linkPreviews] = await Promise.all([
+          fetch('data/vault-data.json').then(r => r.json()),
+          isLocal ? fetch('/api/local-vault-manifest').then(r => (r.ok ? r.json() : {})).catch(() => ({})) : Promise.resolve({}),
+          isLocal ? fetch('/api/local-vault-extended').then(r => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null),
+          isLocal ? fetch('/api/local-link-previews').then(r => (r.ok ? r.json() : {})).catch(() => ({})) : Promise.resolve({}),
+        ]);
+        vaultData = vd;
+        localVaultManifest = manifest || {};
+        localVaultExtended = extData || null;
+        localLinkPreviews = linkPreviews || {};
+        unavailableKeys = new Set((extData && extData.unavailableVaultKeys) || []);
+        const combined = [
+          ...(vaultData.files || []),
+          ...((extData && extData.extraFiles) || []),
+          ...(vaultData.links || []),
+          ...((extData && extData.extraLinks) || []),
+          ...((extData && extData.extraMedia) || []),
+          ...((extData && extData.unavailableMedia) || []),
+          ...((extData && extData.privateLocalItems) || []),
+        ];
+        vaultAllItems = combined.map((it, i) => ({ ...it, _vid: i + 1 }));
+
+        const totalFmt = fmtNum(vaultAllItems.length);
+        const tbVault = document.querySelector('.xp-tb-pill[data-view="vault"]');
+        const titleVault = document.getElementById('tb-vault-count');
+        if (tbVault) tbVault.textContent = `03 Vault (${totalFmt})`;
+        if (titleVault) {
+          titleVault.textContent = extData ? `${totalFmt} vault items` : `${totalFmt} links & files`;
+        }
+        vaultSearchEl.placeholder = extData
+          ? `Search ${totalFmt} links, PDFs, audio, videos, GIFs, images, or notes...`
+          : `Search ${totalFmt} links, PDFs, audio demos, domains, or chat notes...`;
+
+        renderVaultSidebar();
+        renderVaultList();
+      } catch (err) {
+        vaultListEl.innerHTML = `<div class="vault-empty">Could not load vault data: ${esc(err.message)}</div>`;
+      }
+    })();
+    return vaultLoadPromise;
+  }
+
+  vaultSearchEl.addEventListener('input', () => { stopVaultAutoScroll(); vaultQuery = vaultSearchEl.value; vaultLimit = 60; if (vaultWrapEl) vaultWrapEl.scrollTop = 0; renderVaultList(); });
+  vaultSortEl.addEventListener('change', () => { stopVaultAutoScroll(); vaultSort = vaultSortEl.value; vaultLimit = 60; if (vaultWrapEl) vaultWrapEl.scrollTop = 0; renderVaultList(); });
+  vaultClearDomBtn.addEventListener('click', () => { stopVaultAutoScroll(); vaultDom = ''; if (vaultWrapEl) vaultWrapEl.scrollTop = 0; renderVaultSidebar(); renderVaultList(); });
+  document.querySelectorAll('#vault-view-toggle button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      stopVaultAutoScroll();
+      vaultViewMode = btn.dataset.mode;
+      document.querySelectorAll('#vault-view-toggle button').forEach(b => b.classList.toggle('on', b === btn));
+      if (vaultWrapEl) vaultWrapEl.scrollTop = 0;
+      renderVaultList();
+    });
+  });
+  document.querySelectorAll('#vault-who button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      stopVaultAutoScroll();
+      vaultWho = btn.dataset.who;
+      document.querySelectorAll('#vault-who button').forEach(b => b.classList.toggle('on', b === btn));
+      vaultLimit = 60;
+      if (vaultWrapEl) vaultWrapEl.scrollTop = 0;
+      renderVaultList();
+    });
+  });
+
+  // Global keyboard shortcuts (1-5 views, ←/→ for viewer / vault modal / map slideshow / principles!)
+  window.addEventListener('keydown', e => {
+    if (vaultAutoScrolling && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Escape', ' '].includes(e.key)) {
+      stopVaultAutoScroll('Auto-scroll paused.');
+      if (e.key === 'Escape') return;
+    }
+    if (!vaultModalEl.hidden) {
+      if (e.key === 'Escape') closeVaultModal();
+      else if (e.key === 'ArrowLeft') stepVaultModal(-1);
+      else if (e.key === 'ArrowRight') stepVaultModal(1);
+      return;
+    }
+    if (!viewerEl.hidden) {
+      if (e.key === 'Escape') closeViewer();
+      else if (e.key === 'ArrowLeft') stepViewer(-1);
+      else if (e.key === 'ArrowRight') stepViewer(1);
+      return;
+    }
+    if (activeView === 'map' && mapAreaTray && !mapAreaTray.hidden && e.key === 'Escape') {
+      closeAreaTray({ keepStack: true });
+      return;
+    }
+    if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+    if (e.key === '1') switchView('map');
+    else if (e.key === '2') switchView('photos');
+    else if (e.key === '3') switchView('vault');
+    else if (e.key === '4') switchView('aim');
+    else if (e.key === '5') switchView('principles');
+    else if (e.key === 'ArrowLeft') {
+      if (activeView === 'principles') stepAllPrinciples(-1);
+      else if (activeView === 'map') jumpToLandmark(activeLmIdx - 1);
+      else if (activeView === 'aim') renderAimLog(activeAimIdx - 1);
+    } else if (e.key === 'ArrowRight') {
+      if (activeView === 'principles') stepAllPrinciples(1);
+      else if (activeView === 'map') jumpToLandmark(activeLmIdx + 1);
+      else if (activeView === 'aim') renderAimLog(activeAimIdx + 1);
+    } else if (activeView === 'map' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomMapBy(1.35); }
+      else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomMapBy(1 / 1.35); }
+      else if (e.key === '0') { e.preventDefault(); stopTour(); closeAreaTray({ keepStack: false }); fitMapToSelectedTime(); }
+    }
+  });
+
+  // Initial render (fit cleanly to January 2026's actual available geotagged content)
+  updateTelemetry();
+  syncMapSize();
+  fitMapToSelectedTime({ snap: true });
+  drawWave();
+  void ensureVaultLoaded();
+}
+
+boot().catch(err => {
+  console.error('Group Chat Wrapped init failed:', err);
+});
