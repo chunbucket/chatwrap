@@ -7,11 +7,13 @@ Privacy contract:
 - Serves the selection UI exclusively on 127.0.0.1 with a per-run CSRF/session token
   and opens it directly in the user's browser.
 - Never prints the chooser URL, port, session token, chat IDs, display names, counts,
-  dates, handles, phone numbers, emails, or message text to stdout or stderr.
+  dates, handles, phone numbers, emails, denylist words, or message text to stdout/stderr.
 - If browser opening fails, immediately shuts down the temporary server (invalidating
   the token) and emits only an opaque error status with a manual local retry hint.
-- Writes only { chat_id, year, selected_at } to gitignored local state
-  (default: scratch/chat-selection.json, mode 0600) and emits only an opaque status.
+- Writes only { chat_id, year, mode, consent, export_media, title, labels, has_denylist,
+  selected_at } to gitignored local state (default: scratch/chat-selection.json, mode 0600),
+  optional redaction terms to gitignored scratch/denylist.txt (0600), and initial progress
+  to scratch/build-status.json (0600), emitting only an opaque status line.
 """
 import argparse
 import datetime
@@ -19,6 +21,7 @@ import html
 import json
 import os
 import pathlib
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -101,26 +104,76 @@ def safe_state_label(state_path: pathlib.Path) -> str:
         return state_path.name
 
 
-def write_selection(state_path: pathlib.Path, chat_id: int, year: int):
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "chat_id": int(chat_id),
-        "year": int(year),
-        "selected_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
-    }
-    tmp_path = state_path.with_suffix(state_path.suffix + ".tmp")
-    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+def write_text_atomic(path: pathlib.Path, content: str, mode: int = 0o600):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2)
-            fh.write("\n")
+            fh.write(content)
     except Exception:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
         raise
-    os.chmod(tmp_path, 0o600)
-    os.replace(tmp_path, state_path)
-    os.chmod(state_path, 0o600)
+    os.chmod(tmp_path, mode)
+    os.replace(tmp_path, path)
+    os.chmod(path, mode)
+
+
+def write_selection(
+    state_path: pathlib.Path,
+    chat_id: int,
+    year: int,
+    mode: str = "metadata_only",
+    consent: bool = False,
+    export_media: bool = False,
+    title: str = "",
+    labels: str = "",
+    denylist_lines=None,
+):
+    clean_title = re.sub(r"[\r\n\t]+", " ", (title or "").strip())[:48]
+    clean_labels = ",".join(
+        re.sub(r"[^A-Za-z0-9_-]", "", part.strip())[:12]
+        for part in (labels or "").split(",")
+        if re.sub(r"[^A-Za-z0-9_-]", "", part.strip())
+    )
+    denylist_terms = [t.strip() for t in (denylist_lines or []) if t.strip() and not t.strip().startswith("#")]
+    has_denylist = len(denylist_terms) > 0
+
+    payload = {
+        "chat_id": int(chat_id),
+        "year": int(year),
+        "mode": "full_consented" if (mode == "full_consented" and consent) else "metadata_only",
+        "consent": bool(mode == "full_consented" and consent),
+        "export_media": bool(export_media),
+        "title": clean_title,
+        "labels": clean_labels,
+        "has_denylist": has_denylist,
+        "selected_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+    write_text_atomic(state_path, json.dumps(payload, indent=2) + "\n", mode=0o600)
+
+    if has_denylist:
+        deny_path = state_path.parent / "denylist.txt"
+        write_text_atomic(deny_path, "\n".join(denylist_terms) + "\n", mode=0o600)
+
+    status_path = state_path.parent / "build-status.json"
+    write_text_atomic(
+        status_path,
+        json.dumps(
+            {
+                "phase": "starting",
+                "step": 1,
+                "totalSteps": 5 if payload["mode"] == "full_consented" else 3,
+                "label": "Selection saved locally — starting extraction...",
+                "updatedAt": payload["selected_at"],
+            },
+            indent=2,
+        )
+        + "\n",
+        mode=0o600,
+    )
+    return payload
 
 
 def render_page(chats, year: int, token: str, state_label: str) -> bytes:
@@ -152,7 +205,7 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>chatwrap — Local Chat Chooser</title>
+  <title>chatwrap — Pick a Group Chat</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -163,14 +216,15 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
       display: flex; align-items: flex-start; justify-content: center;
     }}
     .win {{
-      width: 100%; max-width: 640px; background: #ece9d8;
+      width: 100%; max-width: 680px; background: #ece9d8;
       border: 2px solid #0054e3; border-radius: 8px 8px 4px 4px;
-      box-shadow: 0 12px 30px rgba(0, 20, 60, 0.35); overflow: hidden;
+      box-shadow: 0 14px 36px rgba(0, 20, 60, 0.38); overflow: hidden;
     }}
     .tb {{
-      background: linear-gradient(180deg, #245edb 0%, #1941a5 100%);
+      background: linear-gradient(180deg, #3a83f1 0%, #245edb 18%, #1d52c4 86%, #133c9e 100%);
       color: #fff; font-weight: 700; padding: 8px 12px;
       display: flex; justify-content: space-between; align-items: center;
+      text-shadow: 0 1px 1px rgba(0,0,0,0.4);
     }}
     .badge {{ font-size: 11px; font-weight: 600; background: rgba(255,255,255,0.18); padding: 2px 8px; border-radius: 10px; }}
     .body {{ padding: 14px; }}
@@ -178,13 +232,14 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
       background: #ffffe1; border: 1px solid #b8ab72; padding: 8px 10px;
       border-radius: 3px; margin-bottom: 12px; font-size: 12px;
     }}
-    .yearbar {{ display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }}
-    .yearbar input[type="number"] {{
-      width: 88px; padding: 4px 6px; border: 1px solid #7f9db9; background: #fff; font: inherit;
+    .yearbar {{ display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }}
+    .yearbar input[type="number"], .field input[type="text"], .field textarea {{
+      padding: 5px 7px; border: 1px solid #7f9db9; background: #fff; font: inherit; border-radius: 2px;
     }}
+    .yearbar input[type="number"] {{ width: 88px; }}
     .list {{
-      max-height: 360px; overflow: auto; background: #fff;
-      border: 1px solid #7f9db9; border-radius: 2px;
+      max-height: 240px; overflow: auto; background: #fff;
+      border: 1px solid #7f9db9; border-radius: 2px; margin-bottom: 12px;
     }}
     .row {{
       display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px;
@@ -197,6 +252,27 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
     .row-name {{ font-weight: 700; color: #0a246a; }}
     .row-meta {{ font-size: 11.5px; color: #4d5970; }}
     .empty {{ padding: 18px; color: #5b6577; text-align: center; }}
+    .panel {{
+      background: #f7f5eb; border: 1px solid #c6c1ac; border-radius: 3px;
+      padding: 10px 12px; margin-bottom: 12px; display: grid; gap: 10px;
+    }}
+    .grid2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }}
+    @media (max-width: 560px) {{ .grid2 {{ grid-template-columns: 1fr; }} }}
+    .field {{ display: flex; flex-direction: column; gap: 3px; }}
+    .field label {{ font-weight: 700; font-size: 12px; color: #0a246a; }}
+    .field small {{ font-size: 11px; color: #546176; }}
+    .mode-card {{
+      background: #fff; border: 1px solid #7f9db9; border-radius: 3px;
+      padding: 8px 10px; display: flex; gap: 8px; align-items: flex-start; cursor: pointer;
+    }}
+    .mode-card:hover {{ background: #f2f7ff; }}
+    .mode-card strong {{ color: #0a246a; }}
+    .consent-box {{
+      background: #fff6db; border: 1px solid #c8a23e; border-radius: 3px;
+      padding: 8px 10px; font-size: 12px; display: flex; gap: 8px; align-items: flex-start;
+    }}
+    .consent-box[hidden] {{ display: none; }}
+    .chk-row {{ display: flex; gap: 8px; align-items: center; font-size: 12.5px; font-weight: 600; }}
     .actions {{ display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }}
     button {{
       font: inherit; font-weight: 600; padding: 6px 14px; cursor: pointer;
@@ -214,12 +290,12 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
 <body>
   <main class="win">
     <header class="tb">
-      <span>chatwrap — Select Group Chat</span>
+      <span>chatwrap — Pick Your Group Chat</span>
       <span class="badge">127.0.0.1 only</span>
     </header>
     <div class="body">
       <div class="note">
-        <strong>Private local chooser:</strong> Chat names, counts, dates, and this session token stay in your local browser and are <strong>never</strong> printed to stdout or sent to your coding agent. Saving writes only the selected chat ID &amp; year into gitignored <code>{html.escape(state_label)}</code>.
+        <strong>Private local chooser:</strong> Chat names, counts, dates, and this session token stay in this local browser tab and are <strong>never</strong> printed to stdout or sent to your coding agent. Saving writes only into gitignored <code>{html.escape(state_label)}</code>.
       </div>
       <form class="yearbar" method="get" action="/">
         <input type="hidden" name="token" value="{html.escape(token)}">
@@ -227,31 +303,105 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
         <input id="year-input" type="number" name="year" value="{year}" min="2008" max="2100" required>
         <button type="submit">Load Year</button>
       </form>
-      <form method="post" action="/select">
+      <form method="post" action="/select" id="select-form">
         <input type="hidden" name="token" value="{html.escape(token)}">
         <input type="hidden" name="year" value="{year}">
         <div class="list" role="radiogroup" aria-label="Local group chats">
           {list_body}
         </div>
+
+        <div class="panel">
+          <div class="grid2">
+            <div class="field">
+              <label for="title-input">Wrapped Title (optional)</label>
+              <input id="title-input" type="text" name="title" maxlength="48" placeholder="e.g. SUMMER CREW">
+              <small>Generic nickname; chat display name is never copied.</small>
+            </div>
+            <div class="field">
+              <label for="labels-input">Participant Initials (optional)</label>
+              <input id="labels-input" type="text" name="labels" maxlength="64" placeholder="e.g. A, B, C">
+              <small>Blank auto-assigns A, B, C… (never phones/emails).</small>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="deny-input">Words / Companies / Names to Redact with ████ (optional)</label>
+            <input id="deny-input" type="text" name="denylist" maxlength="500" placeholder="comma-separated, saved locally to scratch/denylist.txt">
+          </div>
+
+          <label class="chk-row">
+            <input type="checkbox" name="export_media" value="yes" checked>
+            <span>Include EXIF-stripped photos &amp; coarse 0.1° map pins</span>
+          </label>
+
+          <label class="mode-card">
+            <input type="radio" name="mode" value="metadata_only" checked>
+            <span>
+              <strong>Metadata-Only (Strictest — Default)</strong><br>
+              <small>Builds stats, 365-day waveform, leaderboard, EXIF-stripped photos &amp; coarse map locally. Zero message text ever enters agent context.</small>
+            </span>
+          </label>
+
+          <label class="mode-card">
+            <input type="radio" name="mode" value="full_consented">
+            <span>
+              <strong>Full Wrapped (Stories, 2004 AIM Highlights, Core Principles &amp; Vault Links)</strong><br>
+              <small>Locally pre-redacts phones, emails, handles, tokens &amp; your redaction list into <code>scratch/redacted-excerpts.json</code>, then lets your coding agent draft the full wrapped.</small>
+            </span>
+          </label>
+
+          <label class="consent-box" id="consent-box" hidden>
+            <input type="checkbox" name="consent" value="yes" id="consent-chk">
+            <span><strong>Explicit consent required:</strong> I understand pre-redacted excerpts will be read by my coding agent to write monthly stories, highlights, and principles, and cloud-backed agents may transmit context to their remote model provider.</span>
+          </label>
+        </div>
+
         <div class="actions">
           <button type="submit" formaction="/cancel" formnovalidate>Cancel</button>
-          <button type="submit" class="primary"{submit_attr}>Save Selection Locally</button>
+          <button type="submit" class="primary" id="build-btn"{submit_attr}>Build My Wrapped →</button>
         </div>
       </form>
-      <div class="foot">Read-only SQLite query against local Messages database. This temporary server closes automatically after you choose.</div>
+      <div class="foot">Read-only SQLite query against local Messages database. This temporary chooser closes automatically after you choose.</div>
     </div>
   </main>
+  <script>
+    const modeRadios = [...document.querySelectorAll('input[name="mode"]')];
+    const consentBox = document.getElementById('consent-box');
+    const consentChk = document.getElementById('consent-chk');
+    const buildBtn = document.getElementById('build-btn');
+    const initiallyDisabled = buildBtn.disabled;
+    function syncMode() {{
+      const isFull = document.querySelector('input[name="mode"]:checked')?.value === 'full_consented';
+      consentBox.hidden = !isFull;
+      consentChk.required = isFull;
+      if (!isFull) consentChk.checked = false;
+      buildBtn.disabled = initiallyDisabled || (isFull && !consentChk.checked);
+    }}
+    modeRadios.forEach(r => r.addEventListener('change', syncMode));
+    consentChk.addEventListener('change', syncMode);
+    syncMode();
+  </script>
 </body>
 </html>
 """
     return doc.encode("utf-8")
 
 
-def render_done_page(title: str, detail: str) -> bytes:
+def render_done_page(title: str, detail: str, redirect_url: str = "") -> bytes:
+    redir_meta = f'<meta http-equiv="refresh" content="0;url={html.escape(redirect_url)}">' if redirect_url else ""
+    redir_js = f'<script>window.location.replace({json.dumps(redirect_url)});</script>' if redirect_url else ""
+    progress_html = (
+        """
+        <div class="bar-well"><div class="bar-fill"></div></div>
+        """
+        if redirect_url
+        else ""
+    )
     doc = f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  {redir_meta}
   <title>chatwrap — {html.escape(title)}</title>
   <style>
     body {{
@@ -269,6 +419,14 @@ def render_done_page(title: str, detail: str) -> bytes:
     .body {{ padding: 16px; }}
     h1 {{ font-size: 16px; margin: 0 0 8px; color: #0a246a; }}
     p {{ margin: 0; color: #24324a; }}
+    .bar-well {{
+      height: 20px; background: #fff; border: 1px solid #686868; border-radius: 3px;
+      padding: 3px; margin-top: 12px; overflow: hidden;
+    }}
+    .bar-fill {{
+      height: 100%; width: 35%;
+      background: repeating-linear-gradient(90deg, #34d058 0px, #22b14c 8px, #8ef2a2 8px, #fff 10px);
+    }}
   </style>
 </head>
 <body>
@@ -277,8 +435,10 @@ def render_done_page(title: str, detail: str) -> bytes:
     <div class="body">
       <h1>{html.escape(title)}</h1>
       <p>{html.escape(detail)}</p>
+      {progress_html}
     </div>
   </main>
+  {redir_js}
 </body>
 </html>
 """
@@ -295,11 +455,22 @@ def main(argv=None):
     parser.add_argument("--state", default=str(DEFAULT_STATE), help="Ignored local JSON file to write selection")
     parser.add_argument("--port", type=int, default=4741, help="Localhost port (0 for ephemeral)")
     parser.add_argument("--timeout", type=int, default=300, help="Seconds before auto-closing")
+    parser.add_argument(
+        "--loading-url",
+        default="",
+        help="Optional localhost loading screen URL (e.g. http://127.0.0.1:4740/loading.html) to open right after selection.",
+    )
     args = parser.parse_args(argv)
 
     if not os.path.exists(args.db):
         print(json.dumps({"status": "error", "reason": "chat_db_not_found"}), flush=True)
         sys.exit(1)
+
+    loading_url = ""
+    if args.loading_url:
+        pu = urllib.parse.urlparse(args.loading_url)
+        if pu.scheme == "http" and pu.hostname in ("127.0.0.1", "localhost"):
+            loading_url = args.loading_url
 
     state_path = pathlib.Path(args.state)
     state_label = safe_state_label(state_path)
@@ -385,6 +556,20 @@ def main(argv=None):
                 self.send_html(400, render_done_page("Invalid Input", "Please select a valid group chat and year."))
                 return
 
+            mode = (form.get("mode") or ["metadata_only"])[0]
+            if mode not in ("metadata_only", "full_consented"):
+                mode = "metadata_only"
+            consent = (form.get("consent") or [""])[0] == "yes"
+            if mode == "full_consented" and not consent:
+                self.send_html(400, render_done_page("Consent Required", "Full Wrapped mode requires checking the explicit consent box."))
+                return
+
+            export_media = (form.get("export_media") or [""])[0] == "yes"
+            title = (form.get("title") or [""])[0]
+            labels = (form.get("labels") or [""])[0]
+            raw_deny = (form.get("denylist") or [""])[0]
+            deny_lines = [part.strip() for part in re.split(r"[,\r\n]+", raw_deny) if part.strip()]
+
             try:
                 valid_ids = {c["chat_id"] for c in query_chats(args.db, yr, max(args.limit, 500))}
             except sqlite3.Error:
@@ -395,14 +580,28 @@ def main(argv=None):
                 self.send_html(400, render_done_page("Invalid Selection", "Selected chat was not found for that year."))
                 return
 
-            write_selection(state_path, chat_id, yr)
+            saved = write_selection(
+                state_path,
+                chat_id,
+                yr,
+                mode=mode,
+                consent=consent,
+                export_media=export_media,
+                title=title,
+                labels=labels,
+                denylist_lines=deny_lines,
+            )
             result["status"] = "selected"
             result["stateFile"] = state_label
+            result["mode"] = saved["mode"]
+            result["exportMedia"] = saved["export_media"]
+            result["hasDenylist"] = saved["has_denylist"]
             self.send_html(
                 200,
                 render_done_page(
                     "Selection Saved Locally",
-                    f"Saved to ignored local file {state_label} (without printing chat IDs, names, or tokens to your agent). You can close this tab and return to your terminal.",
+                    "Starting local build..." if loading_url else f"Saved to ignored local file {state_label} (without printing chat IDs, names, or tokens to your agent). You can close this tab and return to your terminal.",
+                    redirect_url=loading_url,
                 ),
             )
             done_event.set()
@@ -438,7 +637,18 @@ def main(argv=None):
     server.server_close()
 
     if result["status"] == "selected":
-        print(json.dumps({"status": "selected", "stateFile": result["stateFile"]}), flush=True)
+        print(
+            json.dumps(
+                {
+                    "status": "selected",
+                    "stateFile": result["stateFile"],
+                    "mode": result["mode"],
+                    "exportMedia": result["exportMedia"],
+                    "hasDenylist": result["hasDenylist"],
+                }
+            ),
+            flush=True,
+        )
         sys.exit(0)
     elif result["status"] == "cancelled":
         print(json.dumps({"status": "cancelled"}), flush=True)

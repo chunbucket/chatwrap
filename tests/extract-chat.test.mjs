@@ -101,16 +101,18 @@ c.execute(
 for mid in (1001, 1002, 1003, 1004):
     c.execute("INSERT INTO chat_message_join VALUES (42, ?)", (mid,))
 
-# Attachments: valid EXIF JPEG, corrupt JPEG, missing JPEG, unsupported MOV
+# Attachments: valid EXIF JPEG, corrupt JPEG, missing JPEG, real MOV video, and Apple internal pluginPayloadAttachment
 c.execute("INSERT INTO attachment VALUES (201, ?, 'image/jpeg', 12000)", (valid_img,))
 c.execute("INSERT INTO attachment VALUES (202, ?, 'image/jpeg', 100)", (corrupt_img,))
 c.execute("INSERT INTO attachment VALUES (203, ?, 'image/jpeg', 5000)", (missing_img,))
 c.execute("INSERT INTO attachment VALUES (204, ?, 'video/quicktime', 99000)", (mov_path,))
+c.execute("INSERT INTO attachment VALUES (205, '/tmp/cache-preview.pluginPayloadAttachment', '', 4200)")
 
 c.execute("INSERT INTO message_attachment_join VALUES (1001, 201)")
 c.execute("INSERT INTO message_attachment_join VALUES (1001, 202)")
 c.execute("INSERT INTO message_attachment_join VALUES (1003, 203)")
 c.execute("INSERT INTO message_attachment_join VALUES (1003, 204)")
+c.execute("INSERT INTO message_attachment_join VALUES (1001, 205)")
 
 conn.commit()
 conn.close()
@@ -202,7 +204,9 @@ test('extract-chat.py runs metadata-only by default (Option A), emits opaque sta
     assert.equal(wd.landmarks[0].quote, '');
     const vdOptA = JSON.parse(vdRaw);
     assert.equal(vdOptA.links.length, 0);
+    assert.equal(vdOptA.files.length, 1, 'Apple pluginPayloadAttachment caches must be excluded from vault_files');
     assert.equal(vdOptA.files[0].cat, 'files');
+    assert.equal(vdOptA.files[0].ftype, 'VIDEO');
     assert.match(vdOptA.files[0].month, /^\d{4}-\d{2}$/);
 
     const val = validateWrappedBundle(outDir);
@@ -277,15 +281,21 @@ test('extract-chat.py requires explicit opt-in for redacted text, strips EXIF & 
     assert.equal(statusObj.mediaExport, true);
     assert.equal(statusObj.coverage, 'partial');
 
-    // Verify exported JPEG exists and has ZERO EXIF/XMP/secret bytes
+    // Verify exported JPEG exists, resolves offline coarse metro label ("San Francisco"), and has ZERO EXIF/XMP/secret bytes
     const wd = JSON.parse(fs.readFileSync(path.join(outDir, 'data/wrapped-data.json'), 'utf8'));
     assert.equal(wd.photos.length, 1);
     assert.equal(wd.photos[0].month, '2026-03');
+    assert.equal(wd.photos[0].city, 'San Francisco');
     assert.equal(wd.photos[0].lat, 37.8);
     assert.equal(wd.photos[0].lon, -122.4);
     assert.equal(wd.worldCities.length, 1);
+    assert.equal(wd.worldCities[0].city, 'San Francisco');
     assert.equal(wd.worldCities[0].lat, 37.8);
     assert.equal(wd.worldCities[0].lon, -122.4);
+
+    // Verify build-status.json written with writing_narrative phase for XP loading screen
+    const buildStatus = JSON.parse(fs.readFileSync(path.join(outDir, 'scratch/build-status.json'), 'utf8'));
+    assert.equal(buildStatus.phase, 'writing_narrative');
 
     const exportedJpg = fs.readFileSync(path.join(outDir, wd.photos[0].src));
     assert.equal(exportedJpg[0], 0xff);
@@ -482,4 +492,49 @@ test('wrapped.js renders empty peakMoments, empty principles, blank quotes, and 
   assert.ok(prRes.html.includes('No principles added yet'));
   assert.equal(prRes.prevDis, true);
   assert.equal(prRes.nextDis, true);
+});
+
+test('extract-chat.py --from-selection honors browser consent, denylist, and build-status transitions and fails closed without consent', () => {
+  const tmpDir = fs.mkdtempSync(path.join('/tmp', 'chatwrap-fromsel-'));
+  try {
+    const dbPath = path.join(tmpDir, 'chat.db');
+    const outDir = path.join(tmpDir, 'out');
+    const scratchDir = path.join(outDir, 'scratch');
+    fs.mkdirSync(scratchDir, { recursive: true });
+    fs.mkdirSync(path.join(outDir, 'data'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'data/land.geojson'), path.join(outDir, 'data/land.geojson'));
+
+    createSyntheticExtractionDb(dbPath, {
+      validImgPath: path.join(tmpDir, 'missing1.jpg'),
+      corruptImgPath: path.join(tmpDir, 'missing2.jpg'),
+      missingImgPath: path.join(tmpDir, 'missing3.jpg'),
+      movPath: path.join(tmpDir, 'private-clip.mov'),
+    });
+
+    const statePath = path.join(scratchDir, 'chat-selection.json');
+    // 1. Fail closed if mode is full_consented without consent: true
+    fs.writeFileSync(statePath, JSON.stringify({ chat_id: 42, year: 2026, mode: 'full_consented', consent: false }));
+    const blocked = spawnSync('python3', [EXTRACT_SCRIPT, '--db', dbPath, '--state', statePath, '--out-dir', outDir, '--from-selection'], { encoding: 'utf8' });
+    assert.equal(blocked.status, 1);
+    assert.equal(JSON.parse(blocked.stdout.trim()).reason, 'redaction_opt_in_required');
+
+    // 2. Succeed with consent: true + local scratch/denylist.txt
+    fs.writeFileSync(path.join(scratchDir, 'denylist.txt'), 'SYNTHETIC_CODENAME_OMEGA\n');
+    fs.writeFileSync(statePath, JSON.stringify({
+      chat_id: 42, year: 2026, mode: 'full_consented', consent: true,
+      export_media: false, title: 'WIZARD DEMO', labels: 'X,Y,Z', has_denylist: true,
+    }));
+    const ok = spawnSync('python3', [EXTRACT_SCRIPT, '--db', dbPath, '--state', statePath, '--out-dir', outDir, '--from-selection'], { encoding: 'utf8' });
+    assert.equal(ok.status, 0, `Expected exit 0, got ${ok.status}. out=${ok.stdout} err=${ok.stderr}`);
+    assertOpaqueOutput(ok.stdout, ok.stderr, [tmpDir, 'WIZARD DEMO']);
+    const wd = JSON.parse(fs.readFileSync(path.join(outDir, 'data/wrapped-data.json'), 'utf8'));
+    assert.equal(wd.meta.title, 'WIZARD DEMO');
+    assert.deepEqual(wd.meta.members.map(m => m.id), ['X', 'Y', 'Z']);
+    const excerpts = fs.readFileSync(path.join(scratchDir, 'redacted-excerpts.json'), 'utf8');
+    assert.equal(excerpts.includes('SYNTHETIC_CODENAME_OMEGA'), false);
+    const st = JSON.parse(fs.readFileSync(path.join(scratchDir, 'build-status.json'), 'utf8'));
+    assert.equal(st.phase, 'writing_narrative');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

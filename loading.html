@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>chatwrap — Building Your Wrapped...</title>
+  <link rel="icon" href="assets/aim-runner.svg" type="image/svg+xml">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font: 13px/1.45 Tahoma, "Segoe UI", -apple-system, sans-serif;
+      color: #162238;
+      background: #3a7bd5 url("assets/xp-bliss.jpg") center/cover no-repeat fixed;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .xp-dialog {
+      width: 100%;
+      max-width: 520px;
+      background: #ece9d8;
+      border: 2px solid #0054e3;
+      border-radius: 8px 8px 4px 4px;
+      box-shadow: 0 18px 44px rgba(0, 18, 56, 0.42);
+      overflow: hidden;
+    }
+    .xp-tb {
+      background: linear-gradient(180deg, #3a83f1 0%, #245edb 18%, #1d52c4 86%, #133c9e 100%);
+      color: #fff;
+      font-weight: 700;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45);
+    }
+    .xp-tb-left { display: flex; align-items: center; gap: 8px; }
+    .xp-badge {
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.2);
+      padding: 2px 8px;
+      border-radius: 10px;
+    }
+    .xp-body { padding: 18px; }
+    .xp-lead {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .xp-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 6px;
+      background: linear-gradient(180deg, #ffffff 0%, #dce7fb 100%);
+      border: 1px solid #7f9db9;
+      display: grid;
+      place-items: center;
+      flex: none;
+    }
+    h1 { font-size: 16px; margin: 0 0 2px; color: #0a246a; }
+    .sub { margin: 0; font-size: 12px; color: #4d5970; }
+    .xp-progress-well {
+      height: 22px;
+      background: #fff;
+      border: 1px solid #686868;
+      border-radius: 3px;
+      box-shadow: inset 1px 1px 2px rgba(0, 0, 0, 0.18);
+      padding: 3px;
+      overflow: hidden;
+      position: relative;
+      margin-bottom: 14px;
+    }
+    .xp-progress-fill {
+      height: 100%;
+      width: 24%;
+      transition: width 0.45s ease;
+      background: repeating-linear-gradient(
+        90deg,
+        #34d058 0px,
+        #22b14c 8px,
+        #8ef2a2 8px,
+        #ffffff 10px
+      );
+      border-radius: 1px;
+      position: relative;
+    }
+    .xp-progress-fill.pulsing::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.45) 50%, transparent 100%);
+      animation: xpSweep 1.3s linear infinite;
+    }
+    @keyframes xpSweep {
+      from { transform: translateX(-100%); }
+      to { transform: translateX(100%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .xp-progress-fill.pulsing::after { animation: none; }
+    }
+    .steps {
+      list-style: none;
+      margin: 0 0 14px;
+      padding: 10px 12px;
+      background: #fff;
+      border: 1px solid #7f9db9;
+      border-radius: 2px;
+      display: grid;
+      gap: 7px;
+      font-size: 12px;
+    }
+    .steps li { display: flex; align-items: center; gap: 8px; color: #5c687c; }
+    .steps li.done { color: #196b2e; font-weight: 600; }
+    .steps li.active { color: #0a246a; font-weight: 700; }
+    .dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 1px solid #8a99ad;
+      display: inline-grid;
+      place-items: center;
+      font-size: 10px;
+      flex: none;
+    }
+    .steps li.done .dot { background: #26b84e; border-color: #167a32; color: #fff; }
+    .steps li.active .dot { background: #245edb; border-color: #0e3885; color: #fff; }
+    .foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 11.5px;
+      color: #4d5970;
+    }
+    .xp-btn {
+      font: inherit;
+      font-weight: 600;
+      padding: 5px 12px;
+      background: linear-gradient(180deg, #fff 0%, #e4e0d0 100%);
+      border: 1px solid #003c74;
+      border-radius: 3px;
+      color: #162238;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .xp-btn.primary {
+      background: linear-gradient(180deg, #3c8df0 0%, #1d5bc4 100%);
+      color: #fff;
+      border-color: #0e3885;
+    }
+  </style>
+</head>
+<body>
+  <main class="xp-dialog" aria-live="polite">
+    <header class="xp-tb">
+      <div class="xp-tb-left">
+        <img src="assets/aim-runner.svg" alt="" width="16" height="16">
+        <span>chatwrap — Building Your Wrapped</span>
+      </div>
+      <span class="xp-badge">127.0.0.1</span>
+    </header>
+    <div class="xp-body">
+      <div class="xp-lead">
+        <div class="xp-icon"><img src="assets/xp-flag.svg" alt="" width="24" height="24"></div>
+        <div>
+          <h1 id="status-title">Preparing your 2026 Wrapped...</h1>
+          <p class="sub" id="status-label">Reading local Messages database (read-only)...</p>
+        </div>
+      </div>
+
+      <div class="xp-progress-well" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="20" id="xp-bar-wrap">
+        <div class="xp-progress-fill pulsing" id="xp-bar-fill"></div>
+      </div>
+
+      <ul class="steps" id="step-list">
+        <li data-step="1" class="active"><span class="dot">1</span><span>Read local Messages database (read-only)</span></li>
+        <li data-step="2"><span class="dot">2</span><span>Strip photo EXIF &amp; map coarse 0.1° locations</span></li>
+        <li data-step="3"><span class="dot">3</span><span>Pre-redact handles, numbers &amp; denylist locally</span></li>
+        <li data-step="4"><span class="dot">4</span><span>Draft monthly stories, 2004 AIM highlights &amp; Core Principles</span></li>
+        <li data-step="5"><span class="dot">5</span><span>Validate privacy gates &amp; open Wrapped</span></li>
+      </ul>
+
+      <div class="foot">
+        <span id="status-foot">This tab opens your Wrapped automatically when ready.</span>
+        <a class="xp-btn primary" id="open-now-btn" href="/" hidden>Open Wrapped →</a>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const fillEl = document.getElementById('xp-bar-fill');
+    const barWrap = document.getElementById('xp-bar-wrap');
+    const titleEl = document.getElementById('status-title');
+    const labelEl = document.getElementById('status-label');
+    const footEl = document.getElementById('status-foot');
+    const openBtn = document.getElementById('open-now-btn');
+    const stepItems = [...document.querySelectorAll('#step-list li')];
+    let redirected = false;
+
+    function renderState(st) {
+      const total = Math.max(1, Number(st.totalSteps) || 5);
+      const step = Math.max(1, Math.min(total, Number(st.step) || 1));
+      const isReady = st.phase === 'ready';
+      const pct = isReady ? 100 : Math.min(92, Math.max(14, Math.round((step / total) * 86)));
+
+      fillEl.style.width = pct + '%';
+      barWrap.setAttribute('aria-valuenow', String(pct));
+      if (st.label) labelEl.textContent = st.label;
+
+      stepItems.forEach((li, idx) => {
+        const sNum = idx + 1;
+        const dot = li.querySelector('.dot');
+        if (isReady || sNum < step) {
+          li.className = 'done';
+          dot.textContent = '✓';
+        } else if (sNum === step) {
+          li.className = 'active';
+          dot.textContent = String(sNum);
+        } else {
+          li.className = '';
+          dot.textContent = String(sNum);
+        }
+      });
+
+      if (isReady && !redirected) {
+        redirected = true;
+        fillEl.classList.remove('pulsing');
+        titleEl.textContent = 'Your Wrapped is ready!';
+        footEl.textContent = 'Opening your 5-view Wrapped...';
+        openBtn.hidden = false;
+        setTimeout(() => { window.location.replace('/'); }, 700);
+      }
+    }
+
+    async function poll() {
+      try {
+        const res = await fetch('/api/build-status', { cache: 'no-store' });
+        if (res.ok) {
+          const st = await res.json();
+          if (st.phase && st.phase !== 'idle') renderState(st);
+        }
+      } catch {
+        // Retry silently while local server starts/restarts
+      }
+    }
+
+    poll();
+    setInterval(poll, 850);
+  </script>
+</body>
+</html>

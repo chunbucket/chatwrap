@@ -15,7 +15,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const PHONE_RE = /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}/g;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-const LOCAL_PATH_RE = /(?:\/Users\/|\/home\/|C:\\Users\\|file:\/\/)/g;
+const LOCAL_PATH_RE = /(?:(?<![A-Za-z0-9._-])\/(?:Users|home)\/[A-Za-z0-9._-]+|C:\\Users\\|file:\/\/)/g;
 const SECRET_RE = /(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|Bearer\s+[A-Za-z0-9._-]{20,}|(?:api[_-]?key|token|password|secret)=[^\s&"']{8,})/gi;
 
 function escapeRegExp(s) {

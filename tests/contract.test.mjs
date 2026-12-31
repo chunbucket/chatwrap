@@ -69,16 +69,17 @@ test('README.md, PROMPT.md, package.json, and LICENSE stay aligned with chatwrap
     'README.md',
     'SCHEMA.md',
     'index.html',
+    'loading.html',
+    'serve.mjs',
     'js/wrapped.js',
     'js/map-gestures.js',
     'scripts/select-chat.py',
     'scripts/extract-chat.py',
     'scratch/chat-selection.json',
+    'scratch/build-status.json',
     'scratch/extraction-report.json',
     'browser_open_failed',
-    '--include-redacted-text',
-    '--i-confirm-local-redaction',
-    '--export-media',
+    '--from-selection',
     'scripts/extract-gps.swift',
     'scripts/validate-data.mjs',
     'WRAPPED_DENYLIST_FILE',
@@ -87,7 +88,6 @@ test('README.md, PROMPT.md, package.json, and LICENSE stay aligned with chatwrap
     'Area Photo Tray',
     '0.1°',
     'npm run validate',
-    'npm test',
     'npm start',
   ];
   for (const [docName, content] of [['README.md', readme], ['PROMPT.md', prompt]]) {
@@ -107,7 +107,7 @@ test('README.md, PROMPT.md, package.json, and LICENSE stay aligned with chatwrap
     return m[1];
   };
   assert.equal(extractPromptBlock(readme), extractPromptBlock(prompt), 'README.md and PROMPT.md prompt blocks must stay identical');
-  for (const rel of ['scripts/select-chat.py', 'scripts/extract-chat.py', 'scripts/list-chats.py', 'scripts/extract-gps.swift', 'scripts/validate-data.mjs', 'SCHEMA.md', 'LICENSE']) {
+  for (const rel of ['loading.html', 'serve.mjs', 'scripts/select-chat.py', 'scripts/extract-chat.py', 'scripts/list-chats.py', 'scripts/extract-gps.swift', 'scripts/validate-data.mjs', 'SCHEMA.md', 'LICENSE']) {
     assert.ok(fs.existsSync(path.join(ROOT, rel)), `Referenced path missing: ${rel}`);
   }
 });

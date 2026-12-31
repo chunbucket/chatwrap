@@ -205,7 +205,7 @@ test('select-chat.py opens browser directly, writes 0600 state, and emits zero U
     const lines = stdout.trim().split('\n').map((l) => JSON.parse(l));
     assert.deepEqual(lines, [
       { status: 'ready' },
-      { status: 'selected', stateFile: 'chat-selection.json' },
+      { status: 'selected', stateFile: 'chat-selection.json', mode: 'metadata_only', exportMedia: false, hasDenylist: false },
     ]);
 
     // Zero URL, port, token, or chat metadata in stdout/stderr

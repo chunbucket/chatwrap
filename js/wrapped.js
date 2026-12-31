@@ -1481,7 +1481,7 @@ async function boot() {
         `;
       }
       const qEl = boxEl.querySelector('.pr-cite-q');
-      if (qEl) qEl.innerHTML = `“${colorize(c.quote)}”`;
+      if (qEl) qEl.innerHTML = `“${colorize(String(c.quote || '').trim().replace(/^["“]+|["”]+$/g, ''))}”`;
       boxEl.querySelectorAll('.pr-dot[data-di]').forEach(dot => {
         dot.classList.toggle('on', Number(dot.dataset.di) === ci);
       });
@@ -1532,7 +1532,7 @@ async function boot() {
                   <span><strong class="c-${c.who}">[${esc(c.date)}] &nbsp; ${esc(c.who)}:</strong></span>
                   <span class="pr-cite-badge">${esc(c.badge)}</span>
                 </div>
-                <div class="pr-cite-q">“${colorize(c.quote)}”</div>
+                <div class="pr-cite-q">“${colorize(String(c.quote || '').trim().replace(/^["“]+|["”]+$/g, ''))}”</div>
                 <div class="pr-cite-foot">
                   <div class="pr-dots">
                     ${cites.map((_, di) => `<button type="button" class="pr-dot ${di === ci ? 'on' : ''}" data-pi="${pi}" data-di="${di}" aria-label="Example ${di + 1}"></button>`).join('')}

@@ -30,9 +30,11 @@ Redacted strings wrapped in block characters (`████`) render automatical
 
 ## 3. Gitignored Local Pipeline Files (`scratch/`, mode `0600`)
 
-- `scratch/chat-selection.json` — written by `scripts/select-chat.py` (`{ chat_id, year, selected_at }`; never printed to stdout or committed).
+- `scratch/chat-selection.json` — written by `scripts/select-chat.py` (`{ chat_id, year, mode, consent, export_media, title, labels, has_denylist, selected_at }`; never printed to stdout or committed).
+- `scratch/denylist.txt` — optional user-entered redaction words written by `scripts/select-chat.py` (never printed to stdout or committed).
+- `scratch/build-status.json` — opaque progress JSON (`{ phase, step, totalSteps, label }`) polled by `loading.html` via `GET /api/build-status` on `serve.mjs` to animate the XP loading bar and auto-open `/` when `phase === "ready"`.
 - `scratch/extraction-report.json` — written by `scripts/extract-chat.py` with honest coverage & gap counts (`partialCoverage`, `partialReasons`, `undecodedAttributedBodies`, `missingAttachments`, `unsupportedMediaSkipped`, `failedMediaExports`, `omittedSensitiveLinks`, `gpsExtractionStatus`).
-- `scratch/redacted-excerpts.json` — written only on explicit opt-in (`--include-redacted-text --i-confirm-local-redaction`) with handles, phones, emails, tokens, local paths, and external denylist terms replaced by `████`.
+- `scratch/redacted-excerpts.json` — written only on explicit opt-in (`--from-selection` after browser consent or `--include-redacted-text --i-confirm-local-redaction`) with handles, phones, emails, tokens, local paths, and denylist terms replaced by `████`.
 
 ## 4. Optional Localhost-Only Extended Vault Endpoints
 

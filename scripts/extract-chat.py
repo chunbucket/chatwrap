@@ -32,6 +32,7 @@ import datetime
 import json
 import os
 import pathlib
+import plistlib
 import re
 import shutil
 import sqlite3
@@ -56,7 +57,7 @@ SUPPORTED_IMAGE_MIMES = {
 
 PHONE_RE = re.compile(r"(?:\+\d{1,3}[-.\s]?)?(?:\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}|\+\d{10,15})")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-LOCAL_PATH_RE = re.compile(r"(?:/Users/[^\s\"'<>]+|/home/[^\s\"'<>]+|C:\\Users\\[^\s\"'<>]+|file://[^\s\"'<>]+)")
+LOCAL_PATH_RE = re.compile(r"(?:(?<![A-Za-z0-9._-])/(?:Users|home)/[^\s\"'<>]+|C:\\Users\\[^\s\"'<>]+|file://[^\s\"'<>]+)")
 SECRET_RE = re.compile(
     r"(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|"
     r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|Bearer\s+[A-Za-z0-9._-]{20,}|"
@@ -210,27 +211,64 @@ def strip_jpeg_metadata(data: bytes) -> bytes:
     return cleaned
 
 
+def find_ffmpeg():
+    for cand in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"):
+        if os.path.exists(cand):
+            return cand
+    return shutil.which("ffmpeg")
+
+
 def export_stripped_jpeg(src_path: pathlib.Path, dst_path: pathlib.Path, max_dim: int = 1200) -> bool:
     """
-    Convert/downscale a supported image attachment to JPEG via macOS /usr/bin/sips
-    and deterministically strip all EXIF/GPS/XMP/COM metadata segments.
+    Convert/downscale a supported image attachment to JPEG and deterministically
+    strip all EXIF/GPS/XMP/COM metadata segments.
+    - Prefers pure-CPU ffmpeg when available (avoids macOS sips Metal/IOSurface
+      silent-black output inside sandboxed terminals on iPhone HEIC/JPEG photos).
+    - Falls back cleanly to macOS /usr/bin/sips (with direct EXIF-strip fallback
+      for JPEGs if sips produces a suspiciously tiny all-black output).
     Fails closed (returns False and deletes temp outputs) on any error.
     """
-    sips_bin = "/usr/bin/sips"
-    if not os.path.exists(sips_bin):
-        return False
     dst_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_jpg = dst_path.with_suffix(".sips.tmp.jpg")
+    tmp_full = dst_path.with_suffix(".ff.full.tmp.jpg")
+    tmp_jpg = dst_path.with_suffix(".conv.tmp.jpg")
+    ext = src_path.suffix.lower()
+
     try:
-        # Probe dimensions first so we never upscale tiny images.
+        ffmpeg_bin = find_ffmpeg()
+        if ffmpeg_bin:
+            scale_expr = f"scale='min({max_dim},iw)':'min({max_dim},ih)':force_original_aspect_ratio=decrease"
+            if ext in (".heic", ".heif"):
+                # Two-step decode avoids filtergraph conflict with FFmpeg's internal HEIC tile-grid stitcher.
+                r1 = subprocess.run(
+                    [ffmpeg_bin, "-y", "-loglevel", "error", "-i", str(src_path), "-frames:v", "1", "-update", "1", "-q:v", "2", "-map_metadata", "-1", str(tmp_full)],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=25,
+                )
+                if r1.returncode == 0 and tmp_full.is_file() and tmp_full.stat().st_size > 200:
+                    r2 = subprocess.run(
+                        [ffmpeg_bin, "-y", "-loglevel", "error", "-i", str(tmp_full), "-frames:v", "1", "-update", "1", "-vf", scale_expr, "-q:v", "3", "-map_metadata", "-1", str(tmp_jpg)],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=20,
+                    )
+                    if r2.returncode == 0 and tmp_jpg.is_file() and tmp_jpg.stat().st_size > 200:
+                        cleaned = strip_jpeg_metadata(tmp_jpg.read_bytes())
+                        dst_path.write_bytes(cleaned)
+                        return True
+            else:
+                r = subprocess.run(
+                    [ffmpeg_bin, "-y", "-loglevel", "error", "-i", str(src_path), "-frames:v", "1", "-update", "1", "-vf", scale_expr, "-q:v", "3", "-map_metadata", "-1", str(tmp_jpg)],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=20,
+                )
+                if r.returncode == 0 and tmp_jpg.is_file() and tmp_jpg.stat().st_size > 200:
+                    cleaned = strip_jpeg_metadata(tmp_jpg.read_bytes())
+                    dst_path.write_bytes(cleaned)
+                    return True
+
+        # Fallback: macOS /usr/bin/sips
+        sips_bin = "/usr/bin/sips"
+        if not os.path.exists(sips_bin):
+            return False
         dim_proc = subprocess.run(
             [sips_bin, "-g", "pixelWidth", "-g", "pixelHeight", str(src_path)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            check=False,
-            timeout=15,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False, timeout=15,
         )
         if dim_proc.returncode != 0:
             return False
@@ -247,17 +285,17 @@ def export_stripped_jpeg(src_path: pathlib.Path, dst_path: pathlib.Path, max_dim
         cmd.extend([str(src_path), "--out", str(tmp_jpg)])
 
         conv = subprocess.run(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-            timeout=20,
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=20,
         )
         if conv.returncode != 0 or not tmp_jpg.is_file():
             return False
 
-        cleaned = strip_jpeg_metadata(tmp_jpg.read_bytes())
+        raw_out = tmp_jpg.read_bytes()
+        # Guard against silent all-black sips output on camera JPEGs inside restricted sandboxes
+        if ext in (".jpg", ".jpeg") and src_path.stat().st_size > 100_000 and len(raw_out) < 28_000:
+            raw_out = src_path.read_bytes()
+
+        cleaned = strip_jpeg_metadata(raw_out)
         dst_path.write_bytes(cleaned)
         return True
     except Exception:
@@ -265,8 +303,9 @@ def export_stripped_jpeg(src_path: pathlib.Path, dst_path: pathlib.Path, max_dim
             dst_path.unlink(missing_ok=True)
         return False
     finally:
-        if tmp_jpg.exists():
-            tmp_jpg.unlink(missing_ok=True)
+        for tp in (tmp_full, tmp_jpg):
+            if tp.exists():
+                tp.unlink(missing_ok=True)
 
 
 def run_coarse_gps(manifest_path: pathlib.Path, out_path: pathlib.Path, modcache_dir: pathlib.Path) -> tuple:
@@ -313,10 +352,297 @@ def run_coarse_gps(manifest_path: pathlib.Path, out_path: pathlib.Path, modcache
     return out, "ok"
 
 
+COARSE_METROS = [
+    ("New York City", 40.7, -74.0), ("San Francisco", 37.8, -122.4), ("Los Angeles", 34.1, -118.2),
+    ("Chicago", 41.9, -87.6), ("Miami", 25.8, -80.2), ("Austin", 30.3, -97.7),
+    ("Seattle", 47.6, -122.3), ("Boston", 42.4, -71.1), ("Washington DC", 38.9, -77.0),
+    ("Philadelphia", 40.0, -75.2), ("New Orleans", 30.0, -90.1), ("Denver", 39.7, -105.0),
+    ("Nashville", 36.2, -86.8), ("Portland", 45.5, -122.7), ("Atlanta", 33.7, -84.4),
+    ("Dallas", 32.8, -96.8), ("Houston", 29.8, -95.4), ("San Diego", 32.7, -117.2),
+    ("Las Vegas", 36.2, -115.1), ("Phoenix", 33.4, -112.1), ("Minneapolis", 45.0, -93.3),
+    ("Detroit", 42.3, -83.0), ("Honolulu", 21.3, -157.9), ("Anchorage", 61.2, -149.9),
+    ("Toronto", 43.7, -79.4), ("Montreal", 45.5, -73.6), ("Vancouver", 49.3, -123.1),
+    ("Mexico City", 19.4, -99.1), ("Cancun", 21.2, -86.8), ("Oaxaca", 17.1, -96.7),
+    ("Guadalajara", 20.7, -103.3), ("Bogota", 4.7, -74.1), ("Medellin", 6.2, -75.6),
+    ("Lima", -12.0, -77.0), ("Sao Paulo", -23.6, -46.6), ("Rio de Janeiro", -22.9, -43.2),
+    ("Buenos Aires", -34.6, -58.4), ("Santiago", -33.4, -70.7), ("San Juan", 18.5, -66.1),
+    ("London", 51.5, -0.1), ("Paris", 48.9, 2.4), ("Amsterdam", 52.4, 4.9),
+    ("Berlin", 52.5, 13.4), ("Munich", 48.1, 11.6), ("Barcelona", 41.4, 2.2),
+    ("Madrid", 40.4, -3.7), ("Lisbon", 38.7, -9.1), ("Porto", 41.2, -8.6),
+    ("Rome", 41.9, 12.5), ("Milan", 45.5, 9.2), ("Florence", 43.8, 11.3),
+    ("Venice", 45.4, 12.3), ("Zurich", 47.4, 8.5), ("Vienna", 48.2, 16.4),
+    ("Prague", 50.1, 14.4), ("Copenhagen", 55.7, 12.6), ("Stockholm", 59.3, 18.1),
+    ("Oslo", 59.9, 10.8), ("Dublin", 53.3, -6.3), ("Edinburgh", 56.0, -3.2),
+    ("Athens", 38.0, 23.7), ("Istanbul", 41.0, 29.0), ("Brussels", 50.8, 4.4),
+    ("Warsaw", 52.2, 21.0), ("Budapest", 47.5, 19.0), ("Reykjavik", 64.1, -21.9),
+    ("Tokyo", 35.7, 139.7), ("Kyoto", 35.0, 135.8), ("Osaka", 34.7, 135.5), ("Sapporo", 43.1, 141.4),
+    ("Fukuoka", 33.6, 130.4), ("Okinawa", 26.2, 127.7), ("Seoul", 37.6, 127.0), ("Busan", 35.2, 129.1),
+    ("Jeju", 33.5, 126.5), ("Taipei", 25.0, 121.6), ("Taichung", 24.1, 120.7), ("Kaohsiung", 22.6, 120.3),
+    ("Hong Kong", 22.3, 114.2), ("Singapore", 1.4, 103.8), ("Kuala Lumpur", 3.1, 101.7),
+    ("Bangkok", 13.8, 100.5), ("Chiang Mai", 18.8, 99.0), ("Phuket", 7.9, 98.4),
+    ("Ho Chi Minh City", 10.8, 106.7), ("Hanoi", 21.0, 105.8), ("Manila", 14.6, 121.0),
+    ("Bali", -8.4, 115.2), ("Jakarta", -6.2, 106.8),
+    ("Shanghai", 31.2, 121.5), ("Beijing", 39.9, 116.4), ("Mumbai", 19.1, 72.9),
+    ("New Delhi", 28.6, 77.2), ("Bengaluru", 13.0, 77.6), ("Dubai", 25.2, 55.3),
+    ("Tel Aviv", 32.1, 34.8), ("Cairo", 30.0, 31.2), ("Cape Town", -33.9, 18.4),
+    ("Lagos", 6.5, 3.4), ("Nairobi", -1.3, 36.8), ("Marrakech", 31.6, -8.0),
+    ("Sydney", -33.9, 151.2), ("Melbourne", -37.8, 145.0), ("Auckland", -36.8, 174.8),
+]
+
+COARSE_REGIONS = [
+    ("Taiwan", 23.7, 121.0, 2.0, 1.5),
+    ("Japan", 36.2, 138.2, 5.0, 6.0),
+    ("South Korea", 36.0, 127.8, 2.6, 2.2),
+    ("Hawaii", 20.8, -156.6, 2.5, 3.5),
+    ("California", 36.8, -119.5, 4.5, 4.5),
+    ("New York", 42.5, -75.5, 2.5, 3.5),
+    ("Florida", 27.8, -81.5, 3.2, 2.8),
+    ("Colorado", 39.0, -105.5, 2.2, 3.0),
+    ("Texas", 31.2, -99.0, 4.5, 5.5),
+    ("Mexico", 21.0, -101.0, 6.0, 8.0),
+    ("UK", 54.0, -2.5, 4.5, 4.5),
+    ("France", 46.6, 2.5, 4.5, 5.5),
+    ("Italy", 42.5, 12.5, 4.8, 4.5),
+    ("Spain", 40.4, -3.7, 4.2, 5.5),
+    ("Portugal", 39.6, -8.0, 2.8, 2.0),
+    ("Germany", 51.2, 10.4, 3.8, 4.5),
+    ("Switzerland", 46.8, 8.2, 1.4, 2.4),
+    ("Greece", 38.5, 23.5, 3.5, 4.5),
+]
+
+
 def coarse_grid_label(lat: float, lon: float) -> str:
     ns = "N" if lat >= 0 else "S"
     ew = "E" if lon >= 0 else "W"
     return f"{abs(lat):.1f}°{ns}, {abs(lon):.1f}°{ew}"
+
+
+def coarse_place_label(lat: float, lon: float) -> str:
+    """Offline nearest-metro (~65 km) then coarse region match for 0.1-deg coordinates; falls back honestly to grid cell."""
+    best_name = None
+    best_dist = 999.0
+    for name, mlat, mlon in COARSE_METROS:
+        dlat = abs(lat - mlat)
+        dlon = abs(lon - mlon)
+        if dlat <= 0.55 and dlon <= 0.7:
+            dist = (dlat * dlat + dlon * dlon) ** 0.5
+            if dist < best_dist:
+                best_dist = dist
+                best_name = name
+    if best_name:
+        return best_name
+    for rname, rlat, rlon, max_dlat, max_dlon in COARSE_REGIONS:
+        if abs(lat - rlat) <= max_dlat and abs(lon - rlon) <= max_dlon:
+            return rname
+    return coarse_grid_label(lat, lon)
+
+
+def classify_link_cat(dom: str) -> str:
+    d = (dom or "").lower()
+    if any(k in d for k in ("spotify", "soundcloud", "bandcamp", "apple.com", "ra.co", "nts.live", "mixcloud", "discogs")):
+        return "music"
+    if any(k in d for k in ("partiful", "lu.ma", "luma.com", "eventbrite", "dice.fm", "resy", "opentable", "maps.", "airbnb", "flight", "hotel")):
+        return "events"
+    if any(k in d for k in ("youtube", "youtu.be", "instagram", "tiktok", "x.com", "twitter.com", "reddit", "vimeo", "twitch")):
+        return "social"
+    if any(k in d for k in ("github", "npmjs", "vercel", "railway", "huggingface", "arxiv", "ycombinator", "stackoverflow", "developer.", "docs.")):
+        return "tech"
+    return "web"
+
+
+IGNORED_SYSTEM_ATT_EXTS = {
+    ".pluginpayloadattachment", ".plist", ".ichat", ".watchface", ".vcf",
+}
+
+
+def classify_vault_file(ext: str, mime_l: str):
+    """Map genuine user-shared non-photo attachments to (ftype, manifest_kind). Returns (None, None) for system caches."""
+    if ext in IGNORED_SYSTEM_ATT_EXTS or "pluginpayload" in mime_l:
+        return None, None
+    if ext == ".gif" or mime_l == "image/gif":
+        return "GIF", "gif"
+    if ext in {".mov", ".mp4", ".m4v", ".webm"} or mime_l.startswith("video/"):
+        return "VIDEO", "video"
+    if ext == ".caf":
+        return "VOICE", "audio"
+    if ext in {".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac"} or mime_l.startswith("audio/"):
+        return "AUDIO", "audio"
+    if ext == ".pdf" or mime_l == "application/pdf":
+        return "PDF", "pdf"
+    if ext in {".stl", ".step", ".obj"}:
+        return "3D CAD", ("stl" if ext == ".stl" else None)
+    if ext in {".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".txt", ".md", ".zip", ".pages", ".numbers", ".key"}:
+        return "DOC", None
+    return None, None
+
+
+def extract_lplink_preview_bytes(raw: bytes):
+    """Best-effort local extraction of Apple LPLinkMetadata title/summary/siteName/url from bplist00 bytes."""
+    try:
+        if not raw or not isinstance(raw, (bytes, bytearray)) or not bytes(raw).startswith(b"bplist00"):
+            return None
+        pl = plistlib.loads(bytes(raw))
+        objs = pl.get("$objects") if isinstance(pl, dict) else None
+        if not isinstance(objs, list):
+            return None
+        title = ""
+        summary = ""
+        site_name = ""
+        url = ""
+
+        def deref(v):
+            if hasattr(v, "data"):
+                idx = int(v.data)
+                if 0 <= idx < len(objs):
+                    return objs[idx]
+            return v
+
+        for o in objs:
+            if not isinstance(o, dict):
+                continue
+            for k, v in o.items():
+                val = deref(v)
+                kl = str(k).lower()
+                if isinstance(val, str):
+                    s = val.strip()
+                    if not s or s.startswith("$"):
+                        continue
+                    if kl == "title" and not title:
+                        title = s[:180]
+                    elif kl in ("summary", "subtitle") and not summary:
+                        summary = s[:240]
+                    elif kl == "sitename" and not site_name:
+                        site_name = s[:60]
+                    elif kl in ("ns.relative", "url", "originalurl") and s.startswith(("http://", "https://")) and not url:
+                        url = s
+                elif isinstance(val, dict) and kl in ("originalurl", "url") and not url:
+                    rel = deref(val.get("NS.relative"))
+                    if isinstance(rel, str) and rel.startswith(("http://", "https://")):
+                        url = rel.strip()
+
+        if not url:
+            for o in objs:
+                if isinstance(o, str) and o.startswith(("http://", "https://")):
+                    url = o.strip()
+                    break
+        if not url or not (title or summary):
+            return None
+        return {"url": url, "title": title, "summary": summary, "siteName": site_name}
+    except Exception:
+        return None
+
+
+def extract_lplink_preview(file_path: pathlib.Path):
+    try:
+        return extract_lplink_preview_bytes(file_path.read_bytes())
+    except Exception:
+        return None
+
+
+def sniff_image_mime(file_path: pathlib.Path):
+    """Detect raw raster image bytes inside Apple .pluginPayloadAttachment preview thumbnails."""
+    try:
+        with open(file_path, "rb") as fh:
+            head = fh.read(16)
+        if head.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        if head.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+            return "image/webp"
+    except Exception:
+        return None
+    return None
+
+
+TAPBACK_EMOJI = {
+    2000: "❤️",
+    2001: "👍",
+    2002: "👎",
+    2003: "😂",
+    2004: "!!",
+    2005: "?",
+}
+
+
+def format_react_label(counts: dict) -> str:
+    if not counts:
+        return ""
+    parts = []
+    for sym, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        if cnt == 1:
+            parts.append(sym)
+        elif cnt <= 3:
+            parts.append(sym * cnt if len(sym) == 1 else f"{sym} ×{cnt}")
+        else:
+            parts.append(f"{sym} ×{cnt}")
+    return " ".join(parts[:3])
+
+
+def detect_peak_bursts(excerpts: list, max_bursts: int = 20):
+    """Find distinct 5-minute high-energy group bursts ranked by velocity, senders, tapbacks, and hype."""
+    if not excerpts:
+        return []
+    n = len(excerpts)
+    candidates = []
+    j = 0
+    for i in range(n):
+        t0 = excerpts[i].get("_ts", 0)
+        if not t0:
+            continue
+        while j < n and (excerpts[j].get("_ts", 0) - t0) <= 300:
+            j += 1
+        win = excerpts[i:j]
+        if len(win) < 7:
+            continue
+        senders = {x["who"] for x in win}
+        if len(senders) < 2:
+            continue
+        reacts_sum = sum(x.get("reacts", 0) for x in win)
+        hype = sum(1 for x in win if ("!" in x["text"] or "?" in x["text"] or sum(1 for ch in x["text"] if ch.isupper()) >= 6))
+        score = len(win) + 3.0 * len(senders) + 2.2 * reacts_sum + 1.2 * hype
+        candidates.append((score, t0, i, j))
+    candidates.sort(key=lambda c: -c[0])
+    chosen = []
+    chosen_ts = []
+    for score, t0, i, j in candidates:
+        if any(abs(t0 - ct) < 6 * 3600 for ct in chosen_ts):
+            continue
+        win = excerpts[i:j]
+        span_min = max(1, int(round((win[-1]["_ts"] - win[0]["_ts"]) / 60.0)))
+        senders = {x["who"] for x in win}
+        reacts_sum = sum(x.get("reacts", 0) for x in win)
+        lines = []
+        for x in win[:18]:
+            ln = {"who": x["who"], "time": x["time"], "text": x["text"]}
+            if x.get("reactLabel"):
+                ln["react"] = x["reactLabel"]
+            lines.append(ln)
+        chosen.append({
+            "date": win[0]["date"],
+            "startTime": win[0]["time"],
+            "score": round(score, 1),
+            "stat": f"{len(win)} texts in {span_min} min · {len(senders)} buddies · {reacts_sum} tapbacks",
+            "lines": lines,
+        })
+        chosen_ts.append(t0)
+        if len(chosen) >= max_bursts:
+            break
+    return chosen
+
+
+def write_build_status(scratch_dir: pathlib.Path, phase: str, step: int, total_steps: int, label: str):
+    write_json_atomic(
+        scratch_dir / "build-status.json",
+        {
+            "phase": phase,
+            "step": int(step),
+            "totalSteps": int(total_steps),
+            "label": str(label),
+            "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+        },
+        mode=0o600,
+    )
 
 
 def load_denylist(denylist_arg: str):
@@ -335,7 +661,7 @@ def load_denylist(denylist_arg: str):
 
 
 def redact_text(text: str, raw_handles: list, denylist_terms: list) -> str:
-    s = text or ""
+    s = (text or "").replace("\ufffc", " ")
     for h in raw_handles:
         if h and len(h) >= 3:
             s = re.sub(re.escape(h), "████", s, flags=re.IGNORECASE)
@@ -442,6 +768,11 @@ def main(argv=None):
         action="store_true",
         help="Opt-in media export: extract coarse 0.1-deg GPS and export resized EXIF-stripped JPEGs into media/extracted/.",
     )
+    parser.add_argument(
+        "--from-selection",
+        action="store_true",
+        help="Load mode, title, labels, export_media, and optional scratch/denylist.txt recorded by scripts/select-chat.py.",
+    )
     parser.add_argument("--max-photos", type=int, default=200, help="Max exported photos when --export-media is enabled")
     args = parser.parse_args(argv)
 
@@ -460,16 +791,38 @@ def main(argv=None):
     except Exception:
         emit_error("selection_state_invalid")
 
+    if args.from_selection:
+        if sel.get("title") and args.title == "GROUP CHAT":
+            args.title = str(sel["title"])
+        if sel.get("labels") and not args.labels:
+            args.labels = str(sel["labels"])
+        if sel.get("export_media") is True:
+            args.export_media = True
+        if sel.get("mode") == "full_consented" and sel.get("consent") is True:
+            args.include_redacted_text = True
+            args.i_confirm_local_redaction = True
+        elif sel.get("mode") == "full_consented" and sel.get("consent") is not True:
+            emit_error("redaction_opt_in_required")
+
     if not os.path.exists(args.db):
         emit_error("chat_db_not_found")
 
-    denylist_terms, denylist_used = load_denylist(args.denylist)
     out_root = pathlib.Path(args.out_dir).resolve()
     scratch_dir = out_root / "scratch"
     data_dir = out_root / "data"
     media_dir = out_root / "media" / "extracted"
     scratch_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
+
+    denylist_arg = args.denylist
+    if not denylist_arg and args.from_selection and sel.get("has_denylist"):
+        local_deny = scratch_dir / "denylist.txt"
+        if local_deny.is_file():
+            denylist_arg = str(local_deny)
+    denylist_terms, denylist_used = load_denylist(denylist_arg)
+
+    total_steps = 5 if args.include_redacted_text else 3
+    write_build_status(scratch_dir, "reading_db", 1, total_steps, "Reading local Messages database (read-only)...")
 
     uri = f"file:{urllib.parse.quote(os.path.abspath(args.db), safe='/')}?mode=ro"
     try:
@@ -513,9 +866,12 @@ def main(argv=None):
         has_is_from_me = "is_from_me" in msg_cols
         has_handle_id = "handle_id" in msg_cols
         has_assoc_type = "associated_message_type" in msg_cols
+        has_assoc_guid = "associated_message_guid" in msg_cols
+        has_guid = "guid" in msg_cols
         has_thread = "thread_originator_guid" in msg_cols
         has_text = "text" in msg_cols
         has_attr_body = "attributedBody" in msg_cols
+        has_payload_data = "payload_data" in msg_cols
 
         select_parts = [
             "m.ROWID",
@@ -523,9 +879,12 @@ def main(argv=None):
             "m.is_from_me" if has_is_from_me else "0",
             "m.handle_id" if has_handle_id else "0",
             "m.associated_message_type" if has_assoc_type else "0",
+            "m.associated_message_guid" if has_assoc_guid else "NULL",
+            "m.guid" if has_guid else "NULL",
             "m.thread_originator_guid" if has_thread else "NULL",
             "m.text" if (args.include_redacted_text and has_text) else "NULL",
             "m.attributedBody" if (args.include_redacted_text and has_attr_body) else "NULL",
+            "m.payload_data" if (args.include_redacted_text and has_payload_data) else "NULL",
         ]
         msg_rows = cur.execute(
             f"""
@@ -560,29 +919,51 @@ def main(argv=None):
         omitted_sensitive_links = 0
         msg_sender_by_id = {}
         msg_date_by_id = {}
+        msg_guid_by_id = {}
+        msg_note_by_id = {}
+        msg_urls_by_id = {}
+        payload_previews = {}
+        reacts_by_guid = {}
+        react_types_by_guid = {}
+        replies_by_guid = {}
 
         for row in msg_rows:
-            msg_id, raw_dt, is_from_me, hid, assoc_type, thread_guid, text_val, attr_blob = row
+            msg_id, raw_dt, is_from_me, hid, assoc_type, assoc_guid, msg_guid, thread_guid, text_val, attr_blob, payload_blob = row
             dt = apple_ns_to_dt(raw_dt)
             if dt is None:
                 unparsed_dates += 1
                 continue
             if dt.year != year:
                 continue
-            ds = dt.date().isoformat()
-            mo = dt.month
+            local_dt = dt.astimezone()
+            ds = local_dt.date().isoformat()
+            mo = local_dt.month
+            hhmm = local_dt.strftime("%H:%M")
+            ts_sec = int(dt.timestamp())
             who = me_label if is_from_me else handle_map.get(int(hid or 0), member_ids[1])
             msg_sender_by_id[int(msg_id)] = who
             msg_date_by_id[int(msg_id)] = ds
+            if msg_guid:
+                msg_guid_by_id[int(msg_id)] = str(msg_guid)
 
             assoc_num = int(assoc_type or 0)
             if 2000 <= assoc_num <= 2007:
                 total_tapbacks += 1
+                if assoc_guid:
+                    # Apple prefixes associated_message_guid with "p:0/" or "bp:"
+                    clean_ag = str(assoc_guid).split("/")[-1].removeprefix("bp:")
+                    reacts_by_guid[clean_ag] = reacts_by_guid.get(clean_ag, 0) + 1
+                    sym = TAPBACK_EMOJI.get(assoc_num)
+                    if sym:
+                        bucket = react_types_by_guid.setdefault(clean_ag, {})
+                        bucket[sym] = bucket.get(sym, 0) + 1
                 continue
 
             total_messages += 1
             if thread_guid:
                 total_threads += 1
+                tg = str(thread_guid)
+                replies_by_guid[tg] = replies_by_guid.get(tg, 0) + 1
             if ds in daily_map:
                 daily_map[ds]["total"] += 1
                 daily_map[ds][who] = daily_map[ds].get(who, 0) + 1
@@ -597,6 +978,10 @@ def main(argv=None):
                     else:
                         undecoded_attr_bodies += 1
                 if body_str:
+                    redacted = redact_text(body_str, raw_handle_strings, denylist_terms).strip()
+                    note_no_url = re.sub(r"\s+", " ", URL_RE.sub("", redacted)).strip()[:180]
+                    if note_no_url:
+                        msg_note_by_id[int(msg_id)] = note_no_url
                     for raw_url in URL_RE.findall(body_str):
                         clean_url = raw_url.rstrip(".,;:!?)")
                         if not is_safe_public_url(clean_url, denylist_terms):
@@ -605,31 +990,64 @@ def main(argv=None):
                         if clean_url in seen_urls:
                             continue
                         seen_urls.add(clean_url)
+                        msg_urls_by_id.setdefault(int(msg_id), []).append(clean_url)
                         dom = (urllib.parse.urlparse(clean_url).hostname or "").lower().removeprefix("www.")
                         safe_links.append({
                             "kind": "link",
-                            "cat": "web",
+                            "cat": classify_link_cat(dom),
                             "date": ds,
                             "month": ds[:7],
                             "who": who,
                             "dom": dom,
                             "url": clean_url,
-                            "note": "",
+                            "note": note_no_url,
                             "reacts": 0,
                             "replies": 0,
+                            "_mid": int(msg_id),
                         })
-                    redacted = redact_text(body_str, raw_handle_strings, denylist_terms).strip()
+                    if payload_blob:
+                        pv = extract_lplink_preview_bytes(payload_blob)
+                        if pv:
+                            target_url = pv["url"] if pv["url"] in seen_urls else (msg_urls_by_id.get(int(msg_id), [None])[0])
+                            if target_url and target_url in seen_urls and target_url not in payload_previews:
+                                payload_previews[target_url] = {
+                                    "title": redact_text(pv["title"], raw_handle_strings, denylist_terms),
+                                    "summary": redact_text(pv["summary"], raw_handle_strings, denylist_terms),
+                                    "siteName": pv["siteName"],
+                                }
                     if redacted:
                         redacted_excerpts.append({
                             "date": ds,
+                            "time": hhmm,
                             "month": mo,
                             "who": who,
                             "text": redacted[:500],
+                            "reacts": 0,
+                            "reactLabel": "",
+                            "replies": 0,
+                            "_mid": int(msg_id),
+                            "_ts": ts_sec,
                         })
 
-        # Attachments & optional EXIF-stripped media export + coarse 0.1-deg GPS
+        # Backfill real tapback & reply counts onto Vault links and redacted excerpts
+        for lnk in safe_links:
+            mg = msg_guid_by_id.get(lnk.pop("_mid", -1))
+            if mg:
+                lnk["reacts"] = reacts_by_guid.get(mg, 0)
+                lnk["replies"] = replies_by_guid.get(mg, 0)
+        for ex_item in redacted_excerpts:
+            mg = msg_guid_by_id.get(ex_item.pop("_mid", -1))
+            if mg:
+                ex_item["reacts"] = reacts_by_guid.get(mg, 0)
+                ex_item["reactLabel"] = format_react_label(react_types_by_guid.get(mg, {}))
+                ex_item["replies"] = replies_by_guid.get(mg, 0)
+
+        # Attachments & optional EXIF-stripped media export + coarse 0.1-deg GPS + localhost Vault previews
         exported_photos = []
         vault_files = []
+        local_vault_manifest = {}
+        local_media_map = {}
+        local_link_previews = dict(payload_previews)
         missing_attachments = 0
         unsupported_media_skipped = 0
         failed_media_exports = 0
@@ -655,6 +1073,7 @@ def main(argv=None):
             gps_manifest = []
             image_candidates = []
             file_seq = 0
+            media_seq = 0
             for msg_id, att_id, raw_fname, mime, total_bytes in att_rows:
                 mid = int(msg_id)
                 if mid not in msg_date_by_id:
@@ -665,13 +1084,51 @@ def main(argv=None):
                 mime_l = (mime or "").strip().lower()
                 ext = pathlib.Path(raw_fname or "").suffix.lower()
 
+                # Parse Apple rich-link caches (plist metadata + cached preview images), never dump into vault_files
+                if ext == ".pluginpayloadattachment":
+                    if args.include_redacted_text and raw_fname:
+                        src_p = pathlib.Path(os.path.expanduser(str(raw_fname)))
+                        if src_p.is_file():
+                            pv = extract_lplink_preview(src_p)
+                            if pv:
+                                target_url = pv["url"] if pv["url"] in seen_urls else (msg_urls_by_id.get(mid, [None])[0])
+                                if target_url and target_url in seen_urls and target_url not in local_link_previews:
+                                    local_link_previews[target_url] = {
+                                        "title": redact_text(pv["title"], raw_handle_strings, denylist_terms),
+                                        "summary": redact_text(pv["summary"], raw_handle_strings, denylist_terms),
+                                        "siteName": pv["siteName"],
+                                    }
+                            else:
+                                img_mime = sniff_image_mime(src_p)
+                                target_urls = msg_urls_by_id.get(mid) or []
+                                if img_mime and target_urls and src_p.stat().st_size >= 4096:
+                                    t_url = target_urls[0]
+                                    entry_pv = local_link_previews.setdefault(t_url, {"title": "", "summary": "", "siteName": ""})
+                                    if not entry_pv.get("image"):
+                                        media_seq += 1
+                                        media_id = f"m-{media_seq:04d}"
+                                        local_media_map[media_id] = {
+                                            "path": str(src_p),
+                                            "mime": img_mime,
+                                            "kind": "image",
+                                        }
+                                        entry_pv["image"] = f"/api/local-media/{media_id}"
+                    continue
+
                 is_image = (mime_l in SUPPORTED_IMAGE_MIMES) or (ext in SUPPORTED_IMAGE_EXTS)
                 if not is_image:
+                    ftype, manifest_kind = classify_vault_file(ext, mime_l)
+                    if not ftype:
+                        if args.export_media:
+                            unsupported_media_skipped += 1
+                        continue
                     if args.export_media:
                         unsupported_media_skipped += 1
                     file_seq += 1
-                    ftype = (ext.lstrip(".").upper() or (mime_l.split("/")[-1].upper() if "/" in mime_l else "FILE"))[:12]
                     safe_ext = ext if re.match(r"^\.[a-z0-9]{1,6}$", ext) else ""
+                    vname = f"attachment-{file_seq:04d}{safe_ext}"
+                    vbytes = int(total_bytes or 0)
+                    mg = msg_guid_by_id.get(mid)
                     vault_files.append({
                         "kind": "file",
                         "cat": "files",
@@ -679,12 +1136,27 @@ def main(argv=None):
                         "date": ds,
                         "month": ds[:7],
                         "who": who,
-                        "name": f"attachment-{file_seq:04d}{safe_ext}",
-                        "bytes": int(total_bytes or 0),
-                        "note": "Sanitized local attachment metadata",
-                        "reacts": 0,
-                        "replies": 0,
+                        "name": vname,
+                        "bytes": vbytes,
+                        "note": msg_note_by_id.get(mid, ""),
+                        "reacts": reacts_by_guid.get(mg, 0) if mg else 0,
+                        "replies": replies_by_guid.get(mg, 0) if mg else 0,
                     })
+                    if args.export_media and manifest_kind and raw_fname:
+                        src_p = pathlib.Path(os.path.expanduser(str(raw_fname)))
+                        if src_p.is_file():
+                            media_seq += 1
+                            media_id = f"m-{media_seq:04d}"
+                            vkey = f"{ds}|{who}|{vname}|{vbytes}"
+                            local_media_map[media_id] = {
+                                "path": str(src_p),
+                                "mime": mime_l or "application/octet-stream",
+                                "kind": manifest_kind,
+                            }
+                            local_vault_manifest[vkey] = {
+                                "kind": manifest_kind,
+                                "url": f"/api/local-media/{media_id}",
+                            }
                     continue
 
                 if args.export_media:
@@ -695,20 +1167,55 @@ def main(argv=None):
                     if not src_p.is_file():
                         missing_attachments += 1
                         continue
-                    if len(image_candidates) >= max(1, args.max_photos):
-                        continue
                     image_candidates.append((mid, int(att_id), src_p, mime_l or "image/jpeg", who, ds, mo))
+
+            # Balance photo selection across all 12 months when attachments exceed --max-photos
+            max_photos = max(1, args.max_photos)
+            if args.export_media and len(image_candidates) > max_photos:
+                by_mo_cands = {m: [] for m in range(1, 13)}
+                for cand in image_candidates:
+                    by_mo_cands[cand[6]].append(cand)
+                active_mos = [m for m in range(1, 13) if by_mo_cands[m]]
+                picked = []
+                # Round-robin spread evenly across each active month's timeline
+                per_mo_idx = {m: 0 for m in active_mos}
+                per_mo_spread = {}
+                for m in active_mos:
+                    lst = by_mo_cands[m]
+                    quota = max(1, (max_photos + len(active_mos) - 1) // len(active_mos))
+                    if len(lst) <= quota:
+                        per_mo_spread[m] = lst
+                    else:
+                        step = len(lst) / float(quota)
+                        per_mo_spread[m] = [lst[min(len(lst) - 1, int(i * step))] for i in range(quota)]
+                while len(picked) < max_photos:
+                    progressed = False
+                    for m in active_mos:
+                        i = per_mo_idx[m]
+                        if i < len(per_mo_spread[m]):
+                            picked.append(per_mo_spread[m][i])
+                            per_mo_idx[m] = i + 1
+                            progressed = True
+                            if len(picked) >= max_photos:
+                                break
+                    if not progressed:
+                        break
+                image_candidates = sorted(picked, key=lambda c: (c[5], c[0], c[1]))
+
+            if args.export_media:
+                for mid, aid, src_p, mime_l, who, ds, mo in image_candidates:
                     gps_manifest.append({
                         "msg_id": mid,
-                        "att_id": int(att_id),
+                        "att_id": aid,
                         "path": str(src_p),
-                        "mime": mime_l or "image/jpeg",
+                        "mime": mime_l,
                         "sender": who,
                         "dt": ds,
                     })
 
             gps_by_att = {}
             if args.export_media and gps_manifest:
+                write_build_status(scratch_dir, "extracting_media", 2, total_steps, "Stripping photo EXIF & mapping coarse 0.1° locations...")
                 manifest_path = scratch_dir / "attachments-manifest.json"
                 gps_out_path = scratch_dir / "coarse-gps.json"
                 write_json_atomic(manifest_path, gps_manifest, mode=0o600)
@@ -724,7 +1231,7 @@ def main(argv=None):
                     coords = gps_by_att.get(aid)
                     lat = coords[0] if coords else None
                     lon = coords[1] if coords else None
-                    city_lbl = coarse_grid_label(lat, lon) if coords else "Unmapped"
+                    city_lbl = coarse_place_label(lat, lon) if coords else "Unmapped"
                     if coords:
                         ckey = (lat, lon)
                         if ckey not in world_cities_map:
@@ -736,6 +1243,8 @@ def main(argv=None):
                                 "firstDate": ds,
                             }
                         world_cities_map[ckey]["count"] += 1
+                    mg = msg_guid_by_id.get(mid)
+                    ph_reacts = reacts_by_guid.get(mg, 0) if mg else 0
                     exported_photos.append({
                         "src": rel_dst,
                         "date": ds,
@@ -745,6 +1254,8 @@ def main(argv=None):
                         "lat": lat,
                         "lon": lon,
                         "caption": "",
+                        "reacts": ph_reacts,
+                        "_bytes": abs_dst.stat().st_size if abs_dst.is_file() else 0,
                     })
 
         # Build 12 honest month-by-month entries (Jan..Dec)
@@ -757,7 +1268,16 @@ def main(argv=None):
         for m in range(1, 13):
             mo_name = MONTH_NAMES[m - 1]
             mo_photos = photos_by_month[m]
-            rep_photo = mo_photos[0] if mo_photos else None
+            rep_photo = None
+            if mo_photos:
+                rep_photo = max(
+                    mo_photos,
+                    key=lambda p: (
+                        p.get("reacts", 0) * 20
+                        + (8 if p.get("lat") is not None else 0)
+                        + min(14.0, p.get("_bytes", 0) / 25000.0)
+                    ),
+                )
             mo_cities = sorted({p["city"] for p in mo_photos if p["city"] and p["city"] != "Unmapped"})
             landmarks.append({
                 "month": f"{year}-{m:02d}",
@@ -778,6 +1298,9 @@ def main(argv=None):
                 "photoCaption": "",
             })
             monthly_summaries.append(f"{m:02d}/{year} — {mo_name}: {month_counts[m - 1]} messages (placeholder summary).")
+
+        for ph in exported_photos:
+            ph.pop("_bytes", None)
 
         clean_title = re.sub(r"[\r\n\t]+", " ", args.title.strip())[:48] or "GROUP CHAT"
         wrapped_data = {
@@ -812,8 +1335,9 @@ def main(argv=None):
                 dom_counts[d] = dom_counts.get(d, 0) + 1
         top_domains = sorted(dom_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:12]
         cat_counts = {}
-        if safe_links:
-            cat_counts["web"] = len(safe_links)
+        for lnk in safe_links:
+            c = lnk.get("cat") or "web"
+            cat_counts[c] = cat_counts.get(c, 0) + 1
         if vault_files:
             cat_counts["files"] = len(vault_files)
 
@@ -839,17 +1363,46 @@ def main(argv=None):
         files_written.append("data/vault-data.json")
 
         if args.include_redacted_text:
+            peak_bursts = detect_peak_bursts(redacted_excerpts, max_bursts=20)
+            clean_excerpts = [{k: v for k, v in x.items() if k != "_ts"} for x in redacted_excerpts]
+            quotable = [
+                x for x in clean_excerpts
+                if 12 <= len(x["text"]) <= 260 and not x["text"].lower().startswith("http")
+            ]
+            top_reacted_quotes = sorted(
+                quotable,
+                key=lambda x: (-(x["reacts"] * 3 + x["replies"]), -len(x["text"])),
+            )[:150]
+            monthly_top_quotes = {}
+            for m in range(1, 13):
+                m_items = [x for x in quotable if x["month"] == m]
+                monthly_top_quotes[f"{m:02d}"] = sorted(
+                    m_items,
+                    key=lambda x: (-(x["reacts"] * 3 + x["replies"]), x["date"]),
+                )[:20]
+
             write_json_atomic(
                 scratch_dir / "redacted-excerpts.json",
                 {
                     "year": year,
                     "members": member_ids,
                     "denylistApplied": denylist_used,
-                    "excerpts": redacted_excerpts,
+                    "topReactedQuotes": top_reacted_quotes,
+                    "peakBursts": peak_bursts,
+                    "monthlyTopQuotes": monthly_top_quotes,
+                    "excerpts": clean_excerpts,
                 },
                 mode=0o600,
             )
             files_written.append("scratch/redacted-excerpts.json")
+
+        if local_vault_manifest:
+            write_json_atomic(scratch_dir / "local-vault-manifest.json", local_vault_manifest, mode=0o600)
+            write_json_atomic(scratch_dir / "local-media-map.json", local_media_map, mode=0o600)
+            files_written.append("scratch/local-vault-manifest.json")
+        if local_link_previews:
+            write_json_atomic(scratch_dir / "local-link-previews.json", local_link_previews, mode=0o600)
+            files_written.append("scratch/local-link-previews.json")
 
         partial_reasons = []
         if not args.include_redacted_text:
@@ -896,6 +1449,17 @@ def main(argv=None):
         }
         write_json_atomic(scratch_dir / "extraction-report.json", report, mode=0o600)
         files_written.append("scratch/extraction-report.json")
+
+        if args.include_redacted_text:
+            write_build_status(
+                scratch_dir,
+                "writing_narrative",
+                4,
+                total_steps,
+                "Pre-redaction complete — drafting monthly stories, 2004 AIM highlights & Core Principles...",
+            )
+        else:
+            write_build_status(scratch_dir, "ready", total_steps, total_steps, "Your Wrapped is ready — opening now!")
 
         # Emit strictly opaque status to stdout (zero IDs, names, counts, dates, paths, or text)
         print(
