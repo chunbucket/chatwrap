@@ -351,6 +351,7 @@ def write_selection(
     labels: str = "",
     denylist_lines=None,
     anonymize_initials: bool = True,
+    label_self_as_you: bool = False,
     chat_name: str = "",
     is_dm: bool = False,
 ):
@@ -378,6 +379,7 @@ def write_selection(
         "consent": bool(mode == "full_consented" and consent),
         "export_media": bool(export_media),
         "anonymize_initials": bool(anonymize_initials),
+        "label_self_as_you": bool(label_self_as_you),
         "title": clean_title,
         "labels": clean_labels,
         "has_denylist": has_denylist,
@@ -573,6 +575,12 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
             <input type="hidden" name="anonymize_initials_present" value="1">
             <input type="checkbox" name="anonymize_initials" id="anon-chk" value="yes" checked>
             <span>Anonymize participants to initials (uses real first initials locally; uncheck for full names)</span>
+          </label>
+
+          <label class="chk-row">
+            <input type="hidden" name="label_self_as_you_present" value="1">
+            <input type="checkbox" name="label_self_as_you" id="self-you-chk" value="yes" checked>
+            <span>Label yourself as &ldquo;You&rdquo; (uncheck to use your own initial or name)</span>
           </label>
 
           <div class="field custom-labels-box" id="custom-labels-box" hidden>
@@ -908,6 +916,10 @@ def main(argv=None):
                 anonymize_initials = (form.get("anonymize_initials") or [""])[0] == "yes"
             else:
                 anonymize_initials = (form.get("anonymize_initials") or ["yes"])[0] == "yes"
+            if (form.get("label_self_as_you_present") or [""])[0] == "1":
+                label_self_as_you = (form.get("label_self_as_you") or [""])[0] == "yes"
+            else:
+                label_self_as_you = (form.get("label_self_as_you") or [""])[0] == "yes"
             title = (form.get("title") or [""])[0]
             labels = "" if anonymize_initials else (form.get("labels") or [""])[0]
             raw_deny = (form.get("denylist") or [""])[0]
@@ -943,6 +955,7 @@ def main(argv=None):
                 labels=labels,
                 denylist_lines=deny_lines,
                 anonymize_initials=anonymize_initials,
+                label_self_as_you=label_self_as_you,
                 chat_name=chosen_name,
                 is_dm=chosen_is_dm,
             )

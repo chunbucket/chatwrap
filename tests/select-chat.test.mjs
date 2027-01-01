@@ -479,7 +479,7 @@ def mock_launch_browser(url):
                 report["has_group_names"] = "Alex &amp; Sam" in html_body
                 report["has_raw_phone"] = "5550101111" in html_body
                 report["has_raw_email"] = "sam.park@example.org" in html_body
-            data = urllib.parse.urlencode({"token": token, "year": "2026", "chat_id": "10"}).encode("utf-8")
+            data = urllib.parse.urlencode({"token": token, "year": "2026", "chat_id": "10", "label_self_as_you_present": "1", "label_self_as_you": "yes"}).encode("utf-8")
             req = urllib.request.Request(f"http://127.0.0.1:{parsed.port}/select", data=data, method="POST")
             with urllib.request.urlopen(req, timeout=5) as resp:
                 report["post_status"] = resp.status
@@ -519,6 +519,8 @@ finally:
     assert.equal(res.report.has_raw_email, false, 'Raw email must not appear in HTML');
     assert.equal(res.report.post_status, 200);
 
+    const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    assert.equal(saved.label_self_as_you, true, 'chat-selection.json should record label_self_as_you=true when checked');
     const status = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
     assert.equal(status.chatName, 'Alex Rivera', 'build-status.json should record chatName for Booting up your chat with "<person>"');
     assert.equal(status.isDm, true, 'build-status.json should record isDm=true for DM chats');

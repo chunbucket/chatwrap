@@ -985,10 +985,12 @@ def make_member_labels(
     user_labels_csv: str,
     anonymize_initials: bool = True,
     resolved_names=None,
+    label_self_as_you: bool = False,
 ) -> list:
     """
     Generate unique participant labels:
     - Explicit user_labels_csv always wins (preserving spaces in full names when anonymize_initials=False).
+    - When label_self_as_you=True (and no explicit labels override index 0): labels self (index 0) as "You".
     - When anonymize_initials=True: uses each participant's real first initial from local Contacts
       (disambiguating collisions with first+last initial or 2 letters), falling back to A, B, C...
     - When anonymize_initials=False: uses each participant's real full name from local Contacts,
@@ -1006,6 +1008,8 @@ def make_member_labels(
                 labels.append(clean)
         if len(labels) >= target_n:
             return labels[:target_n]
+    elif label_self_as_you:
+        labels.append("You")
 
     names = list(resolved_names or [])
     while len(names) < target_n:
@@ -1128,6 +1132,19 @@ def main(argv=None):
         help="Disable initial anonymization and show full participant names from local Contacts or --labels.",
     )
     parser.add_argument(
+        "--label-self-as-you",
+        dest="label_self_as_you",
+        action="store_true",
+        default=False,
+        help='Label yourself (is_from_me) as "You" instead of your own initial or name.',
+    )
+    parser.add_argument(
+        "--no-label-self-as-you",
+        dest="label_self_as_you",
+        action="store_false",
+        help='Use your own initial or name instead of "You".',
+    )
+    parser.add_argument(
         "--contacts-dir",
         default="",
         help="Optional local AddressBook directory or SQLite file for read-only local name resolution.",
@@ -1178,6 +1195,8 @@ def main(argv=None):
             args.labels = str(sel["labels"])
         if "anonymize_initials" in sel:
             args.anonymize_initials = bool(sel["anonymize_initials"])
+        if "label_self_as_you" in sel:
+            args.label_self_as_you = bool(sel["label_self_as_you"])
         if sel.get("export_media") is True:
             args.export_media = True
         if sel.get("mode") == "full_consented" and sel.get("consent") is True:
@@ -1271,6 +1290,7 @@ def main(argv=None):
             args.labels,
             anonymize_initials=args.anonymize_initials,
             resolved_names=resolved_names,
+            label_self_as_you=args.label_self_as_you,
         )
         me_label = labels[0]
         handle_map = {}

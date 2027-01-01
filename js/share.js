@@ -299,11 +299,12 @@ function drawVistaAvatarTile(ctx, x, y, sz, label, gelColors) {
   ctx.stroke();
 
   const glyph = String(label || '?').trim();
-  const short = glyph.length <= 2 ? glyph : glyph.slice(0, 1).toUpperCase();
+  const short = glyph.length <= 3 ? glyph : glyph.slice(0, 1).toUpperCase();
+  const scale = short.length >= 3 ? 0.36 : (short.length === 2 ? 0.44 : 0.54);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
-  ctx.font = `700 ${Math.round(sz * (short.length > 1 ? 0.44 : 0.54))}px ${FONT_UI}`;
+  ctx.font = `700 ${Math.round(sz * scale)}px ${FONT_UI}`;
   ctx.fillText(short, x + sz / 2, y + sz / 2 + 1);
 }
 
@@ -592,8 +593,8 @@ function drawColoredLine(ctx, state, line, x, y, baseColor, baseFont, boldFont) 
     }
     const baseTok = part.replace(/['’]s$/, '');
     let tokColor = state.tokenColorMap.get(baseTok);
-    // Avoid highlighting English "A" or "I" followed by lowercase prose
-    if (tokColor && (baseTok === 'A' || baseTok === 'I') && part === baseTok) {
+    // Avoid highlighting English "A", "I", or "You" followed by lowercase prose
+    if (tokColor && (baseTok === 'A' || baseTok === 'I' || baseTok === 'You') && part === baseTok) {
       const nextPart = parts[idx + 1] || '';
       if (/^\s+[a-z]/.test(nextPart)) tokColor = null;
     }

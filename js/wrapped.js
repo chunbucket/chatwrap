@@ -50,8 +50,8 @@ function colorize(s) {
   const sortedIds = [...MEMBER_IDS].sort((a, b) => b.length - a.length);
   const pat = new RegExp(`(?<!-)\\b(${sortedIds.map(escapeRegExp).join('|')})(['’]s)?\\b(?!-factor)`, 'g');
   return out.replace(pat, (m, ch, poss, offset, str) => {
-    // Avoid highlighting ordinary English words "A" or "I" when followed by a lowercase word (e.g. "A quick...", "I wish...")
-    if ((ch === 'A' || ch === 'I') && !poss) {
+    // Avoid highlighting ordinary English words "A", "I", or "You" when followed by a lowercase word (e.g. "You should...")
+    if ((ch === 'A' || ch === 'I' || ch === 'You') && !poss) {
       const after = str.slice(offset + m.length);
       if (/^\s+[a-z]/.test(after)) return m;
     }
