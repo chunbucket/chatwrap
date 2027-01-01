@@ -20,7 +20,7 @@
     }
     .xp-dialog {
       width: 100%;
-      max-width: 536px;
+      max-width: 544px;
       background: #ece9d8;
       border: 2px solid #0054e3;
       border-radius: 8px 8px 4px 4px;
@@ -53,8 +53,8 @@
       margin-bottom: 12px;
     }
     .xp-icon {
-      width: 40px;
-      height: 40px;
+      width: 42px;
+      height: 42px;
       border-radius: 6px;
       background: linear-gradient(180deg, #ffffff 0%, #dce7fb 100%);
       border: 1px solid #7f9db9;
@@ -62,13 +62,28 @@
       place-items: center;
       flex: none;
     }
+    .xp-icon img {
+      transform-origin: center;
+      animation: xpBob 2.4s ease-in-out infinite;
+    }
+    .xp-dialog.is-done .xp-icon img,
+    .xp-dialog.is-error .xp-icon img {
+      animation: none;
+    }
+    @keyframes xpBob {
+      0%, 100% { transform: translateY(0) rotate(0deg); }
+      35% { transform: translateY(-2px) rotate(-3deg); }
+      70% { transform: translateY(1px) rotate(2deg); }
+    }
     h1 { font-size: 16px; margin: 0 0 2px; color: #0a246a; }
     .sub {
       margin: 0;
       font-size: 12px;
-      color: #4d5970;
+      color: #44536b;
       min-height: 18px;
+      transition: opacity 220ms ease;
     }
+    .sub.fading { opacity: 0.15; }
     .bar-meta {
       display: flex;
       align-items: baseline;
@@ -126,17 +141,9 @@
       transition: opacity 170ms cubic-bezier(0.22, 1, 0.36, 1), transform 170ms cubic-bezier(0.22, 1, 0.36, 1), filter 220ms ease;
       will-change: opacity, transform, filter;
     }
-    .xp-seg.lit {
-      opacity: 1;
-      transform: scaleY(1);
-    }
-    .xp-seg.head {
-      opacity: 0.62;
-      transform: scaleY(0.95);
-    }
-    .xp-seg.glow {
-      filter: brightness(1.16) saturate(1.06);
-    }
+    .xp-seg.lit { opacity: 1; transform: scaleY(1); }
+    .xp-seg.head { opacity: 0.62; transform: scaleY(0.95); }
+    .xp-seg.glow { filter: brightness(1.16) saturate(1.06); }
     .xp-progress-well.is-error .xp-seg {
       background: linear-gradient(
         180deg,
@@ -165,7 +172,7 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      color: #5c687c;
+      color: #637085;
       transition: color 180ms ease;
     }
     .steps li.done { color: #196b2e; font-weight: 600; }
@@ -197,8 +204,8 @@
       50% { box-shadow: 0 0 0 4px rgba(36, 94, 219, 0); }
     }
     @media (prefers-reduced-motion: reduce) {
-      .xp-seg { transition: none; }
-      .steps li.active .dot { animation: none; }
+      .xp-icon img, .steps li.active .dot { animation: none; }
+      .xp-seg, .sub { transition: none; }
     }
     .foot {
       display: flex;
@@ -227,20 +234,20 @@
   </style>
 </head>
 <body>
-  <main class="xp-dialog" aria-live="polite">
+  <main class="xp-dialog" id="xp-dialog" aria-live="polite">
     <header class="xp-tb">
       <div class="xp-tb-left">
         <img src="assets/aim-runner.svg" alt="" width="16" height="16">
         <span>chatwrap — Building Your Wrapped</span>
       </div>
-      <span class="xp-badge">127.0.0.1</span>
+      <span class="xp-badge">127.0.0.1 · local</span>
     </header>
     <div class="xp-body">
       <div class="xp-lead">
         <div class="xp-icon"><img src="assets/xp-flag.svg" alt="" width="24" height="24"></div>
         <div>
-          <h1 id="status-title">Preparing your Wrapped...</h1>
-          <p class="sub" id="status-label">Reading local Messages database (read-only)...</p>
+          <h1 id="status-title">Booting up your Wrapped...</h1>
+          <p class="sub" id="status-label">Dialing into your local Messages archive...</p>
         </div>
       </div>
 
@@ -254,15 +261,15 @@
       </div>
 
       <ul class="steps" id="step-list">
-        <li data-step="1" class="active"><span class="dot">1</span><span>Read local Messages database (read-only)</span></li>
-        <li data-step="2"><span class="dot">2</span><span>Strip photo EXIF &amp; map coarse 0.1° locations</span></li>
-        <li data-step="3"><span class="dot">3</span><span>Pre-redact handles, numbers &amp; denylist locally</span></li>
-        <li data-step="4"><span class="dot">4</span><span>Draft monthly stories, 2004 AIM highlights &amp; Core Principles</span></li>
-        <li data-step="5"><span class="dot">5</span><span>Validate privacy gates &amp; open Wrapped</span></li>
+        <li data-step="1" class="active"><span class="dot">1</span><span class="step-text">Digging through the chat logs (read-only)</span></li>
+        <li data-step="2"><span class="dot">2</span><span class="step-text">Developing the camera roll &amp; pinning the MapQuest atlas</span></li>
+        <li data-step="3"><span class="dot">3</span><span class="step-text">Scrubbing numbers, handles &amp; EXIF locally</span></li>
+        <li data-step="4"><span class="dot">4</span><span class="step-text">Pulling the funniest bursts, best quotes &amp; unwritten rules</span></li>
+        <li data-step="5"><span class="dot">5</span><span class="step-text">Final privacy check &amp; booting up your Wrapped</span></li>
       </ul>
 
       <div class="foot">
-        <span id="status-foot">This tab opens your Wrapped automatically when ready.</span>
+        <span id="status-foot">Opens your Wrapped automatically when the bar hits 100%.</span>
         <a class="xp-btn primary" id="open-now-btn" href="/" hidden>Open Wrapped →</a>
       </div>
     </div>
@@ -270,6 +277,7 @@
 
   <script>
     const SEG_COUNT = 40;
+    const dialogEl = document.getElementById('xp-dialog');
     const blocksWrap = document.getElementById('xp-blocks');
     const barWrap = document.getElementById('xp-bar-wrap');
     const pctEl = document.getElementById('bar-pct');
@@ -280,6 +288,37 @@
     const openBtn = document.getElementById('open-now-btn');
     const stepItems = [...document.querySelectorAll('#step-list li')];
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isPreviewDemo = new URLSearchParams(location.search).get('preview') === '1';
+
+    const STEP_QUIPS = {
+      1: [
+        'Dialing into your local Messages archive...',
+        'Counting who actually carried the chat this year...',
+        'Dusting off the 365-day activity waveform...',
+      ],
+      2: [
+        'Printing MapQuest directions to everywhere you went...',
+        'Developing the camera roll & stripping photo EXIF...',
+        'Pinning your coarse 0.1° travel spots on the atlas...',
+      ],
+      3: [
+        'Grabbing the black Sharpie for phone numbers & handles...',
+        'Locking private links strictly to 127.0.0.1...',
+      ],
+      4: [
+        'Finding the 5-minute bursts where everyone lost their minds...',
+        'Ranking the most-reacted one-liners of the year...',
+        'Writing up all 12 months without sounding like LinkedIn...',
+        'Distilling the group’s 5 unwritten rules...',
+        'Redacting employer & company names with ████...',
+        'Loading the 2004 AIM buddy list & away messages...',
+        'Double-checking every quote word for word...',
+      ],
+      5: [
+        'Running final privacy & schema checks...',
+        'Polishing the Bliss wallpaper & taskbar clock...',
+      ],
+    };
 
     const segs = [];
     for (let i = 0; i < SEG_COUNT; i++) {
@@ -292,15 +331,31 @@
     const startedAt = performance.now();
     let displayedPct = 4;
     let floorPct = 4;
-    let ceilingPct = 15;
+    let ceilingPct = 16;
     let stepStartedAt = performance.now();
+    let activeStep = 1;
+    let activeTotal = 5;
     let lastStepKey = '';
+    let quipIdx = 0;
+    let backendSpecificLabel = '';
     let isReady = false;
     let isError = false;
     let redirected = false;
     let lastTitleYear = '';
 
-    // Honest percentage bands per step so gentle drift never overshoots into a future step
+    function setSubtitleSmooth(text) {
+      if (!text || labelEl.textContent === text) return;
+      if (reducedMotion) {
+        labelEl.textContent = text;
+        return;
+      }
+      labelEl.classList.add('fading');
+      setTimeout(() => {
+        labelEl.textContent = text;
+        labelEl.classList.remove('fading');
+      }, 170);
+    }
+
     function stepBand(step, total) {
       if (total <= 3) {
         const bands = [
@@ -311,11 +366,11 @@
         return bands[Math.max(0, Math.min(bands.length - 1, step - 1))];
       }
       const bands = [
-        [4, 17],   // Step 1: read SQLite DB
-        [18, 58],  // Step 2: GPS + EXIF-strip photos
-        [60, 69],  // Step 3: pre-redact locally
-        [70, 93],  // Step 4: draft stories, highlights & principles
-        [94, 98],  // Step 5: validate & finalize
+        [4, 17],
+        [18, 58],
+        [60, 69],
+        [70, 93],
+        [94, 98],
       ];
       return bands[Math.max(0, Math.min(bands.length - 1, step - 1))];
     }
@@ -325,15 +380,29 @@
       const step = Math.max(1, Math.min(total, Number(st.step) || 1));
       const nextReady = st.phase === 'ready';
       const nextError = st.phase === 'error';
+      activeStep = step;
+      activeTotal = total;
 
       if (st.year && Number.isFinite(Number(st.year))) {
         lastTitleYear = String(Math.trunc(Number(st.year)));
       }
       if (!nextReady && !nextError) {
-        titleEl.textContent = lastTitleYear ? `Preparing your ${lastTitleYear} Wrapped...` : 'Preparing your Wrapped...';
+        titleEl.textContent = lastTitleYear ? `Booting up your ${lastTitleYear} Wrapped...` : 'Booting up your Wrapped...';
       }
 
-      if (st.label) labelEl.textContent = st.label;
+      // Preserve live numeric progress labels like "(24 / 51)", otherwise let fun quips rotate
+      const rawLbl = String(st.label || '').trim();
+      const hasLiveCount = /\(\d+\s*\/\s*\d+\)/.test(rawLbl) || nextError || nextReady;
+      backendSpecificLabel = hasLiveCount ? rawLbl : '';
+      if (backendSpecificLabel) {
+        setSubtitleSmooth(backendSpecificLabel);
+      }
+
+      // In 3-step Metadata-Only mode, relabel step 3 cleanly
+      if (total <= 3 && stepItems[2]) {
+        const s3 = stepItems[2].querySelector('.step-text');
+        if (s3) s3.textContent = 'Final privacy check & booting up your Wrapped';
+      }
 
       stepItems.forEach((li, idx) => {
         const sNum = idx + 1;
@@ -355,10 +424,12 @@
       });
 
       barWrap.classList.toggle('is-error', nextError);
+      dialogEl.classList.toggle('is-error', nextError);
+      dialogEl.classList.toggle('is-done', nextReady);
 
       if (nextError) {
         isError = true;
-        titleEl.textContent = 'Build paused with an error';
+        titleEl.textContent = 'Build hit a snag';
         footEl.textContent = 'Check your terminal or agent output, then re-run the chooser.';
         openBtn.hidden = true;
         return;
@@ -370,7 +441,8 @@
         floorPct = 100;
         ceilingPct = 100;
         titleEl.textContent = lastTitleYear ? `Your ${lastTitleYear} Wrapped is ready!` : 'Your Wrapped is ready!';
-        footEl.textContent = 'Opening your 5-view Wrapped...';
+        setSubtitleSmooth('All receipts verified — opening your 5-view archive...');
+        footEl.textContent = 'Launching your Wrapped...';
         openBtn.hidden = false;
         return;
       }
@@ -382,10 +454,24 @@
       if (stepKey !== lastStepKey) {
         lastStepKey = stepKey;
         stepStartedAt = performance.now();
+        quipIdx = 0;
+        if (!backendSpecificLabel) {
+          const list = STEP_QUIPS[step] || STEP_QUIPS[1];
+          setSubtitleSmooth(list[0]);
+        }
       }
       const nextFloor = hasExplicit ? Math.max(bandLo, Math.min(98, explicitPct)) : bandLo;
       floorPct = Math.max(floorPct, nextFloor);
       ceilingPct = Math.max(floorPct, Math.min(98, bandHi));
+    }
+
+    function rotateQuip() {
+      if (isReady || isError || backendSpecificLabel) return;
+      const mappedStep = (activeTotal <= 3 && activeStep === 3) ? 5 : activeStep;
+      const list = STEP_QUIPS[mappedStep] || STEP_QUIPS[4];
+      if (!list || list.length <= 1) return;
+      quipIdx = (quipIdx + 1) % list.length;
+      setSubtitleSmooth(list[quipIdx]);
     }
 
     function fmtElapsed(ms) {
@@ -404,10 +490,9 @@
       if (isReady) {
         targetPct = 100;
       } else if (!isError && ceilingPct > floorPct) {
-        // Gentle asymptotic drift inside the active step's honest range (tau = 16s)
         const elapsedStepSec = Math.max(0, (now - stepStartedAt) / 1000);
         const span = ceilingPct - floorPct;
-        targetPct = floorPct + span * (1 - Math.exp(-elapsedStepSec / 16));
+        targetPct = floorPct + span * (1 - Math.exp(-elapsedStepSec / 15));
       }
 
       const speed = isReady ? 0.16 : 0.085;
@@ -421,7 +506,6 @@
       const exactLit = (displayedPct / 100) * SEG_COUNT;
       const fullCount = Math.floor(exactLit);
       const hasHead = !isReady && !isError && (exactLit - fullCount) > 0.22 && fullCount < SEG_COUNT;
-      // Subtle glossy shimmer gliding across only the already-lit XP blocks
       const shimmerCenter = (!reducedMotion && !isReady && !isError && fullCount > 3)
         ? ((now * 0.022) % (fullCount + 12)) - 6
         : -99;
@@ -436,9 +520,9 @@
         seg.classList.toggle('glow', glow);
       }
 
-      if (isReady && displayedPct >= 99.6 && !redirected) {
+      if (isReady && displayedPct >= 99.6 && !redirected && !isPreviewDemo) {
         redirected = true;
-        setTimeout(() => { window.location.replace('/'); }, 320);
+        setTimeout(() => { window.location.replace('/'); }, 340);
       }
 
       requestAnimationFrame(tick);
@@ -457,8 +541,32 @@
     }
 
     requestAnimationFrame(tick);
-    poll();
-    setInterval(poll, 450);
+    setInterval(rotateQuip, 3100);
+
+    if (isPreviewDemo) {
+      footEl.textContent = 'Preview mode (?preview=1) — loops through all 5 states without redirecting.';
+      const demoFrames = [
+        { phase: 'reading_db', step: 1, totalSteps: 5, progress: 8, year: 2026, label: 'Digging through the chat logs...' },
+        { phase: 'extracting_media', step: 2, totalSteps: 5, progress: 26, year: 2026, label: 'Developing camera roll & stripping EXIF (14 / 45)...' },
+        { phase: 'extracting_media', step: 2, totalSteps: 5, progress: 50, year: 2026, label: 'Developing camera roll & stripping EXIF (38 / 45)...' },
+        { phase: 'redacting', step: 3, totalSteps: 5, progress: 64, year: 2026, label: 'Scrubbing numbers & handles locally...' },
+        { phase: 'writing_narrative', step: 4, totalSteps: 5, progress: 72, year: 2026, label: 'Pulling bursts & quotes...' },
+        { phase: 'writing_narrative', step: 4, totalSteps: 5, progress: 84, year: 2026, label: 'Pulling bursts & quotes...' },
+        { phase: 'validating', step: 5, totalSteps: 5, progress: 96, year: 2026, label: 'Running final privacy checks...' },
+      ];
+      let fi = 0;
+      applyState(demoFrames[0]);
+      setInterval(() => {
+        fi = (fi + 1) % demoFrames.length;
+        if (fi === 0) {
+          displayedPct = 4; floorPct = 4; ceilingPct = 16; isReady = false;
+        }
+        applyState(demoFrames[fi]);
+      }, 2400);
+    } else {
+      poll();
+      setInterval(poll, 450);
+    }
   </script>
 </body>
 </html>

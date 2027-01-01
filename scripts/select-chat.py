@@ -174,7 +174,7 @@ def write_selection(
                 "totalSteps": 5 if payload["mode"] == "full_consented" else 3,
                 "progress": 4,
                 "year": payload["year"],
-                "label": "Selection saved locally — starting extraction...",
+                "label": "Dialing into your local Messages archive...",
                 "updatedAt": payload["selected_at"],
             },
             indent=2,

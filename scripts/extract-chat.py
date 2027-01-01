@@ -979,7 +979,7 @@ def main(argv=None):
     denylist_terms, denylist_used = load_denylist(denylist_arg)
 
     total_steps = 5 if args.include_redacted_text else 3
-    write_build_status(scratch_dir, "reading_db", 1, total_steps, "Reading local Messages database (read-only)...", progress=8, year=year)
+    write_build_status(scratch_dir, "reading_db", 1, total_steps, "Dialing into your local Messages archive...", progress=8, year=year)
 
     uri = f"file:{urllib.parse.quote(os.path.abspath(args.db), safe='/')}?mode=ro"
     try:
@@ -1375,7 +1375,7 @@ def main(argv=None):
                     "extracting_media",
                     2,
                     total_steps,
-                    f"Mapping coarse 0.1° locations for {len(gps_manifest)} photos...",
+                    f"Pinning {len(gps_manifest)} camera roll shots on the MapQuest atlas...",
                     progress=20 if args.include_redacted_text else 30,
                     year=year,
                 )
@@ -1396,7 +1396,7 @@ def main(argv=None):
                             "extracting_media",
                             2,
                             total_steps,
-                            f"Stripping photo EXIF & resizing ({idx_img} / {total_imgs})...",
+                            f"Developing camera roll & stripping EXIF ({idx_img} / {total_imgs})...",
                             progress=pct_now,
                             year=year,
                         )
@@ -1634,7 +1634,7 @@ def main(argv=None):
                 "redacting",
                 3,
                 total_steps,
-                "Pre-redacting handles, links & excerpts locally...",
+                "Grabbing the black Sharpie for phone numbers & handles...",
                 progress=64,
                 year=year,
             )
@@ -1643,7 +1643,7 @@ def main(argv=None):
                 "writing_narrative",
                 4,
                 total_steps,
-                "Pre-redaction complete — drafting monthly stories, 2004 AIM highlights & Core Principles...",
+                "Pulling the funniest bursts, best quotes & unwritten rules...",
                 progress=72,
                 year=year,
             )
