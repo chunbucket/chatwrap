@@ -36,12 +36,13 @@ Before reading any message content:
    - **Option B (`full_consented` — only when explicitly approved in the browser consent box):** Read `topReactedQuotes`, `peakBursts`, and `monthlyTopQuotes` from gitignored `scratch/redacted-excerpts.json` (never raw `chat.db`). First synthesize each member's real recurring arcs, obsessions, and running jokes, and **automatically identify any employers, companies, or sensitive workplace names mentioned in the chat and redact them with `████`** (so the user does not have to maintain a manual denylist up front). Then populate `data/wrapped-data.json` with a fitting group title, 12 source-backed monthly breakdowns (`landmarks[0..11]` + `monthlySummaries[0..11]`), 5–6 genuine 5-minute chaos bursts (`peakMoments[]`, 8–14 lines with real `HH:MM` timestamps and tapback badges—only attach a photo if it matches that burst), 5 sharp, specific `principles[]` backed by the group's highest-reacted quotes, and `meta.closingQuote` / `closingAttr`. Keep `data/vault-data.json` free of sensitive/tokenized URLs.
 
 ### Step 3 — Preserve the exact UI/data contract (`SCHEMA.md`)
-Keep the existing 5-view UI structure and interaction contract intact:
+Keep the existing 6-view UI structure and interaction contract intact:
 - **01 Map & Timeline:** Time-only top controls (`Selected Month` | `Year to Date`), `Play Tour`, 365-day waveform/scrubber, 12-month breakdown (`landmarks[0..11]`, Jan → Dec, starting on January in sync, blank quotes omitted cleanly), and **the map itself as the location filter** (dynamic coarse `0.1°` clustering, clicking a group zooms in to split child pins, clicking a city zooms to coarse metro focus and opens the in-map Area Photo Tray instead of immediately opening the lightbox; trackpad scroll/pinch, mouse wheel, touch pinch, drag, and keyboard `+`/`-`/`0`/`Enter`/`Backspace`/`Escape` all preserved). Do NOT add a top row of location-filter buttons or an `Other views…` dropdown.
 - **02 Photos:** Apple Photos-style monthly grid (`Large` / `Medium` / `Dense`), right-edge month scrubber rail, dynamic member filters (populated automatically from `data.meta.members`), and Picture & Fax Viewer lightbox (`Show on Map`).
 - **03 Vault:** Retro-modern masonry gallery + list toggle, Top Domains smart filter switching, sender/month/search/sort filters, opt-in accessible `Auto-Scroll` (`prefers-reduced-motion` aware). Keep any private, token-bearing, or local-only media strictly on localhost outside deployable `data/` files.
 - **04 Highlights:** 5–6 authentic 2004 AIM chatroom bursts (`peakMoments[]`) in Option B, or `[]` (renders a clean empty state) in Option A.
 - **05 Principles:** 5 group rules (`principles[]`) on one page with zero-bounce in-place citation flipping (`◀`/`▶` and dots) in Option B, or `[]` (renders a clean empty state + closing summary card) in Option A.
+- **06 Share:** Live 60-second 9:16 Windows XP / MapQuest / 2004 AIM recap movie (`Export Video` locally in-browser) plus 3 matching `1080×1920` HiDPI PNG share graphics (`Map & Stats`, `2004 AIM Log`, `Core Principles`) generated automatically from `wrapped-data.json`.
 
 Write only into `data/wrapped-data.json`, `data/vault-data.json`, and EXIF-stripped photos in `media/`. Populate `data.meta` (`title`, `year`, `members`, `closingQuote`, `closingAttr`) so the UI updates titles, member badges, colors, filters, and Buddy List automatically with zero manual edits to `index.html`, `styles/wrapped.css`, or `js/wrapped.js`.
 
@@ -56,7 +57,7 @@ Write only into `data/wrapped-data.json`, `data/vault-data.json`, and EXIF-strip
 
 > The same prompt is also saved standalone in [`PROMPT.md`](PROMPT.md). Full JSON schema reference is in [`SCHEMA.md`](SCHEMA.md).
 
-## What's Inside (5 Single-Viewport Views + XP Wizard)
+## What's Inside (6 Single-Viewport Views + XP Wizard)
 
 - **1-Window XP Chat Picker & Loading Screen (`scripts/select-chat.py` + `loading.html`)** — Pick a group chat, year, optional title/redactions, and Metadata-Only vs. consented Full Wrapped right in a private `127.0.0.1` browser window, watch the retro Windows XP segmented green loading bar progress in real time, and auto-land straight inside your finished Wrapped.
 1. **`01 Map & Timeline`** — Offline Natural Earth 1:110m MapQuest-style vector atlas, offline coarse metro labels, time-only toggle (`Selected Month` | `Year to Date`), 365-day stacked waveform + scrubber, live message odometer/leaderboard, and 12-month breakdown (`Jan–Dec`, starting on January in sync). Click grouped pins to split child cities or click a city pin to zoom into coarse metro focus and open the in-map **Area Photo Tray** (`← Back`, `Escape`, `Enter`, `0`). Smooth anchored trackpad scroll/pinch, mouse wheel, touch pinch, drag, and keyboard `+`/`-`/`0`.
@@ -64,6 +65,7 @@ Write only into `data/wrapped-data.json`, `data/vault-data.json`, and EXIF-strip
 3. **`03 Vault`** — Masonry gallery + list toggle for shared links and file metadata, smart Top Domains filtering, sender/month/search/sort controls, and opt-in accessible `Auto-Scroll` (`prefers-reduced-motion` aware).
 4. **`04 Highlights`** — 2004 AOL / AIM chatroom transcript viewer for peak bursts with tapback chips, inline photo cards, and dynamic Buddy List stats (renders a clean empty state in metadata-only Option A).
 5. **`05 Principles`** — 5 group principles on one screen with zero-bounce in-place citation flipping (`◀` / `▶` and arrow keys) plus a closing summary card (renders a clean empty state in metadata-only Option A).
+6. **`06 Share`** — 60-second vertical `9:16` Windows XP / MapQuest / 2004 AIM animated recap film (local in-browser video export, zero uploads) alongside 3 matching `1080×1920` PNG share graphics (`Map & Stats`, `2004 AIM Log`, `Core Principles`) with one-click Copy, PNG download, and full-size preview.
 
 ## Preview the Synthetic Demo Locally
 
