@@ -174,8 +174,11 @@ async function boot() {
         if (addBtn) addBtn.hidden = !info.canPick;
         tabsEl.innerHTML = info.chats.map(c => {
           const isOn = c.id === info.activeId;
+          const isDmChat = Array.isArray(c.members) && c.members.length <= 2;
+          const tabIcon = isDmChat ? 'assets/xp-buddy-pair.svg' : 'assets/xp-friends.svg';
           const sub = c.messages ? `${fmtNum(c.messages)} msgs` : '';
           return `<button type="button" class="xp-chat-tab${isOn ? ' on' : ''}" data-chat-id="${esc(c.id)}" role="tab" aria-selected="${isOn ? 'true' : 'false'}" title="${esc(c.title)} ${esc(c.year)}${sub ? ' · ' + sub : ''}">
+            <img class="xp-chat-tab-ico" src="${tabIcon}" alt="" width="14" height="14">
             <span class="xp-chat-tab-name">${esc(c.title)}</span>
             <span class="xp-chat-tab-yr">${esc(c.year)}</span>
           </button>`;

@@ -414,15 +414,21 @@ def write_selection(
 
 
 def render_page(chats, year: int, token: str, state_label: str, back_url: str = "") -> bytes:
+    dm_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3CradialGradient id='bh' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23e3f8ff'/%3E%3Cstop offset='45%25' stop-color='%2369ccf8'/%3E%3Cstop offset='100%25' stop-color='%231976c8'/%3E%3C/radialGradient%3E%3ClinearGradient id='bb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23b7eeff'/%3E%3Cstop offset='40%25' stop-color='%2348b3f2'/%3E%3Cstop offset='100%25' stop-color='%231160ad'/%3E%3C/linearGradient%3E%3CradialGradient id='gh' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ebffdc'/%3E%3Cstop offset='45%25' stop-color='%236de052'/%3E%3Cstop offset='100%25' stop-color='%231f8c1d'/%3E%3C/radialGradient%3E%3ClinearGradient id='gb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c8fba9'/%3E%3Cstop offset='40%25' stop-color='%2349c938'/%3E%3Cstop offset='100%25' stop-color='%23187816'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M12 24.5c0-5 3.1-8.5 7.4-8.5s7.4 3.5 7.4 8.5c0 1.3-1.2 2-3.2 2h-8.4c-2 0-3.2-.7-3.2-2z' fill='url(%23bb)' stroke='%2308326b' stroke-width='1.6'/%3E%3Ccircle cx='19.4' cy='10.2' r='4.9' fill='url(%23bh)' stroke='%2308326b' stroke-width='1.6'/%3E%3Cpath d='M4.2 26.8c0-5.4 3.4-9.3 8.2-9.3s8.2 3.9 8.2 9.3c0 1.4-1.3 2.2-3.5 2.2H7.7c-2.2 0-3.5-.8-3.5-2.2z' fill='url(%23gb)' stroke='%230c4710' stroke-width='1.7'/%3E%3Ccircle cx='12.4' cy='11.6' r='5.4' fill='url(%23gh)' stroke='%230c4710' stroke-width='1.7'/%3E%3C/svg%3E"
+    grp_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='o' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ffd08a'/%3E%3Cstop offset='100%25' stop-color='%23d45500'/%3E%3C/linearGradient%3E%3ClinearGradient id='c' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c4f3ff'/%3E%3Cstop offset='100%25' stop-color='%231479cc'/%3E%3C/linearGradient%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c9fdaa'/%3E%3Cstop offset='100%25' stop-color='%231b8519'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M2.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5H4.4c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='11.8' r='4' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Cpath d='M18.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5h-7.2c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Ccircle cx='24' cy='11.8' r='4' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Cpath d='M8.8 27.2c0-4.9 3.1-8.5 7.2-8.5s7.2 3.6 7.2 8.5c0 1.2-1 1.9-2.8 1.9h-8.8c-1.8 0-2.8-.7-2.8-1.9z' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3Ccircle cx='16' cy='12.5' r='4.8' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3C/svg%3E"
+    chat_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='yb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23fff8b8'/%3E%3Cstop offset='50%25' stop-color='%23ffd23f'/%3E%3Cstop offset='100%25' stop-color='%23e59a00'/%3E%3C/linearGradient%3E%3ClinearGradient id='wb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='65%25' stop-color='%23e6f1ff'/%3E%3Cstop offset='100%25' stop-color='%23bdd6f5'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M12.5 5.2h12.8c2.2 0 3.9 1.6 3.9 3.7v7.6c0 2.1-1.7 3.7-3.9 3.7h-1.6l1.8 3.9-5.3-3.9h-7.7c-2.2 0-3.9-1.6-3.9-3.7V8.9c0-2.1 1.7-3.7 3.9-3.7z' fill='url(%23yb)' stroke='%236e4200' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M6.4 10.6h13.4c2.2 0 4 1.6 4 3.7v7.6c0 2.1-1.8 3.7-4 3.7h-8.1L6 29.5l1.9-3.9H6.4c-2.2 0-4-1.6-4-3.7v-7.6c0-2.1 1.8-3.7 4-3.7z' fill='url(%23wb)' stroke='%23093275' stroke-width='1.7' stroke-linejoin='round'/%3E%3Ccircle cx='8.8' cy='18.1' r='1.6' fill='%230054e3'/%3E%3Ccircle cx='13.2' cy='18.1' r='1.6' fill='%230054e3'/%3E%3Ccircle cx='17.6' cy='18.1' r='1.6' fill='%230054e3'/%3E%3C/svg%3E"
+
     rows_html = []
     for idx, c in enumerate(chats):
         checked = " checked" if idx == 0 else ""
         span = f"{c['first_day']} .. {c['last_day']}"
         dm_pill = '<span class="dm-pill">DM</span>' if c.get("is_dm") else ""
+        row_ico = dm_icon_uri if c.get("is_dm") else grp_icon_uri
         rows_html.append(
             f"""
             <label class="row" data-search="{html.escape((c['name'] + (' dm direct message' if c.get('is_dm') else '') + ' ' + str(c['members']) + ' members ' + span).lower())}">
               <input type="radio" name="chat_id" value="{c['chat_id']}"{checked} required>
+              <img class="row-ico" src="{row_ico}" width="18" height="18" alt="">
               <span class="row-main">
                 <span class="row-name">{html.escape(c['name'])}{dm_pill}</span>
                 <span class="row-meta">{c['members']} members · {c['year_msgs']:,} msgs in {year} ({c['total_msgs']:,} total) · {html.escape(span)}</span>
@@ -450,7 +456,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>chatwrap</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='o' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ffd08a'/%3E%3Cstop offset='100%25' stop-color='%23d45500'/%3E%3C/linearGradient%3E%3ClinearGradient id='c' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c4f3ff'/%3E%3Cstop offset='100%25' stop-color='%231479cc'/%3E%3C/linearGradient%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c9fdaa'/%3E%3Cstop offset='100%25' stop-color='%231b8519'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M2.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5H4.4c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='11.8' r='4' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Cpath d='M18.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5h-7.2c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Ccircle cx='24' cy='11.8' r='4' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Cpath d='M8.8 27.2c0-4.9 3.1-8.5 7.2-8.5s7.2 3.6 7.2 8.5c0 1.2-1 1.9-2.8 1.9h-8.8c-1.8 0-2.8-.7-2.8-1.9z' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3Ccircle cx='16' cy='12.5' r='4.8' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="{chat_icon_uri}">
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -496,6 +502,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     .row:last-child {{ border-bottom: 0; }}
     .row:hover {{ background: #eef4ff; }}
     .row input {{ margin-top: 3px; }}
+    .row-ico {{ flex: none; margin-top: 1px; display: block; }}
     .row-main {{ display: flex; flex-direction: column; gap: 2px; }}
     .row-name {{ font-weight: 700; color: #0a246a; display: inline-flex; align-items: center; gap: 6px; }}
     .dm-pill {{ font-size: 10px; font-weight: 700; color: #1d52c4; background: #e8f1ff; border: 1px solid #b8cdec; border-radius: 3px; padding: 0 5px; line-height: 1.4; }}
@@ -544,7 +551,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
 <body>
   <main class="win">
     <header class="tb">
-      <span style="display:inline-flex;align-items:center;gap:7px;"><svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="po" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffd08a"/><stop offset="100%" stop-color="#d45500"/></linearGradient><linearGradient id="pc" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#c4f3ff"/><stop offset="100%" stop-color="#1479cc"/></linearGradient><linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#c9fdaa"/><stop offset="100%" stop-color="#1b8519"/></linearGradient></defs><path d="M2.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5H4.4c-1.4 0-2.2-.5-2.2-1.5z" fill="url(#po)" stroke="#5c2100" stroke-width="1.5"/><circle cx="8" cy="11.8" r="4" fill="url(#po)" stroke="#5c2100" stroke-width="1.5"/><path d="M18.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5h-7.2c-1.4 0-2.2-.5-2.2-1.5z" fill="url(#pc)" stroke="#073169" stroke-width="1.5"/><circle cx="24" cy="11.8" r="4" fill="url(#pc)" stroke="#073169" stroke-width="1.5"/><path d="M8.8 27.2c0-4.9 3.1-8.5 7.2-8.5s7.2 3.6 7.2 8.5c0 1.2-1 1.9-2.8 1.9h-8.8c-1.8 0-2.8-.7-2.8-1.9z" fill="url(#pg)" stroke="#0b460f" stroke-width="1.7"/><circle cx="16" cy="12.5" r="4.8" fill="url(#pg)" stroke="#0b460f" stroke-width="1.7"/></svg><span>chatwrap</span></span>
+      <span style="display:inline-flex;align-items:center;gap:7px;"><img src="{chat_icon_uri}" width="18" height="18" alt=""><span>chatwrap</span></span>
       <span class="badge">127.0.0.1 only</span>
     </header>
     <div class="body">

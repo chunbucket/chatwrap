@@ -344,8 +344,8 @@ function drawAeroWindow(ctx, state, x, y, w, h, title, breadcrumbText, rightTag)
   ctx.fillRect(x, y, w, tbH);
   ctx.restore();
 
-  if (state.friendsIconImg && state.friendsIconImg.complete && state.friendsIconImg.naturalWidth > 0) {
-    ctx.drawImage(state.friendsIconImg, x + 14, y + 13, 30, 30);
+  if (state.chatIconImg && state.chatIconImg.complete && state.chatIconImg.naturalWidth > 0) {
+    ctx.drawImage(state.chatIconImg, x + 14, y + 13, 30, 30);
   } else if (state.aimRunImg && state.aimRunImg.complete && state.aimRunImg.naturalWidth > 0) {
     ctx.drawImage(state.aimRunImg, x + 14, y + 13, 30, 30);
   }
@@ -894,7 +894,7 @@ function buildShareState({ data, landGeo, members, colors, chatTitle, year }) {
     xpMaxImg: null,
     xpClsImg: null,
     aimRunImg: null,
-    friendsIconImg: null,
+    chatIconImg: null,
     xpFlagImg: null,
     desktopCache: null,
   };
@@ -2501,21 +2501,21 @@ export function mountShareStudio({ rootEl, data, landGeo, members, colors, chatT
     loadImage('assets/xp-max.svg'),
     loadImage('assets/xp-close.svg'),
     loadImage('assets/aim-runner.svg'),
-    loadImage('assets/xp-friends.svg'),
+    loadImage('assets/xp-chat.svg'),
     loadImage('assets/xp-flag.svg'),
     ...state.preloadSrcs.map((src) => loadImage(src).then((img) => [src, img])),
-  ]).then(([bliss, xpMin, xpMax, xpCls, aimRun, friendsIcon, xpFlag, ...photoPairs]) => {
+  ]).then(([bliss, xpMin, xpMax, xpCls, aimRun, chatIcon, xpFlag, ...photoPairs]) => {
     state.blissImg = bliss;
     state.xpMinImg = xpMin;
     state.xpMaxImg = xpMax;
     state.xpClsImg = xpCls;
     state.aimRunImg = aimRun;
-    state.friendsIconImg = friendsIcon;
+    state.chatIconImg = chatIcon;
     state.xpFlagImg = xpFlag;
     for (const [src, img] of photoPairs) {
       if (img) state.imgCache.set(src, img);
     }
-    state.desktopCache = buildDesktopBackdropCache(bliss, chatTitle, year, friendsIcon || aimRun, xpFlag);
+    state.desktopCache = buildDesktopBackdropCache(bliss, chatTitle, year, chatIcon || aimRun, xpFlag);
     renderAllCards();
     renderCurrentMovieFrame(1 / 30, true);
     if (rootEl.classList.contains('active') && !useLocalMp4 && !prefersReduced && !playing) {

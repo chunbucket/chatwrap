@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>chatwrap</title>
-  <link rel="icon" href="assets/xp-friends.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/xp-chat.svg" type="image/svg+xml">
   <style>
     * { box-sizing: border-box; }
     body {
@@ -239,14 +239,14 @@
   <main class="xp-dialog" id="xp-dialog" aria-live="polite">
     <header class="xp-tb">
       <div class="xp-tb-left">
-        <img src="assets/xp-friends.svg" alt="" width="18" height="18">
+        <img src="assets/xp-chat.svg" alt="" width="18" height="18">
         <span>chatwrap</span>
       </div>
       <span class="xp-badge">127.0.0.1 · local</span>
     </header>
     <div class="xp-body">
       <div class="xp-lead">
-        <div class="xp-icon"><img src="assets/xp-flag.svg" alt="" width="24" height="24"></div>
+        <div class="xp-icon"><img id="status-lead-icon" src="assets/xp-friends.svg" alt="" width="28" height="28"></div>
         <div>
           <h1 id="status-title">Booting up chatwrap...</h1>
           <p class="sub" id="status-label">Dialing into your local Messages archive...</p>
@@ -285,6 +285,7 @@
     const pctEl = document.getElementById('bar-pct');
     const timerEl = document.getElementById('bar-timer');
     const titleEl = document.getElementById('status-title');
+    const leadIconEl = document.getElementById('status-lead-icon');
     const labelEl = document.getElementById('status-label');
     const footWrapEl = document.getElementById('status-foot-wrap');
     const footEl = document.getElementById('status-foot');
@@ -427,6 +428,10 @@
       }
       if (typeof st.isDm === 'boolean') {
         lastIsDm = st.isDm;
+      }
+      if (leadIconEl) {
+        const wantedIcon = lastIsDm ? 'assets/xp-buddy-pair.svg' : 'assets/xp-friends.svg';
+        if (leadIconEl.getAttribute('src') !== wantedIcon) leadIconEl.setAttribute('src', wantedIcon);
       }
       if (!nextReady && !nextError) {
         if (lastChatName && lastIsDm) {
