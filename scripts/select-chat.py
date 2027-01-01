@@ -479,7 +479,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     year_token_input = "" if norm_base else f'<input type="hidden" name="token" value="{html.escape(token)}">'
 
     doc = f"""<!doctype html>
-<html lang="en">
+<html lang="en" data-crt="on">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -574,6 +574,37 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     }}
     button:disabled {{ opacity: 0.5; cursor: not-allowed; }}
     .foot {{ font-size: 11px; color: #4d5970; margin-top: 10px; }}
+    .crt-optics, .crt-bloom, .crt-phosphor, .crt-glass {{
+      position: fixed; inset: 0; pointer-events: none; z-index: 9990;
+    }}
+    html[data-crt="off"] .crt-optics {{ display: none; }}
+    .crt-bloom {{
+      mix-blend-mode: screen;
+      background: radial-gradient(ellipse 76% 68% at 50% 47%, rgba(175,222,255,0.085) 0%, rgba(128,188,255,0.032) 54%, rgba(18,36,68,0.045) 100%);
+    }}
+    .crt-phosphor {{
+      background-image:
+        repeating-linear-gradient(180deg, rgba(0,8,24,0) 0px, rgba(0,8,24,0) 1.5px, rgba(0,8,24,0.062) 1.5px, rgba(0,8,24,0.062) 3px),
+        repeating-linear-gradient(90deg, rgba(255,52,52,0.032) 0px, rgba(255,52,52,0.032) 1px, rgba(56,255,112,0.025) 1px, rgba(56,255,112,0.025) 2px, rgba(64,152,255,0.036) 2px, rgba(64,152,255,0.036) 3px);
+    }}
+    .crt-glass {{
+      background:
+        radial-gradient(ellipse 64% 30% at 24% 3%, rgba(255,255,255,0.145) 0%, rgba(220,242,255,0.048) 44%, rgba(255,255,255,0) 72%),
+        radial-gradient(ellipse 44% 22% at 85% 93%, rgba(195,228,255,0.055) 0%, rgba(195,228,255,0) 68%),
+        radial-gradient(ellipse 84% 82% at 50% 49%, rgba(0,0,0,0) 56%, rgba(4,14,34,0.13) 80%, rgba(2,8,22,0.34) 100%);
+      box-shadow: inset 0 0 32px rgba(0,10,28,0.34), inset 0 0 6px rgba(0,6,18,0.44), inset 0 1px 0 rgba(255,255,255,0.22);
+    }}
+    html[data-crt="on"] .win {{
+      filter: contrast(1.055) brightness(1.02) saturate(1.10);
+      box-shadow: 0 0 26px rgba(138,202,255,0.22), 0 18px 46px rgba(0,16,54,0.48);
+    }}
+    html[data-crt="deep"] .win {{
+      filter: contrast(1.09) brightness(1.035) saturate(1.16);
+      box-shadow: 0 0 42px rgba(120,198,255,0.34), 0 20px 52px rgba(0,12,42,0.58);
+    }}
+    html[data-crt="deep"] .crt-glass {{
+      box-shadow: inset 0 0 60px rgba(0,8,24,0.56), inset 0 0 12px rgba(0,5,16,0.65), inset 0 1px 0 rgba(255,255,255,0.26);
+    }}
   </style>
 </head>
 <body>
@@ -656,7 +687,18 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
       <div class="foot">Read-only SQLite query against local Messages database. This temporary chooser closes automatically after you choose.</div>
     </div>
   </main>
+  <div class="crt-optics" aria-hidden="true">
+    <div class="crt-bloom"></div>
+    <div class="crt-phosphor"></div>
+    <div class="crt-glass"></div>
+  </div>
   <script>
+    try {{
+      const savedCrt = localStorage.getItem('chatwrap-crt');
+      if (savedCrt === 'on' || savedCrt === 'deep' || savedCrt === 'off') {{
+        document.documentElement.dataset.crt = savedCrt;
+      }}
+    }} catch {{}}
     const modeRadios = [...document.querySelectorAll('input[name="mode"]')];
     const consentBox = document.getElementById('consent-box');
     const consentChk = document.getElementById('consent-chk');
@@ -737,7 +779,7 @@ def render_done_page(title: str, detail: str, redirect_url: str = "", back_url: 
         else ""
     )
     doc = f"""<!doctype html>
-<html lang="en">
+<html lang="en" data-crt="on">
 <head>
   <meta charset="utf-8">
   {redir_meta}

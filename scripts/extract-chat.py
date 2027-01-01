@@ -1838,32 +1838,51 @@ def main(argv=None):
                             "_bytes": abs_dst.stat().st_size if abs_dst.is_file() else 0,
                         })
 
-        # Build 12 honest month-by-month entries (Jan..Dec)
+        # Build 12 honest month-by-month entries (Jan..Dec) with photos aligned to peak milestone days/cities
         photos_by_month = {m: [] for m in range(1, 13)}
         for ph in exported_photos:
             photos_by_month[int(ph["month"][5:7])].append(ph)
+
+        peak_day_by_month = {}
+        for ds, entry in daily_map.items():
+            mo_i = int(ds[5:7])
+            tot = int(entry.get("total", 0))
+            if mo_i not in peak_day_by_month or tot > peak_day_by_month[mo_i][1]:
+                peak_day_by_month[mo_i] = (ds, tot)
 
         landmarks = []
         monthly_summaries = []
         for m in range(1, 13):
             mo_name = MONTH_NAMES[m - 1]
             mo_photos = photos_by_month[m]
+            mo_city_counts = {}
+            for p in mo_photos:
+                c = p.get("city")
+                if c and c != "Unmapped":
+                    mo_city_counts[c] = mo_city_counts.get(c, 0) + 1
+            mo_cities = [c for c, _ in sorted(mo_city_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+            primary_city = mo_cities[0] if mo_cities else "Unmapped"
+            peak_ds = peak_day_by_month.get(m, (f"{year}-{m:02d}-15", 0))[0]
+            peak_day_num = int(peak_ds[8:10])
             rep_photo = None
             if mo_photos:
                 rep_photo = max(
                     mo_photos,
                     key=lambda p: (
                         p.get("reacts", 0) * 20
-                        + (8 if p.get("lat") is not None else 0)
-                        + min(14.0, p.get("_bytes", 0) / 25000.0)
+                        + (14 if (primary_city != "Unmapped" and p.get("city") == primary_city) else 0)
+                        + max(0.0, 10.0 - abs(int(p["date"][8:10]) - peak_day_num) * 0.7)
+                        + (6 if p.get("lat") is not None else 0)
+                        + min(10.0, p.get("_bytes", 0) / 30000.0)
                     ),
                 )
-            mo_cities = sorted({p["city"] for p in mo_photos if p["city"] and p["city"] != "Unmapped"})
+            lm_date = rep_photo["date"] if rep_photo else peak_ds
+            lm_city = rep_photo["city"] if (rep_photo and rep_photo.get("city") != "Unmapped") else primary_city
             landmarks.append({
                 "month": f"{year}-{m:02d}",
-                "date": f"{year}-{m:02d}-15",
+                "date": lm_date,
                 "dateLabel": f"{year}.{m:02d}",
-                "city": mo_cities[0] if mo_cities else "Unmapped",
+                "city": lm_city,
                 "cities": " · ".join(mo_cities[:3]),
                 "title": f"{mo_name} {year}",
                 "subtitle": "Local placeholder — edit locally on disk or fill after user-approved Option B review.",

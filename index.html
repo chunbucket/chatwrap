@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-crt="on">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,6 +7,7 @@
   <meta name="description" content="Retro Windows XP interactive group chat archive — MapQuest atlas with progressive city drill-down, photo timeline, vault gallery, 2004 AIM highlights, core principles, and 9:16 share studio.">
   <link rel="icon" href="assets/xp-chat.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles/wrapped.css">
+  <link rel="stylesheet" href="styles/crt.css">
 </head>
 <body>
   <main class="xp-desktop-wrap">
@@ -422,6 +423,10 @@
     <button type="button" class="xp-tb-pill" data-view="share">06 Share</button>
   </div>
   <div class="xp-tray">
+    <button type="button" class="xp-crt-btn" id="btn-crt-toggle" data-mode="on" title="Display optics: CRT Monitor Glow (click to cycle CRT / CRT+ / LCD)" aria-label="Toggle CRT monitor optics">
+      <span class="crt-led" aria-hidden="true"></span>
+      <span id="crt-toggle-lbl">CRT</span>
+    </button>
     <span class="tray-dot"></span>
     <span id="xp-tray-members">—</span>
     <span id="xp-clock" class="xp-clock"></span>
@@ -465,6 +470,13 @@
         <button type="button" class="xp-btn" id="vm-next">Next ▶</button>
       </div>
     </div>
+  </div>
+
+  <!-- Early-2000s CRT Monitor Optical Layer (pointer-events: none; toggled from XP System Tray) -->
+  <div class="crt-optics" aria-hidden="true">
+    <div class="crt-bloom"></div>
+    <div class="crt-phosphor"></div>
+    <div class="crt-glass"></div>
   </div>
 
   <script type="module" src="js/wrapped.js"></script>

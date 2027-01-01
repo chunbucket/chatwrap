@@ -1,0 +1,281 @@
+/* ========================================================================= */
+/* EARLY-2000s DESKTOP CRT MONITOR OPTICAL EMULATION (2001–2004 TRINITRON)   */
+/* Physically grounded: fine aperture grille, high-res scanlines, phosphor   */
+/* halation & lifted black floor, curved glass reflection & tube vignette.   */
+/* Modes on <html data-crt="on" | "deep" | "off"> (persisted in localStorage)*/
+/* ========================================================================= */
+
+.crt-optics {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9990;
+  overflow: hidden;
+}
+
+html[data-crt="off"] .crt-optics {
+  display: none;
+}
+
+.crt-bloom,
+.crt-phosphor,
+.crt-glass {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Layer 1: Luminous phosphor glow & authentic lifted CRT glass black floor */
+.crt-bloom {
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(
+      ellipse 76% 68% at 50% 47%,
+      rgba(175, 222, 255, 0.085) 0%,
+      rgba(128, 188, 255, 0.032) 54%,
+      rgba(18, 36, 68, 0.045) 100%
+    );
+  animation: crtPhosphorBreath 7.5s ease-in-out infinite;
+}
+
+/* Layer 2: Fine 1024x768 horizontal scanlines + vertical RGB Trinitron aperture grille */
+.crt-phosphor {
+  background-image:
+    repeating-linear-gradient(
+      180deg,
+      rgba(0, 8, 24, 0) 0px,
+      rgba(0, 8, 24, 0) 1.5px,
+      rgba(0, 8, 24, 0.062) 1.5px,
+      rgba(0, 8, 24, 0.062) 3px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 52, 52, 0.032) 0px,
+      rgba(255, 52, 52, 0.032) 1px,
+      rgba(56, 255, 112, 0.025) 1px,
+      rgba(56, 255, 112, 0.025) 2px,
+      rgba(64, 152, 255, 0.036) 2px,
+      rgba(64, 152, 255, 0.036) 3px
+    );
+}
+
+/* Layer 3: Curved lead-glass ambient specular sheen + electron-beam corner vignette */
+.crt-glass {
+  background:
+    /* Upper-left curved glass room reflection */
+    radial-gradient(
+      ellipse 64% 30% at 24% 3%,
+      rgba(255, 255, 255, 0.145) 0%,
+      rgba(220, 242, 255, 0.048) 44%,
+      rgba(255, 255, 255, 0) 72%
+    ),
+    /* Subtle lower-right glass curve ambient bounce */
+    radial-gradient(
+      ellipse 44% 22% at 85% 93%,
+      rgba(195, 228, 255, 0.055) 0%,
+      rgba(195, 228, 255, 0) 68%
+    ),
+    /* Natural tube edge & corner luminance falloff */
+    radial-gradient(
+      ellipse 84% 82% at 50% 49%,
+      rgba(0, 0, 0, 0) 56%,
+      rgba(4, 14, 34, 0.13) 80%,
+      rgba(2, 8, 22, 0.34) 100%
+    );
+  box-shadow:
+    inset 0 0 32px rgba(0, 10, 28, 0.34),
+    inset 0 0 6px rgba(0, 6, 18, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* Phosphor color & gamma response (applied to content containers so fixed layers stay viewport-pinned) */
+html[data-crt="on"] .xp-desktop-wrap,
+html[data-crt="on"] .xp-taskbar,
+html[data-crt="on"] .viewer-backdrop,
+html[data-crt="on"] .xp-dialog,
+html[data-crt="on"] .win {
+  filter: contrast(1.055) brightness(1.02) saturate(1.10);
+}
+
+/* Subtle phosphor halation on luminous Luna windows & white chrome */
+html[data-crt="on"] .xp-window,
+html[data-crt="on"] .xp-dialog,
+html[data-crt="on"] .win,
+html[data-crt="on"] .viewer-win {
+  box-shadow:
+    0 0 26px rgba(138, 202, 255, 0.22),
+    0 18px 46px rgba(0, 16, 54, 0.48),
+    inset 0 0 0 1px rgba(145, 206, 255, 0.58);
+}
+
+/* Crisp white-on-Luna-blue micro chromatic convergence & glow */
+html[data-crt="on"] .xp-titlebar,
+html[data-crt="on"] .xp-tb,
+html[data-crt="on"] .tb,
+html[data-crt="on"] .viewer-bar,
+html[data-crt="on"] .aim-win-bar {
+  text-shadow:
+    -0.45px 0 rgba(255, 84, 84, 0.34),
+    0.45px 0 rgba(72, 214, 255, 0.36),
+    0 0 6px rgba(215, 240, 255, 0.42),
+    1px 1px 1px rgba(0, 18, 68, 0.85);
+}
+
+html[data-crt="on"] #map-canvas,
+html[data-crt="on"] #wave-canvas,
+html[data-crt="on"] #share-film-canvas {
+  filter: contrast(1.04) saturate(1.08);
+}
+
+/* ========================================================================= */
+/* CRT+ DEEP MODE (Dim-Room Late-Night Curved Tube Glow)                     */
+/* ========================================================================= */
+html[data-crt="deep"] .crt-bloom {
+  background:
+    radial-gradient(
+      ellipse 78% 70% at 50% 47%,
+      rgba(170, 224, 255, 0.13) 0%,
+      rgba(116, 182, 255, 0.048) 54%,
+      rgba(16, 36, 74, 0.075) 100%
+    );
+}
+
+html[data-crt="deep"] .crt-phosphor {
+  background-image:
+    repeating-linear-gradient(
+      180deg,
+      rgba(0, 8, 24, 0) 0px,
+      rgba(0, 8, 24, 0) 1.5px,
+      rgba(0, 8, 24, 0.115) 1.5px,
+      rgba(0, 8, 24, 0.115) 3px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 48, 48, 0.055) 0px,
+      rgba(255, 48, 48, 0.055) 1px,
+      rgba(56, 255, 112, 0.042) 1px,
+      rgba(56, 255, 112, 0.042) 2px,
+      rgba(64, 156, 255, 0.062) 2px,
+      rgba(64, 156, 255, 0.062) 3px
+    );
+}
+
+html[data-crt="deep"] .crt-glass {
+  background:
+    radial-gradient(
+      ellipse 66% 32% at 23% 3%,
+      rgba(255, 255, 255, 0.19) 0%,
+      rgba(220, 242, 255, 0.065) 44%,
+      rgba(255, 255, 255, 0) 74%
+    ),
+    radial-gradient(
+      ellipse 46% 24% at 86% 93%,
+      rgba(195, 228, 255, 0.08) 0%,
+      rgba(195, 228, 255, 0) 68%
+    ),
+    radial-gradient(
+      ellipse 80% 78% at 50% 49%,
+      rgba(0, 0, 0, 0) 48%,
+      rgba(4, 14, 34, 0.22) 76%,
+      rgba(1, 6, 18, 0.52) 100%
+    );
+  box-shadow:
+    inset 0 0 60px rgba(0, 8, 24, 0.56),
+    inset 0 0 12px rgba(0, 5, 16, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+
+html[data-crt="deep"] .xp-desktop-wrap,
+html[data-crt="deep"] .xp-taskbar,
+html[data-crt="deep"] .viewer-backdrop,
+html[data-crt="deep"] .xp-dialog,
+html[data-crt="deep"] .win {
+  filter: contrast(1.09) brightness(1.035) saturate(1.16);
+}
+
+html[data-crt="deep"] .xp-window,
+html[data-crt="deep"] .xp-dialog,
+html[data-crt="deep"] .win,
+html[data-crt="deep"] .viewer-win {
+  box-shadow:
+    0 0 42px rgba(120, 198, 255, 0.34),
+    0 20px 52px rgba(0, 12, 42, 0.58),
+    inset 0 0 0 1px rgba(165, 220, 255, 0.72);
+}
+
+html[data-crt="deep"] .xp-titlebar,
+html[data-crt="deep"] .xp-tb,
+html[data-crt="deep"] .tb,
+html[data-crt="deep"] .viewer-bar,
+html[data-crt="deep"] .aim-win-bar {
+  text-shadow:
+    -0.8px 0 rgba(255, 76, 76, 0.48),
+    0.8px 0 rgba(68, 218, 255, 0.52),
+    0 0 9px rgba(215, 242, 255, 0.58),
+    1px 1px 1px rgba(0, 16, 62, 0.9);
+}
+
+html[data-crt="deep"] .odo-big,
+html[data-crt="deep"] .aim-log-title,
+html[data-crt="deep"] .lm-slide-title {
+  text-shadow:
+    -0.5px 0 rgba(255, 80, 80, 0.22),
+    0.5px 0 rgba(40, 190, 255, 0.24),
+    0 0 8px rgba(120, 190, 255, 0.22);
+}
+
+html[data-crt="deep"] #map-canvas,
+html[data-crt="deep"] #wave-canvas,
+html[data-crt="deep"] #share-film-canvas {
+  filter: contrast(1.07) saturate(1.13);
+}
+
+/* Native Windows XP System Tray CRT Toggle Button */
+.xp-crt-btn {
+  appearance: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(10, 62, 138, 0.32) 100%);
+  color: #ffffff;
+  font: 700 10px/1 var(--font-ui, Tahoma, sans-serif);
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 1px rgba(0, 24, 68, 0.7);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.xp-crt-btn:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(16, 84, 178, 0.42) 100%);
+  border-color: rgba(255, 255, 255, 0.62);
+}
+.xp-crt-btn .crt-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #6bf26b;
+  box-shadow: 0 0 5px #6bf26b;
+}
+.xp-crt-btn[data-mode="deep"] .crt-led {
+  background: #66e3ff;
+  box-shadow: 0 0 6px #66e3ff;
+}
+.xp-crt-btn[data-mode="off"] .crt-led {
+  background: rgba(255, 255, 255, 0.42);
+  box-shadow: none;
+}
+
+@keyframes crtPhosphorBreath {
+  0%, 100% { opacity: 0.94; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crt-bloom {
+    animation: none;
+    opacity: 0.97;
+  }
+}

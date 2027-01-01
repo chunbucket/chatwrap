@@ -131,6 +131,18 @@ function shortCity(name) {
     .replace(/^Hudson Valley$/i, 'Beacon');
 }
 
+function drawCenteredText(ctx, text, x, centerY) {
+  const prevBase = ctx.textBaseline;
+  ctx.textBaseline = 'alphabetic';
+  const str = String(text ?? '');
+  const m = ctx.measureText(str);
+  const asc = Number.isFinite(m.actualBoundingBoxAscent) ? m.actualBoundingBoxAscent : 0;
+  const desc = Number.isFinite(m.actualBoundingBoxDescent) ? m.actualBoundingBoxDescent : 0;
+  const y = (asc || desc) ? centerY + (asc - desc) * 0.5 : centerY;
+  ctx.fillText(str, x, y);
+  ctx.textBaseline = prevBase;
+}
+
 function loadImage(src) {
   return new Promise((resolve) => {
     if (!src) { resolve(null); return; }
@@ -198,26 +210,29 @@ function buildDesktopBackdropCache(blissImg, chatTitle, year, aimRunImg, xpFlagI
   ctx.restore();
 
   if (xpFlagImg && xpFlagImg.complete && xpFlagImg.naturalWidth > 0) {
-    ctx.drawImage(xpFlagImg, 14, tbY + 9, 28, 28);
+    ctx.drawImage(xpFlagImg, 14, tbY + Math.round((tbH - 28) / 2), 28, 28);
   }
+  const tbMidY = tbY + tbH / 2;
   ctx.save();
   ctx.shadowColor = 'rgba(8, 52, 4, 0.85)';
   ctx.shadowBlur = 2;
   ctx.shadowOffsetX = 1;
   ctx.shadowOffsetY = 1;
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
   ctx.font = `italic 700 24px ${FONT_TITLE}`;
-  ctx.fillText('start', 48, tbY + tbH / 2 + 1);
+  drawCenteredText(ctx, 'start', 48, tbMidY);
   ctx.restore();
 
   // Pressed dark-blue taskbar window pill with AIM Running Man
   const pillLabel = `${chatTitle} — ${year}`.slice(0, 26);
   ctx.font = `700 16px ${FONT_UI}`;
   const pillW = Math.max(230, Math.min(340, ctx.measureText(pillLabel).width + 66));
-  roundRectPath(ctx, stW + 14, tbY + 6, pillW, tbH - 12, 4);
-  const pillG = ctx.createLinearGradient(0, tbY + 6, 0, CH - 6);
+  const pillY = tbY + 6;
+  const pillH = tbH - 12;
+  const pillMidY = pillY + pillH / 2;
+  roundRectPath(ctx, stW + 14, pillY, pillW, pillH, 4);
+  const pillG = ctx.createLinearGradient(0, pillY, 0, pillY + pillH);
   pillG.addColorStop(0, '#163fa3');
   pillG.addColorStop(1, '#245cd0');
   ctx.fillStyle = pillG;
@@ -226,12 +241,11 @@ function buildDesktopBackdropCache(blissImg, chatTitle, year, aimRunImg, xpFlagI
   ctx.lineWidth = 1.5;
   ctx.stroke();
   if (aimRunImg && aimRunImg.complete && aimRunImg.naturalWidth > 0) {
-    ctx.drawImage(aimRunImg, stW + 24, tbY + 12, 22, 22);
+    ctx.drawImage(aimRunImg, stW + 24, Math.round(pillMidY - 11), 22, 22);
   }
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(pillLabel, stW + 52, tbY + tbH / 2 + 1);
+  drawCenteredText(ctx, pillLabel, stW + 52, pillMidY);
 
   // Authentic Sky-Blue XP System Tray on far right
   const trW = 140;
@@ -246,7 +260,7 @@ function buildDesktopBackdropCache(blissImg, chatTitle, year, aimRunImg, xpFlagI
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffffff';
   ctx.font = `400 16px ${FONT_UI}`;
-  ctx.fillText('5:18 PM', CW - trW / 2, tbY + tbH / 2 + 1);
+  drawCenteredText(ctx, '5:18 PM', CW - trW / 2, tbMidY);
 
   return off;
 }
@@ -433,10 +447,9 @@ function drawAeroWindow(ctx, state, x, y, w, h, title, breadcrumbText, rightTag)
   ctx.strokeRect(bcX, bcY, bcW, bcH);
 
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
   ctx.fillStyle = '#142238';
   ctx.font = `400 16px ${FONT_UI}`;
-  ctx.fillText(String(breadcrumbText || '').slice(0, 64), bcX + 12, navY + 0.5);
+  drawCenteredText(ctx, String(breadcrumbText || '').slice(0, 64), bcX + 12, navY);
 
   roundRectPath(ctx, pillX, pillY, pillW, pillH, 3);
   ctx.fillStyle = '#fcfcfe';
@@ -451,7 +464,7 @@ function drawAeroWindow(ctx, state, x, y, w, h, title, breadcrumbText, rightTag)
   ctx.textAlign = 'center';
   ctx.fillStyle = '#003399';
   ctx.font = `700 15px ${FONT_UI}`;
-  ctx.fillText(String(rightTag || ''), pillX + pillW / 2, navY + 2);
+  drawCenteredText(ctx, String(rightTag || ''), pillX + pillW / 2, navY + 1);
 
   return { paneX, paneY, paneW, paneH, contentTop: paneY + mbH };
 }
@@ -478,15 +491,14 @@ function drawAeroStatusBar(ctx, paneX, sbY, paneW, sbH, footerText, rightText) {
   ctx.stroke();
 
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
   ctx.fillStyle = '#1a2230';
   ctx.font = `400 15.5px ${FONT_UI}`;
-  ctx.fillText(footerText, paneX + 36, oy);
+  drawCenteredText(ctx, footerText, paneX + 36, oy);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#003399';
   ctx.font = `700 15px ${FONT_UI}`;
-  ctx.fillText(rightText, paneX + paneW - 18, oy);
+  drawCenteredText(ctx, rightText, paneX + paneW - 18, oy);
 }
 
 function drawAeroChartWell(ctx, x, y, w, h) {
@@ -933,6 +945,7 @@ function sampleAct1(state, localT) {
 
   return {
     mIdx,
+    inMo,
     dayPos,
     cardAlpha,
     cam: {
@@ -941,6 +954,73 @@ function sampleAct1(state, localT) {
       zoom: Math.max(1.04, prevCam.zoom + (curCam.zoom - prevCam.zoom) * k - arcDip),
     },
   };
+}
+
+function resolveMilestonePhoto(state, lm, activeMoKey) {
+  if (!lm) return null;
+  const { allPhotos, year } = state;
+  const moPhotos = allPhotos.filter((p) => p.month === activeMoKey && p.src);
+  if (lm.photo) {
+    // Keep explicit landmark photo when it already belongs to this month and matches the milestone city/caption
+    const exactPh = moPhotos.find((p) => p.src === lm.photo);
+    const lmCity = String(lm.city || '').trim().toLowerCase();
+    const hasCustomCaption = Boolean(String(lm.photoCaption || '').trim());
+    if (hasCustomCaption || !moPhotos.length || !lmCity || lmCity === 'unmapped') {
+      return lm.photo;
+    }
+    if (exactPh && String(exactPh.city || '').trim().toLowerCase() === lmCity) {
+      return lm.photo;
+    }
+    // Otherwise prefer a same-month photo that matches both the milestone city and closest date
+    const anchorDay = dayOfYear(lm.quoteDate || lm.date || `${activeMoKey}-15`, year);
+    const cityMatches = moPhotos.filter((p) => String(p.city || '').trim().toLowerCase() === lmCity);
+    if (cityMatches.length) {
+      cityMatches.sort((a, b) => (
+        Math.abs(a.dayIdx - anchorDay) - Math.abs(b.dayIdx - anchorDay)
+        || (b.reacts || 0) - (a.reacts || 0)
+      ));
+      return cityMatches[0].src;
+    }
+    return lm.photo;
+  }
+  if (!moPhotos.length) return null;
+  const anchorDay = dayOfYear(lm.quoteDate || lm.date || `${activeMoKey}-15`, year);
+  const lmCity = String(lm.city || '').trim().toLowerCase();
+  const ranked = [...moPhotos].sort((a, b) => {
+    const aCity = lmCity && lmCity !== 'unmapped' && String(a.city || '').trim().toLowerCase() === lmCity ? 0 : 1;
+    const bCity = lmCity && lmCity !== 'unmapped' && String(b.city || '').trim().toLowerCase() === lmCity ? 0 : 1;
+    if (aCity !== bCity) return aCity - bCity;
+    return Math.abs(a.dayIdx - anchorDay) - Math.abs(b.dayIdx - anchorDay) || (b.reacts || 0) - (a.reacts || 0);
+  });
+  return ranked[0].src;
+}
+
+function computeFilmstripScrollX(filmstripPhotos, activeMoKey, inMo, stepW, vpW, staticPoster) {
+  const totalW = filmstripPhotos.length * stepW;
+  const maxScroll = Math.max(0, totalW - vpW);
+  if (maxScroll <= 0 || !filmstripPhotos.length) return 0;
+
+  let firstIdx = -1;
+  let lastIdx = -1;
+  for (let i = 0; i < filmstripPhotos.length; i++) {
+    if (filmstripPhotos[i].month === activeMoKey) {
+      if (firstIdx === -1) firstIdx = i;
+      lastIdx = i;
+    }
+  }
+  if (firstIdx === -1) {
+    // Fallback: align to the closest preceding photo in chronological order
+    let nearest = 0;
+    for (let i = 0; i < filmstripPhotos.length; i++) {
+      if (String(filmstripPhotos[i].month || '') <= activeMoKey) nearest = i;
+      else break;
+    }
+    firstIdx = nearest;
+    lastIdx = nearest;
+  }
+  const startScroll = Math.max(0, Math.min(maxScroll, firstIdx * stepW - 12));
+  const endScroll = Math.max(startScroll, Math.min(maxScroll, (lastIdx + 1) * stepW - vpW + 12));
+  return staticPoster ? startScroll : (startScroll + (endScroll - startScroll) * clamp01(inMo));
 }
 
 function drawWindowFrame(ctx, state, title, breadcrumb, rightDate, progress01) {
@@ -1041,18 +1121,21 @@ function drawAct1(ctx, state, localT, dt, opts = {}) {
   const { daily, cumTotal, landmarks, monthlySummaries, landRings, arcs, geoPhotos, allPhotos, filmstripPhotos, imgCache, colors, chatTitle, year } = state;
 
   let mIdx;
+  let inMo;
   let dayPos;
   let cardAlpha;
   let cam;
 
   if (staticPoster) {
     mIdx = state.bestPosterMonth;
+    inMo = 0;
     dayPos = Math.max(0, daily.length - 1);
     cardAlpha = 1;
     cam = state.overviewCam;
   } else {
     const sample = sampleAct1(state, localT);
     mIdx = sample.mIdx;
+    inMo = sample.inMo;
     dayPos = sample.dayPos;
     cardAlpha = sample.cardAlpha;
     cam = sample.cam;
@@ -1119,7 +1202,15 @@ function drawAct1(ctx, state, localT, dt, opts = {}) {
   const sumFont = `700 17.5px ${FONT_UI}`;
   ctx.font = sumFont;
   const sumRaw = monthlySummaries[mIdx] || `${FULL_MOS[mIdx]} ${year} — ${lm ? lm.title : ''}`;
-  const sumLines = wrapLines(ctx, sumRaw, CW_IN - 56).slice(0, 2);
+  const allSumLines = wrapLines(ctx, sumRaw, CW_IN - 56);
+  const sumLines = allSumLines.slice(0, 2);
+  if (allSumLines.length > 2 && sumLines[1]) {
+    let trimmed = sumLines[1].replace(/[\s,.;:-]+$/, '');
+    while (trimmed.length > 8 && ctx.measureText(`${trimmed}…`).width > CW_IN - 56) {
+      trimmed = trimmed.replace(/\s+\S*$/, '') || trimmed.slice(0, -1);
+    }
+    sumLines[1] = `${trimmed}…`;
+  }
   if (sumLines.length === 1) {
     drawColoredLine(ctx, state, sumLines[0], CX + 44, sumY + sumH / 2, '#141d2a', sumFont, sumFont);
   } else if (sumLines.length >= 2) {
@@ -1269,8 +1360,9 @@ function drawAct1(ctx, state, localT, dt, opts = {}) {
     ctx.restore();
   }
 
-  // Tilted Polaroid Photo Pins (active month during film, all top cities on static poster!)
+  // Tilted Polaroid Photo Pins (synced to the active milestone month & photo during the film!)
   const activeMoKey = `${year}-${String(mIdx + 1).padStart(2, '0')}`;
+  const milestonePhotoSrc = resolveMilestonePhoto(state, lm, activeMoKey);
   const seenCities = new Map();
   const collectPins = (restrictMonth) => {
     for (let i = geoPhotos.length - 1; i >= 0; i--) {
@@ -1278,8 +1370,15 @@ function drawAct1(ctx, state, localT, dt, opts = {}) {
       if (restrictMonth && p.month !== activeMoKey) continue;
       if (!restrictMonth && !staticPoster && p.dayIdx > dayPos) continue;
       const ck = p.city || `${p.lat},${p.lon}`;
-      if (!seenCities.has(ck)) seenCities.set(ck, { ph: p, count: 1 });
-      else seenCities.get(ck).count++;
+      if (!seenCities.has(ck)) {
+        seenCities.set(ck, { ph: p, count: 1 });
+      } else {
+        const entry = seenCities.get(ck);
+        entry.count++;
+        if (milestonePhotoSrc && p.src === milestonePhotoSrc) {
+          entry.ph = p;
+        }
+      }
     }
   };
   if (staticPoster) {
@@ -1288,9 +1387,16 @@ function drawAct1(ctx, state, localT, dt, opts = {}) {
     collectPins(true);
     if (!seenCities.size) collectPins(false);
   }
+  const lmCityKey = String(lm?.city || '').trim().toLowerCase();
+  const orderedPins = [...seenCities.values()].sort((a, b) => {
+    const aIsLm = lmCityKey && String(a.ph.city || '').trim().toLowerCase() === lmCityKey ? 0 : 1;
+    const bIsLm = lmCityKey && String(b.ph.city || '').trim().toLowerCase() === lmCityKey ? 0 : 1;
+    if (aIsLm !== bIsLm) return aIsLm - bIsLm;
+    return b.count - a.count;
+  });
 
   const pinBoxes = [];
-  for (const { ph, count } of [...seenCities.values()].slice(0, 8)) {
+  for (const { ph, count } of orderedPins.slice(0, 8)) {
     const im = imgCache.get(ph.src);
     const [px, py] = proj(ph.lon, ph.lat);
     if (px < mapX + 60 || px > mapX + mapW - 60 || py < mapY + 110 || py > mapY + mapH - 295) continue;
@@ -1465,7 +1571,7 @@ function drawAct1(ctx, state, localT, dt, opts = {}) {
 
     let textX = bX + 18;
     let textW = bW - 36;
-    const im = lm.photo ? imgCache.get(lm.photo) : null;
+    const im = milestonePhotoSrc ? imgCache.get(milestonePhotoSrc) : null;
     if (im && im.complete && im.naturalWidth > 0) {
       const ps = bH - 22;
       const px = bX + 12;
@@ -1562,8 +1668,7 @@ function drawAct1(ctx, state, localT, dt, opts = {}) {
   const imgH = tileH - 20;
   const gap = 10;
   const stepW = tileW + gap;
-  const totalW = filmstripPhotos.length * stepW;
-  const scrollX = staticPoster ? 0 : (clamp01(localT / ACT1_END) * Math.max(0, totalW - vpW));
+  const scrollX = computeFilmstripScrollX(filmstripPhotos, activeMoKey, inMo, stepW, vpW, staticPoster);
   const startIdx = Math.max(0, Math.floor(scrollX / stepW) - 1);
   const endIdx = Math.min(filmstripPhotos.length - 1, startIdx + Math.ceil(vpW / stepW) + 2);
 

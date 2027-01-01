@@ -90,6 +90,41 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h);
 }
 
+function initCrtOptics() {
+  const MODES = ['on', 'deep', 'off'];
+  const LABELS = { on: 'CRT', deep: 'CRT+', off: 'LCD' };
+  const TITLES = {
+    on: 'Display optics: CRT Monitor Glow (click to switch to CRT+)',
+    deep: 'Display optics: CRT+ Deep Tube Glow (click to switch to flat LCD)',
+    off: 'Display optics: Flat LCD (click to enable CRT Monitor Glow)',
+  };
+  const btn = document.getElementById('btn-crt-toggle');
+  const lbl = document.getElementById('crt-toggle-lbl');
+  let mode = 'on';
+  try {
+    const saved = localStorage.getItem('chatwrap-crt');
+    if (saved && MODES.includes(saved)) mode = saved;
+  } catch {}
+  const apply = (next) => {
+    mode = MODES.includes(next) ? next : 'on';
+    document.documentElement.dataset.crt = mode;
+    try { localStorage.setItem('chatwrap-crt', mode); } catch {}
+    if (btn) {
+      btn.dataset.mode = mode;
+      btn.title = TITLES[mode];
+      btn.setAttribute('aria-pressed', String(mode !== 'off'));
+    }
+    if (lbl) lbl.textContent = LABELS[mode];
+  };
+  apply(mode);
+  if (btn) {
+    btn.addEventListener('click', () => {
+      const next = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
+      apply(next);
+    });
+  }
+}
+
 function startClock() {
   const el = document.getElementById('xp-clock');
   const tick = () => {
@@ -103,6 +138,7 @@ function startClock() {
 }
 
 async function boot() {
+  initCrtOptics();
   startClock();
   const [data, landGeo] = await Promise.all([
     fetch('data/wrapped-data.json', { cache: 'no-store' }).then(r => r.json()),

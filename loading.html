@@ -1,10 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-crt="on">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>chatwrap</title>
   <link rel="icon" href="assets/xp-chat.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles/crt.css">
   <style>
     * { box-sizing: border-box; }
     body {
@@ -280,7 +281,19 @@
     </div>
   </main>
 
+  <div class="crt-optics" aria-hidden="true">
+    <div class="crt-bloom"></div>
+    <div class="crt-phosphor"></div>
+    <div class="crt-glass"></div>
+  </div>
+
   <script>
+    try {
+      const savedCrt = localStorage.getItem('chatwrap-crt');
+      if (savedCrt === 'on' || savedCrt === 'deep' || savedCrt === 'off') {
+        document.documentElement.dataset.crt = savedCrt;
+      }
+    } catch {}
     const SEG_COUNT = 40;
     const dialogEl = document.getElementById('xp-dialog');
     const blocksWrap = document.getElementById('xp-blocks');
