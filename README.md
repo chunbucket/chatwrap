@@ -1,8 +1,10 @@
 # chatwrap
 
-Turn a macOS iMessage group chat into an interactive Windows XP / MapQuest / 2004 AIM year-in-review — **local-first extraction & preview, zero build step, zero npm install**.
+Turn any macOS iMessage group chat or DM into an interactive Windows XP / MapQuest / 2004 AIM year-in-review — **local-first extraction & preview, zero build step, zero npm install**.
 
-Ships with synthetic demo fixtures (`SUNSET CLUB 2026`) so you can preview the UI right away, plus a one-copy prompt below that opens a private `127.0.0.1` Windows XP chat picker, animates through a retro XP loading screen while running deterministic local extraction (`scripts/extract-chat.py`), and auto-opens your finished Wrapped on `127.0.0.1`.
+![chatwrap — MapQuest Atlas & 365-Day Timeline](docs/screenshots/01-map.png)
+
+Ships with synthetic demo fixtures (`SUNSET CLUB 2026`) so you can preview the UI right away, plus a one-copy prompt below that opens a private `127.0.0.1` Windows XP chat picker, animates through a retro XP loading screen while running deterministic local extraction (`scripts/extract-chat.py`), and auto-opens your finished archive on `127.0.0.1`.
 
 > **Privacy note on cloud-backed agents:** `chatwrap`'s scripts, validation, and preview server (`127.0.0.1`) keep your files local and never upload data on their own. However, if you use a **cloud-backed coding agent** (such as Claude Code, Cursor, Codex, or Antigravity) and opt into **Full Wrapped** mode, **any pre-redacted excerpts placed into the agent's context may be transmitted to its remote model provider**. Local files and avoiding explicit uploads do not guarantee offline inference. By default, chat selection happens in a private `127.0.0.1` browser window (`scripts/select-chat.py`) and defaults to **Metadata-Only** (`scripts/extract-chat.py`), keeping chat IDs, display names, counts, dates, filenames, denylist terms, tokens, and raw text out of tool stdout and agent context. Full Wrapped narrative mode requires checking the explicit consent box in the browser (or passing `--include-redacted-text --i-confirm-local-redaction`). Do not assume offline inference unless you have verified your agent uses a local/offline model.
 
@@ -66,6 +68,16 @@ Write only into `data/wrapped-data.json`, `data/vault-data.json`, and EXIF-strip
 4. **`04 Highlights`** — 2004 AOL / AIM chatroom transcript viewer for peak bursts with tapback chips, inline photo cards, and dynamic Buddy List stats (renders a clean empty state in metadata-only Option A).
 5. **`05 Principles`** — 5 group principles on one screen with zero-bounce in-place citation flipping (`◀` / `▶` and arrow keys) plus a closing summary card (renders a clean empty state in metadata-only Option A).
 6. **`06 Share`** — 60-second vertical `9:16` Windows XP / MapQuest / 2004 AIM animated recap film (local in-browser video export, zero uploads) alongside 3 matching `1080×1920` PNG share graphics (`Map & Stats`, `2004 AIM Log`, `Core Principles`) with one-click Copy, PNG download, and full-size preview.
+
+| 06 Share Studio (`9:16` Movie + 3 PNG Graphics) | 04 Highlights (2004 AOL Instant Messenger) |
+| :---: | :---: |
+| ![chatwrap 06 Share Studio](docs/screenshots/06-share.png) | ![chatwrap 04 Highlights](docs/screenshots/04-highlights.png) |
+
+| 05 Core Principles | Windows XP Loading Screen |
+| :---: | :---: |
+| ![chatwrap 05 Principles](docs/screenshots/05-principles.png) | ![chatwrap XP Loading Screen](docs/screenshots/00-loading.png) |
+
+*(All screenshots above use the bundled synthetic `SUNSET CLUB 2026` fixtures — no real chats or private photos.)*
 
 ## Preview the Synthetic Demo Locally
 
