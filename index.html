@@ -47,6 +47,7 @@
           <button type="button" class="xp-tab" data-view="vault" role="tab" aria-selected="false">03 Vault</button>
           <button type="button" class="xp-tab" data-view="aim" role="tab" aria-selected="false">04 Highlights</button>
           <button type="button" class="xp-tab" data-view="principles" role="tab" aria-selected="false">05 Principles</button>
+          <button type="button" class="xp-tab" data-view="share" role="tab" aria-selected="false">06 Share</button>
         </div>
       </nav>
 
@@ -305,6 +306,98 @@
           </div>
         </div>
       </section>
+
+      <!-- ============================================================ -->
+      <!-- VIEW 06: SHARE STUDIO (WRAPPED MOVIE + 3 SHARE GRAPHICS)     -->
+      <!-- ============================================================ -->
+      <section class="xp-view" id="view-share" data-label="06 Share Studio">
+        <div class="share-layout">
+          <div class="share-movie-col">
+            <div class="share-panel share-movie-panel">
+              <div class="xp-panel-head compact">
+                <span class="xp-panel-title">Wrapped Movie</span>
+                <div class="share-head-actions">
+                  <button type="button" class="xp-btn share-mini-btn" id="share-film-mode" hidden>Switch to Live Reel</button>
+                  <button type="button" class="xp-btn share-mini-btn" id="share-film-export">Export Video</button>
+                  <a class="xp-btn share-mini-btn" id="share-film-download" href="#" download hidden>Download MP4</a>
+                </div>
+              </div>
+              <div class="share-movie-stage">
+                <canvas id="share-film-canvas" width="1280" height="720" aria-label="Animated Wrapped highlight movie"></canvas>
+                <button type="button" class="share-play-overlay" id="share-film-overlay" aria-label="Play Wrapped movie">
+                  <span class="share-play-orb">▶</span>
+                </button>
+                <video id="share-film-video" controls playsinline hidden></video>
+              </div>
+              <div class="share-transport" id="share-canvas-ctrls">
+                <button type="button" class="xp-btn" id="share-film-play">▶ Play</button>
+                <button type="button" class="xp-btn" id="share-film-replay" title="Replay from start">↺</button>
+                <input type="range" id="share-film-scrub" min="0" max="1000" value="0" aria-label="Scrub movie timeline">
+                <span class="share-time" id="share-film-time">0:00 / 0:28</span>
+              </div>
+              <div class="share-chapters" id="share-chapters" role="group" aria-label="Jump to movie chapter">
+                <button type="button" class="xp-btn on" data-chap="intro">01 Title</button>
+                <button type="button" class="xp-btn" data-chap="stats">02 Numbers</button>
+                <button type="button" class="xp-btn" data-chap="atlas">03 Atlas &amp; Roll</button>
+                <button type="button" class="xp-btn" data-chap="aim">04 Highlights &amp; Rules</button>
+                <button type="button" class="xp-btn" data-chap="outro">05 Closing</button>
+              </div>
+              <div class="share-movie-foot">
+                <span id="share-film-chapter">01 · Title Card</span>
+                <span id="share-film-status">1280×720 local export · zero uploads</span>
+              </div>
+            </div>
+          </div>
+
+          <aside class="share-cards-col">
+            <div class="share-cards-head">
+              <span class="share-cards-title">Share Graphics (3)</span>
+              <div class="share-fmt-toggle" id="share-fmt-toggle" role="group" aria-label="Graphic aspect ratio">
+                <button type="button" class="xp-btn on" data-fmt="portrait" aria-pressed="true">4:5</button>
+                <button type="button" class="xp-btn" data-fmt="wide" aria-pressed="false">16:9</button>
+              </div>
+            </div>
+            <div class="share-cards-grid">
+              <article class="share-card">
+                <div class="share-card-stage" role="button" tabindex="0" title="Click to preview full size">
+                  <canvas id="share-card-1"></canvas>
+                </div>
+                <div class="share-card-bar">
+                  <span class="share-card-lbl">01 · Year Receipt</span>
+                  <div class="share-card-btns">
+                    <button type="button" class="xp-btn share-mini-btn" data-share-act="copy">Copy</button>
+                    <button type="button" class="xp-btn share-mini-btn" data-share-act="download">PNG</button>
+                  </div>
+                </div>
+              </article>
+              <article class="share-card">
+                <div class="share-card-stage" role="button" tabindex="0" title="Click to preview full size">
+                  <canvas id="share-card-2"></canvas>
+                </div>
+                <div class="share-card-bar">
+                  <span class="share-card-lbl">02 · Atlas &amp; Roll</span>
+                  <div class="share-card-btns">
+                    <button type="button" class="xp-btn share-mini-btn" data-share-act="copy">Copy</button>
+                    <button type="button" class="xp-btn share-mini-btn" data-share-act="download">PNG</button>
+                  </div>
+                </div>
+              </article>
+              <article class="share-card">
+                <div class="share-card-stage" role="button" tabindex="0" title="Click to preview full size">
+                  <canvas id="share-card-3"></canvas>
+                </div>
+                <div class="share-card-bar">
+                  <span class="share-card-lbl">03 · Unwritten Rules</span>
+                  <div class="share-card-btns">
+                    <button type="button" class="xp-btn share-mini-btn" data-share-act="copy">Copy</button>
+                    <button type="button" class="xp-btn share-mini-btn" data-share-act="download">PNG</button>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </aside>
+        </div>
+      </section>
     </div>
   </div>
 </main>
@@ -324,6 +417,7 @@
     <button type="button" class="xp-tb-pill" data-view="vault">03 Vault</button>
     <button type="button" class="xp-tb-pill" data-view="aim">04 Highlights</button>
     <button type="button" class="xp-tb-pill" data-view="principles">05 Principles</button>
+    <button type="button" class="xp-tb-pill" data-view="share">06 Share</button>
   </div>
   <div class="xp-tray">
     <span class="tray-dot"></span>

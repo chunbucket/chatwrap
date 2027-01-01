@@ -1,4 +1,5 @@
 import { WORLD_CAMERA } from './map-filters.js';
+import { initShareView } from './share.js';
 import {
   applyAnchoredZoom,
   applyScreenPan,
@@ -25,7 +26,7 @@ const FULL_MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
-const VIEW_ORDER = ['map', 'photos', 'vault', 'aim', 'principles'];
+const VIEW_ORDER = ['map', 'photos', 'vault', 'aim', 'principles', 'share'];
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -290,6 +291,16 @@ async function boot() {
       requestAnimationFrame(updateActiveRailMonth);
     } else if (viewId === 'vault') {
       void ensureVaultLoaded().then(() => requestAnimationFrame(syncAllGalleryMasonry));
+    } else if (viewId === 'share') {
+      initShareView({
+        data,
+        landGeo,
+        members,
+        colors: COLORS,
+        chatTitle: CHAT_TITLE,
+        year: WRAP_YEAR,
+        openViewer,
+      });
     }
   }
 
@@ -1489,6 +1500,11 @@ async function boot() {
   }
   if (aimNextBtn) aimNextBtn.addEventListener('click', () => { if (peakMoments.length) renderAimLog(activeAimIdx + 1); });
   renderAimLog(0);
+
+  const initHash = (location.hash || '').replace(/^#/, '').toLowerCase();
+  if (initHash && VIEW_ORDER.includes(initHash) && initHash !== 'map') {
+    requestAnimationFrame(() => switchView(initHash));
+  }
 
   // ── View 05: Core Principles (All 5 Rules on 1 Page · Zero-Bounce In-Place Flip!) ──
   const principlesEl = document.getElementById('principles-list');

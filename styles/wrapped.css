@@ -1546,3 +1546,235 @@ body {
   .vault-left-col { width: 60px; }
   .vault-right { grid-column: 2; flex-direction: row; align-items: center; justify-content: space-between; }
 }
+
+
+/* ========================================================================= */
+/* VIEW 06: SHARE STUDIO (MOVIE + 3 SHAREABLE GRAPHICS)                      */
+/* ========================================================================= */
+.share-layout {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(440px, 1fr);
+  gap: 12px;
+  min-height: 0;
+  overflow: hidden;
+}
+.share-movie-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.share-panel {
+  background: #ffffff;
+  border: 1px solid #9ab3d4;
+  border-radius: 3px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.share-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.share-mini-btn {
+  padding: 2px 8px !important;
+  font-size: 11px !important;
+  line-height: 1.25 !important;
+  text-decoration: none;
+  color: inherit;
+}
+.share-movie-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #0d1b33;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.share-movie-stage canvas,
+.share-movie-stage video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  cursor: pointer;
+  background: #0b1629;
+}
+.share-movie-stage [hidden] {
+  display: none !important;
+}
+.share-play-overlay {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgba(8, 19, 40, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.16s ease;
+}
+.share-play-overlay[hidden] { display: none; }
+.share-play-overlay:hover { background: rgba(8, 19, 40, 0.28); }
+.share-play-orb {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, rgba(64, 140, 245, 0.94) 0%, rgba(22, 82, 196, 0.96) 100%);
+  border: 2.5px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 8px 24px rgba(0, 14, 48, 0.45);
+  color: #ffffff;
+  font-size: 24px;
+  display: grid;
+  place-items: center;
+  padding-left: 4px;
+}
+.share-transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: linear-gradient(180deg, #f7f5eb 0%, #e7e3d2 100%);
+  border-top: 1px solid #b5c3d6;
+}
+.share-transport input[type="range"] {
+  flex: 1;
+  accent-color: #245edb;
+  cursor: pointer;
+}
+.share-time {
+  font: 700 11px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: #1e3357;
+  min-width: 68px;
+  text-align: right;
+}
+.share-chapters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #f5f7fb;
+  border-top: 1px solid #d5e0ef;
+}
+.share-chapters .xp-btn {
+  padding: 3px 9px;
+  font-size: 11px;
+}
+.share-movie-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #ffffe1;
+  border-top: 1px solid #d4c98e;
+  font: 600 11px/1.2 var(--font-ui);
+  color: #3d485c;
+}
+#share-film-chapter {
+  font-weight: 700;
+  color: #0a246a;
+}
+
+.share-cards-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 8px;
+}
+.share-cards-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+  flex: none;
+}
+.share-cards-title {
+  font: 700 12.5px/1 var(--font-title);
+  color: #0a246a;
+}
+.share-fmt-toggle {
+  display: flex;
+  gap: 4px;
+}
+.share-cards-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-content: start;
+  padding-right: 2px;
+}
+.share-card {
+  background: #ffffff;
+  border: 1px solid #9ab3d4;
+  border-radius: 3px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.share-card.is-wide {
+  grid-column: 1 / -1;
+}
+.share-card-stage {
+  background: #dce6f4;
+  cursor: pointer;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.share-card-stage:hover canvas {
+  transform: scale(1.015);
+}
+.share-card-stage canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  transition: transform 0.18s ease;
+}
+.share-card-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: #f5f3e8;
+  border-top: 1px solid #cfd9e7;
+}
+.share-card-lbl {
+  font: 700 11.5px/1.1 var(--font-ui);
+  color: #0a246a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.share-card-btns {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+@media (max-width: 1060px) {
+  .share-layout {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .share-cards-grid {
+    overflow-y: visible;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 660px) {
+  .share-cards-grid {
+    grid-template-columns: 1fr;
+  }
+}

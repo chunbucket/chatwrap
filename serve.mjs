@@ -224,6 +224,65 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Optional local shareable MP4 detection & Range streaming (checks media/wrapped-film.mp4 and scratch/wrapped-film.mp4)
+  if (url.pathname === '/api/share-assets') {
+    const filmCandidates = [
+      path.join(ROOT, 'media', 'wrapped-film.mp4'),
+      path.join(ROOT, 'scratch', 'wrapped-film.mp4'),
+    ];
+    const found = filmCandidates.find(p => fs.existsSync(p) && fs.statSync(p).isFile());
+    const body = JSON.stringify({ hasFilm: Boolean(found), filmUrl: found ? '/api/wrapped-film' : '' });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(req.method === 'HEAD' ? '' : body);
+    return;
+  }
+
+  if (url.pathname === '/api/wrapped-film') {
+    const filmCandidates = [
+      path.join(ROOT, 'media', 'wrapped-film.mp4'),
+      path.join(ROOT, 'scratch', 'wrapped-film.mp4'),
+    ];
+    const filmPath = filmCandidates.find(p => fs.existsSync(p) && fs.statSync(p).isFile());
+    if (!filmPath) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+    const stat = fs.statSync(filmPath);
+    const range = req.headers.range;
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (m) {
+        const start = m[1] ? Number(m[1]) : 0;
+        const end = m[2] ? Math.min(Number(m[2]), stat.size - 1) : stat.size - 1;
+        if (start <= end && end < stat.size) {
+          res.writeHead(206, {
+            'Content-Type': 'video/mp4',
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(end - start + 1),
+            'Cache-Control': 'no-store',
+          });
+          if (req.method === 'HEAD') { res.end(); return; }
+          pipeFileSafely(filmPath, res, { start, end });
+          return;
+        }
+        res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+        res.end();
+        return;
+      }
+    }
+    res.writeHead(200, {
+      'Content-Type': 'video/mp4',
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(stat.size),
+      'Cache-Control': 'no-store',
+    });
+    if (req.method === 'HEAD') { res.end(); return; }
+    pipeFileSafely(filmPath, res);
+    return;
+  }
+
   // Optional localhost-only Vault preview manifests (127.0.0.1 only; gracefully empty on static demo)
   if (url.pathname === '/api/local-vault-extended') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
