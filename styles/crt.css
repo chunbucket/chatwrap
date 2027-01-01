@@ -19,6 +19,8 @@ html[data-crt="off"] .crt-optics {
 
 .crt-bloom,
 .crt-phosphor,
+.crt-grain,
+.crt-dust,
 .crt-glass {
   position: fixed;
   inset: 0;
@@ -38,13 +40,14 @@ html[data-crt="off"] .crt-optics {
   animation: crtPhosphorBreath 7.5s ease-in-out infinite;
 }
 
-/* Layer 2: Fine 1024x768 horizontal scanlines + vertical RGB Trinitron aperture grille */
+/* Layer 2: Fine 1024x768 horizontal scanlines + vertical RGB Trinitron aperture grille + subtle raster hum */
 .crt-phosphor {
+  inset: -4px 0;
   background-image:
     repeating-linear-gradient(
       180deg,
-      rgba(0, 8, 24, 0) 0px,
-      rgba(0, 8, 24, 0) 1.5px,
+      rgba(220, 232, 255, 0.03) 0px,
+      rgba(220, 232, 255, 0.03) 1.5px,
       rgba(0, 8, 24, 0.062) 1.5px,
       rgba(0, 8, 24, 0.062) 3px
     ),
@@ -57,6 +60,31 @@ html[data-crt="off"] .crt-optics {
       rgba(64, 152, 255, 0.036) 2px,
       rgba(64, 152, 255, 0.036) 3px
     );
+  will-change: transform;
+  animation: crtScanHum 0.52s steps(1, end) infinite;
+}
+
+/* Layer 2b: Fine GPU-composited VGA CRT phosphor motion grain (~15fps stepped boil) */
+.crt-grain {
+  position: absolute;
+  inset: -240px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.18'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.95'/%3E%3C/svg%3E");
+  background-size: 168px 168px;
+  background-repeat: repeat;
+  mix-blend-mode: overlay;
+  opacity: 0.17;
+  will-change: transform;
+  animation: crtGrainBoil 0.54s steps(1, end) infinite;
+}
+
+/* Layer 2c: Whisper-subtle ambient glass micro-dust (luminous in dark areas only via screen blend) */
+.crt-dust {
+  background-image: url('../assets/texture-grain.jpg');
+  background-size: 620px 620px;
+  background-repeat: repeat;
+  mix-blend-mode: screen;
+  opacity: 0.065;
+  animation: crtDustBreathe 17s ease-in-out infinite;
 }
 
 /* Layer 3: Curved lead-glass ambient specular sheen + electron-beam corner vignette */
@@ -158,6 +186,14 @@ html[data-crt="deep"] .crt-phosphor {
       rgba(64, 156, 255, 0.062) 2px,
       rgba(64, 156, 255, 0.062) 3px
     );
+}
+
+html[data-crt="deep"] .crt-grain {
+  opacity: 0.28;
+}
+
+html[data-crt="deep"] .crt-dust {
+  opacity: 0.11;
 }
 
 html[data-crt="deep"] .crt-glass {
@@ -273,9 +309,38 @@ html[data-crt="deep"] #share-film-canvas {
   50% { opacity: 1; }
 }
 
+@keyframes crtGrainBoil {
+  0%   { transform: translate3d(  0px,   0px, 0); }
+  12%  { transform: translate3d(-73px, -31px, 0); }
+  25%  { transform: translate3d( 59px, -89px, 0); }
+  37%  { transform: translate3d(-41px,  67px, 0); }
+  50%  { transform: translate3d( 97px,  23px, 0); }
+  62%  { transform: translate3d(-83px,  53px, 0); }
+  75%  { transform: translate3d( 37px, -47px, 0); }
+  87%  { transform: translate3d(-29px, -79px, 0); }
+}
+
+@keyframes crtScanHum {
+  0%   { transform: translate3d(0,  0.00px, 0); }
+  20%  { transform: translate3d(0,  0.28px, 0); }
+  40%  { transform: translate3d(0, -0.22px, 0); }
+  60%  { transform: translate3d(0,  0.18px, 0); }
+  80%  { transform: translate3d(0, -0.28px, 0); }
+}
+
+@keyframes crtDustBreathe {
+  0%, 100% { opacity: 0.05; }
+  48%      { opacity: 0.095; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .crt-bloom {
+  .crt-bloom,
+  .crt-phosphor,
+  .crt-grain,
+  .crt-dust {
     animation: none;
+  }
+  .crt-bloom {
     opacity: 0.97;
   }
 }

@@ -575,7 +575,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     button:disabled {{ opacity: 0.5; cursor: not-allowed; }}
     .foot {{ font-size: 11px; color: #4d5970; margin-top: 10px; }}
     .crt-optics, .crt-bloom, .crt-phosphor, .crt-glass {{
-      position: fixed; inset: 0; pointer-events: none; z-index: 9990;
+      position: fixed; inset: 0; pointer-events: none; z-index: 9990; overflow: hidden;
     }}
     html[data-crt="off"] .crt-optics {{ display: none; }}
     .crt-bloom {{
@@ -583,9 +583,39 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
       background: radial-gradient(ellipse 76% 68% at 50% 47%, rgba(175,222,255,0.085) 0%, rgba(128,188,255,0.032) 54%, rgba(18,36,68,0.045) 100%);
     }}
     .crt-phosphor {{
+      inset: -4px 0;
       background-image:
-        repeating-linear-gradient(180deg, rgba(0,8,24,0) 0px, rgba(0,8,24,0) 1.5px, rgba(0,8,24,0.062) 1.5px, rgba(0,8,24,0.062) 3px),
+        repeating-linear-gradient(180deg, rgba(220,232,255,0.03) 0px, rgba(220,232,255,0.03) 1.5px, rgba(0,8,24,0.062) 1.5px, rgba(0,8,24,0.062) 3px),
         repeating-linear-gradient(90deg, rgba(255,52,52,0.032) 0px, rgba(255,52,52,0.032) 1px, rgba(56,255,112,0.025) 1px, rgba(56,255,112,0.025) 2px, rgba(64,152,255,0.036) 2px, rgba(64,152,255,0.036) 3px);
+      animation: crtScanHum 0.52s steps(1, end) infinite;
+    }}
+    .crt-grain {{
+      position: absolute; inset: -240px; pointer-events: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.18'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.95'/%3E%3C/svg%3E");
+      background-size: 168px 168px; background-repeat: repeat;
+      mix-blend-mode: overlay; opacity: 0.17; will-change: transform;
+      animation: crtGrainBoil 0.54s steps(1, end) infinite;
+    }}
+    html[data-crt="deep"] .crt-grain {{ opacity: 0.28; }}
+    @keyframes crtGrainBoil {{
+      0% {{ transform: translate3d(0px, 0px, 0); }}
+      12% {{ transform: translate3d(-73px, -31px, 0); }}
+      25% {{ transform: translate3d(59px, -89px, 0); }}
+      37% {{ transform: translate3d(-41px, 67px, 0); }}
+      50% {{ transform: translate3d(97px, 23px, 0); }}
+      62% {{ transform: translate3d(-83px, 53px, 0); }}
+      75% {{ transform: translate3d(37px, -47px, 0); }}
+      87% {{ transform: translate3d(-29px, -79px, 0); }}
+    }}
+    @keyframes crtScanHum {{
+      0% {{ transform: translate3d(0, 0px, 0); }}
+      20% {{ transform: translate3d(0, 0.28px, 0); }}
+      40% {{ transform: translate3d(0, -0.22px, 0); }}
+      60% {{ transform: translate3d(0, 0.18px, 0); }}
+      80% {{ transform: translate3d(0, -0.28px, 0); }}
+    }}
+    @media (prefers-reduced-motion: reduce) {{
+      .crt-phosphor, .crt-grain {{ animation: none; }}
     }}
     .crt-glass {{
       background:
@@ -690,6 +720,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
   <div class="crt-optics" aria-hidden="true">
     <div class="crt-bloom"></div>
     <div class="crt-phosphor"></div>
+    <div class="crt-grain"></div>
     <div class="crt-glass"></div>
   </div>
   <script>
