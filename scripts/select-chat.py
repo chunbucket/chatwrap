@@ -450,6 +450,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>chatwrap</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='o' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ffd08a'/%3E%3Cstop offset='100%25' stop-color='%23d45500'/%3E%3C/linearGradient%3E%3ClinearGradient id='c' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c4f3ff'/%3E%3Cstop offset='100%25' stop-color='%231479cc'/%3E%3C/linearGradient%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c9fdaa'/%3E%3Cstop offset='100%25' stop-color='%231b8519'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M2.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5H4.4c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='11.8' r='4' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Cpath d='M18.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5h-7.2c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Ccircle cx='24' cy='11.8' r='4' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Cpath d='M8.8 27.2c0-4.9 3.1-8.5 7.2-8.5s7.2 3.6 7.2 8.5c0 1.2-1 1.9-2.8 1.9h-8.8c-1.8 0-2.8-.7-2.8-1.9z' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3Ccircle cx='16' cy='12.5' r='4.8' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3C/svg%3E">
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -543,7 +544,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
 <body>
   <main class="win">
     <header class="tb">
-      <span>chatwrap</span>
+      <span style="display:inline-flex;align-items:center;gap:7px;"><svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="po" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffd08a"/><stop offset="100%" stop-color="#d45500"/></linearGradient><linearGradient id="pc" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#c4f3ff"/><stop offset="100%" stop-color="#1479cc"/></linearGradient><linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#c9fdaa"/><stop offset="100%" stop-color="#1b8519"/></linearGradient></defs><path d="M2.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5H4.4c-1.4 0-2.2-.5-2.2-1.5z" fill="url(#po)" stroke="#5c2100" stroke-width="1.5"/><circle cx="8" cy="11.8" r="4" fill="url(#po)" stroke="#5c2100" stroke-width="1.5"/><path d="M18.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5h-7.2c-1.4 0-2.2-.5-2.2-1.5z" fill="url(#pc)" stroke="#073169" stroke-width="1.5"/><circle cx="24" cy="11.8" r="4" fill="url(#pc)" stroke="#073169" stroke-width="1.5"/><path d="M8.8 27.2c0-4.9 3.1-8.5 7.2-8.5s7.2 3.6 7.2 8.5c0 1.2-1 1.9-2.8 1.9h-8.8c-1.8 0-2.8-.7-2.8-1.9z" fill="url(#pg)" stroke="#0b460f" stroke-width="1.7"/><circle cx="16" cy="12.5" r="4.8" fill="url(#pg)" stroke="#0b460f" stroke-width="1.7"/></svg><span>chatwrap</span></span>
       <span class="badge">127.0.0.1 only</span>
     </header>
     <div class="body">
