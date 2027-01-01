@@ -28,6 +28,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -526,14 +527,20 @@ def main(argv=None):
             # Silence HTTP access logs so no URL, token, or metadata ever reaches stderr.
             return
 
-        def send_html(self, status: int, body: bytes):
+        def send_html(self, status: int, body: bytes, extra_headers=None):
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Connection", "close")
+            if extra_headers:
+                for hk, hv in extra_headers.items():
+                    self.send_header(hk, hv)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            self.wfile.flush()
+            self.close_connection = True
 
         def valid_host(self) -> bool:
             host = (self.headers.get("Host") or "").strip().lower()
@@ -643,14 +650,24 @@ def main(argv=None):
             result["mode"] = saved["mode"]
             result["exportMedia"] = saved["export_media"]
             result["hasDenylist"] = saved["has_denylist"]
-            self.send_html(
-                200,
-                render_done_page(
-                    "Selection Saved Locally",
-                    "Starting local build..." if loading_url else f"Saved to ignored local file {state_label} (without printing chat IDs, names, or tokens to your agent). You can close this tab and return to your terminal.",
-                    redirect_url=loading_url,
-                ),
-            )
+            if loading_url:
+                self.send_html(
+                    303,
+                    render_done_page(
+                        "Selection Saved Locally",
+                        "Starting local build...",
+                        redirect_url=loading_url,
+                    ),
+                    extra_headers={"Location": loading_url},
+                )
+            else:
+                self.send_html(
+                    200,
+                    render_done_page(
+                        "Selection Saved Locally",
+                        f"Saved to ignored local file {state_label} (without printing chat IDs, names, or tokens to your agent). You can close this tab and return to your terminal.",
+                    ),
+                )
             done_event.set()
 
     try:
@@ -687,6 +704,8 @@ def main(argv=None):
     print(json.dumps({"status": "ready"}), flush=True)
 
     done_event.wait(timeout=max(1, args.timeout))
+    # Brief drain so Safari/Chrome finishes reading the 303/200 response before socket teardown
+    time.sleep(0.35)
     server.shutdown()
     server.server_close()
 
