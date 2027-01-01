@@ -522,13 +522,21 @@
 
       if (isReady && displayedPct >= 99.6 && !redirected && !isPreviewDemo) {
         redirected = true;
+        stopTimers();
         setTimeout(() => { window.location.replace('/'); }, 340);
+        return;
+      }
+
+      if (isError) {
+        stopTimers();
+        return;
       }
 
       requestAnimationFrame(tick);
     }
 
     async function poll() {
+      if (redirected || isError) return;
       try {
         const res = await fetch('/api/build-status', { cache: 'no-store' });
         if (res.ok) {
@@ -540,8 +548,14 @@
       }
     }
 
+    let pollTimer = null;
+    const quipTimer = setInterval(rotateQuip, 3100);
+    function stopTimers() {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      clearInterval(quipTimer);
+    }
+
     requestAnimationFrame(tick);
-    setInterval(rotateQuip, 3100);
 
     if (isPreviewDemo) {
       footEl.textContent = 'Preview mode (?preview=1) — loops through all 5 states without redirecting.';
@@ -556,7 +570,7 @@
       ];
       let fi = 0;
       applyState(demoFrames[0]);
-      setInterval(() => {
+      pollTimer = setInterval(() => {
         fi = (fi + 1) % demoFrames.length;
         if (fi === 0) {
           displayedPct = 4; floorPct = 4; ceilingPct = 16; isReady = false;
@@ -565,7 +579,7 @@
       }, 2400);
     } else {
       poll();
-      setInterval(poll, 450);
+      pollTimer = setInterval(poll, 450);
     }
   </script>
 </body>

@@ -139,11 +139,18 @@ def write_selection(
     anonymize_initials: bool = True,
 ):
     clean_title = re.sub(r"[\r\n\t]+", " ", (title or "").strip())[:48]
-    clean_labels = ",".join(
-        re.sub(r"[^A-Za-z0-9_-]", "", part.strip())[:12]
-        for part in (labels or "").split(",")
-        if re.sub(r"[^A-Za-z0-9_-]", "", part.strip())
-    )
+    if anonymize_initials:
+        clean_labels = ",".join(
+            re.sub(r"[^A-Za-z0-9_-]", "", part.strip())[:12]
+            for part in (labels or "").split(",")
+            if re.sub(r"[^A-Za-z0-9_-]", "", part.strip())
+        )
+    else:
+        clean_labels = ",".join(
+            re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 _'-]", "", part.strip())).strip()[:32]
+            for part in (labels or "").split(",")
+            if re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 _'-]", "", part.strip())).strip()
+        )
     denylist_terms = [t.strip() for t in (denylist_lines or []) if t.strip() and not t.strip().startswith("#")]
     has_denylist = len(denylist_terms) > 0
 
@@ -334,13 +341,13 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
           <label class="chk-row">
             <input type="hidden" name="anonymize_initials_present" value="1">
             <input type="checkbox" name="anonymize_initials" id="anon-chk" value="yes" checked>
-            <span>Anonymize participants to initials (A, B, C…)</span>
+            <span>Anonymize participants to initials (uses real first initials locally; uncheck for full names)</span>
           </label>
 
           <div class="field custom-labels-box" id="custom-labels-box" hidden>
-            <label for="labels-input">Custom participant labels (optional, comma-separated)</label>
-            <input id="labels-input" type="text" name="labels" placeholder="e.g. Alex, Sam, Jo (never reads raw phone numbers or emails)">
-            <small>Blank still uses clean initials so raw handles never leave your database.</small>
+            <label for="labels-input">Custom full names / labels (optional override, comma-separated)</label>
+            <input id="labels-input" type="text" name="labels" placeholder="Leave blank to use full names from local Contacts (or enter e.g. Alex Rivera, Sam Park)">
+            <small>Unchecked resolves full names from local macOS Contacts (never exposing raw phone numbers or emails).</small>
           </div>
 
           <label class="mode-card">
@@ -670,11 +677,16 @@ def main(argv=None):
                 )
             done_event.set()
 
+    class ReusableChooserServer(ThreadingHTTPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+        request_queue_size = 32
+
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), ChooserHandler)
+        server = ReusableChooserServer(("127.0.0.1", args.port), ChooserHandler)
     except OSError as exc:
         if args.port != 0 and exc.errno == errno.EADDRINUSE:
-            server = ThreadingHTTPServer(("127.0.0.1", 0), ChooserHandler)
+            server = ReusableChooserServer(("127.0.0.1", 0), ChooserHandler)
         else:
             print(json.dumps({"status": "error", "reason": "server_bind_failed"}), flush=True)
             sys.exit(4)

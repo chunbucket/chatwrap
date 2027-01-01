@@ -35,6 +35,10 @@ function escapeRegExp(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function memberCssKey(id) {
+  return String(id ?? '').replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
 function escRedact(s) {
   return esc(s).replace(/█+/g, m => `<span class="redacted-bar" aria-label="redacted">${m}</span>`);
 }
@@ -42,14 +46,15 @@ function escRedact(s) {
 function colorize(s) {
   const out = escRedact(s);
   if (!MEMBER_IDS.length) return out;
-  const pat = new RegExp(`(?<!-)\\b(${MEMBER_IDS.map(escapeRegExp).join('|')})(['’]s)?\\b(?!-factor)`, 'g');
+  const sortedIds = [...MEMBER_IDS].sort((a, b) => b.length - a.length);
+  const pat = new RegExp(`(?<!-)\\b(${sortedIds.map(escapeRegExp).join('|')})(['’]s)?\\b(?!-factor)`, 'g');
   return out.replace(pat, (m, ch, poss, offset, str) => {
     // Avoid highlighting ordinary English words "A" or "I" when followed by a lowercase word (e.g. "A quick...", "I wish...")
     if ((ch === 'A' || ch === 'I') && !poss) {
       const after = str.slice(offset + m.length);
       if (/^\s+[a-z]/.test(after)) return m;
     }
-    return `<strong class="c-${esc(ch)}">${esc(ch)}${poss || ''}</strong>`;
+    return `<strong class="c-${memberCssKey(ch)}">${esc(ch)}${poss || ''}</strong>`;
   });
 }
 
@@ -67,13 +72,13 @@ function injectMemberStyles(members) {
   const styleEl = document.createElement('style');
   styleEl.id = 'dynamic-member-styles';
   styleEl.textContent = members.map(m => {
-    const id = String(m.id).replace(/[^a-zA-Z0-9_-]/g, '');
+    const id = memberCssKey(m.id);
     const col = m.color || '#004eb8';
     return `
       .c-${id} { color: ${col}; font-weight: 700; }
-      .lb-badge.${id}, .p-tile-who.${id} { background: ${col}; }
-      .lb-fill.${id} { background: linear-gradient(180deg, color-mix(in srgb, ${col} 62%, white) 0%, ${col} 60%, color-mix(in srgb, ${col} 78%, black) 100%); }
-      .aim-handle.${id} { color: ${col}; }
+      .lb-badge.m-${id}, .p-tile-who.m-${id} { background: ${col}; }
+      .lb-fill.m-${id} { background: linear-gradient(180deg, color-mix(in srgb, ${col} 62%, white) 0%, ${col} 60%, color-mix(in srgb, ${col} 78%, black) 100%); }
+      .aim-handle.m-${id} { color: ${col}; }
     `;
   }).join('\n');
   document.head.appendChild(styleEl);
@@ -156,7 +161,7 @@ async function boot() {
   document.getElementById('tb-photos-pill').textContent = `02 Photos (${photos.length})`;
 
   const memberFilterHtml = `<button type="button" class="xp-btn on" data-who="all">All</button>` +
-    members.map(m => `<button type="button" class="xp-btn" data-who="${esc(m.id)}"><span class="c-${esc(m.id)}">${esc(m.label)}</span></button>`).join('');
+    members.map(m => `<button type="button" class="xp-btn" data-who="${esc(m.id)}"><span class="c-${memberCssKey(m.id)}">${esc(m.label)}</span></button>`).join('');
   const photoWhoEl = document.getElementById('photo-who-filters');
   if (photoWhoEl) photoWhoEl.innerHTML = memberFilterHtml;
   const vaultWhoEl = document.getElementById('vault-who');
@@ -186,7 +191,7 @@ async function boot() {
   if (aimBuddyList) {
     const sortedMems = [...MEMBER_IDS].sort((a, b) => (runningBy[b] || 0) - (runningBy[a] || 0));
     aimBuddyList.innerHTML = sortedMems.map(id => `
-      <div><span class="b-dot"></span><strong class="c-${esc(id)}">${esc(id)}</strong> <span class="b-stat">${fmtNum(runningBy[id] || 0)} msgs</span></div>
+      <div><span class="b-dot"></span><strong class="c-${memberCssKey(id)}">${esc(id)}</strong> <span class="b-stat">${fmtNum(runningBy[id] || 0)} msgs</span></div>
     `).join('');
   }
   const aimComposeBox = document.getElementById('aim-compose-box');
@@ -332,7 +337,7 @@ async function boot() {
     viewerMeta.innerHTML = `
       <div style="display:flex;justify-content:space-between;gap:10px;margin-bottom:3px;">
         <strong style="color:#003399;">${esc(ph.city || `${CHAT_TITLE} ${WRAP_YEAR}`)}</strong>
-        <span style="color:#4c5664;font-size:11px;">${esc(ph.date)} · sent by <strong class="c-${esc(whoId)}">${esc(whoId)}</strong></span>
+        <span style="color:#4c5664;font-size:11px;">${esc(ph.date)} · sent by <strong class="c-${memberCssKey(whoId)}">${esc(whoId)}</strong></span>
       </div>
       <div>${cap}</div>
     `;
@@ -443,7 +448,7 @@ async function boot() {
       ${cleanQuote ? `
       <p class="lm-slide-quote">
         “${colorize(cleanQuote)}”
-        ${lm.quoteWho ? `<span class="lm-slide-quote-attr">— <strong class="c-${esc(lm.quoteWho)}">${esc(lm.quoteWho)}</strong> (${esc(lm.quoteDate || lm.date)})</span>` : ''}
+        ${lm.quoteWho ? `<span class="lm-slide-quote-attr">— <strong class="c-${memberCssKey(lm.quoteWho)}">${esc(lm.quoteWho)}</strong> (${esc(lm.quoteDate || lm.date)})</span>` : ''}
       </p>` : ''}
     `;
     lmSlideCopy.scrollTop = 0;
@@ -492,8 +497,8 @@ async function boot() {
       return `
         <div class="lb-row">
           <span class="lb-rank">#${i + 1}</span>
-          <span class="lb-badge ${r.who}">${r.who}</span>
-          <div class="lb-track"><div class="lb-fill ${r.who}" style="width:${wPct}%"></div></div>
+          <span class="lb-badge m-${memberCssKey(r.who)}" title="${esc(r.who)}">${esc(r.who)}</span>
+          <div class="lb-track"><div class="lb-fill m-${memberCssKey(r.who)}" style="width:${wPct}%"></div></div>
           <span class="lb-num">${fmtNum(r.val)}</span>
           <span class="lb-pct">${pct}%</span>
         </div>
@@ -838,7 +843,7 @@ async function boot() {
     mapTrayStrip.innerHTML = activeTrayPhotos.map((ph, idx) => `
       <button type="button" class="map-tray-item" role="listitem" data-tray-idx="${idx}" aria-label="View photo from ${esc(ph.city || title)} on ${esc(ph.date)} by ${esc(ph.who || 'G')}">
         <img src="${esc(ph.src)}" alt="${esc(ph.city || title)} (${esc(ph.date)})" loading="lazy">
-        <span class="map-tray-meta">${esc((ph.date || '').slice(5))} · <strong class="c-${esc(ph.who || 'G')}">${esc(ph.who || 'G')}</strong></span>
+        <span class="map-tray-meta">${esc((ph.date || '').slice(5))} · <strong class="c-${memberCssKey(ph.who || 'G')}">${esc(ph.who || 'G')}</strong></span>
       </button>
     `).join('');
     mapTrayStrip.scrollLeft = 0;
@@ -1294,7 +1299,7 @@ async function boot() {
                   ${p.reacts >= 1 ? `<span class="p-tile-react">❤️ ${p.reacts}</span>` : ''}
                   <span class="p-tile-scrim">
                     <span class="p-tile-loc">${esc(dtShort)} · ${esc(cShort)}</span>
-                    <span class="p-tile-who ${p.who}">${p.who}</span>
+                    <span class="p-tile-who m-${memberCssKey(p.who)}">${esc(p.who)}</span>
                   </span>
                 </button>
               `;
@@ -1437,7 +1442,7 @@ async function boot() {
       ${m.lines.map(ln => `
         <div class="aim-line">
           <div class="aim-who-col">
-            <span class="aim-handle ${ln.who}">${ln.who}:</span>
+            <span class="aim-handle m-${memberCssKey(ln.who)}">${esc(ln.who)}:</span>
             <span class="aim-ts">${esc(ln.time || '')}</span>
           </div>
           <div class="aim-txt">${colorize(ln.text)}</div>
@@ -1552,7 +1557,7 @@ async function boot() {
             ${c ? `
               <div class="pr-cite-box ${altCls}">
                 <div class="pr-cite-top">
-                  <span><strong class="c-${c.who}">[${esc(c.date)}] &nbsp; ${esc(c.who)}:</strong></span>
+                  <span><strong class="c-${memberCssKey(c.who)}">[${esc(c.date)}] &nbsp; ${esc(c.who)}:</strong></span>
                   <span class="pr-cite-badge">${esc(c.badge)}</span>
                 </div>
                 <div class="pr-cite-q">“${colorize(String(c.quote || '').trim().replace(/^["“]+|["”]+$/g, ''))}”</div>
@@ -2187,7 +2192,7 @@ async function boot() {
       <div class="vp-meta-card">
         <div class="vp-item-title">${isFile ? colorize(it.name) : esc(displayName)}${it.dupCount > 1 ? `<span class="vault-dup-chip">×${it.dupCount}</span>` : ''}${it.isArchive ? `<span class="vault-arch-chip">PRE-${WRAP_YEAR}</span>` : ''}</div>
         <div class="vp-item-meta">
-          <span class="p-tile-who ${it.who}">${it.who}</span>
+          <span class="p-tile-who m-${memberCssKey(it.who)}">${esc(it.who)}</span>
           <span>${esc(it.date)}</span>
           ${isFile ? `<span>· ${esc(it.ftype)} · ${fmtBytes(it.bytes)}</span>` : isMedia ? `<span>· ${esc(it.mtype)}${it.bytes ? ` · ${fmtBytes(it.bytes)}` : ''}</span>` : `<span>· ${esc(it.dom)}</span>`}
           ${it.reacts ? `<span>· ❤️ ${it.reacts}</span>` : ''}
@@ -2502,7 +2507,7 @@ async function boot() {
     const footHtml = `
       <div class="vg-foot">
         <div class="vg-foot-left">
-          <span class="p-tile-who ${it.who}">${it.who}</span>
+          <span class="p-tile-who m-${memberCssKey(it.who)}">${esc(it.who)}</span>
           <span>${esc(it.date)}</span>
           ${extraTags}
         </div>
@@ -2980,7 +2985,7 @@ async function boot() {
             <div class="vault-right">
               <div class="vault-dt-who">
                 <span>${esc(it.date)}</span>
-                <span class="p-tile-who ${it.who}">${it.who}</span>
+                <span class="p-tile-who m-${memberCssKey(it.who)}">${esc(it.who)}</span>
               </div>
               <div class="vault-pills">
                 ${it.reacts ? `<span class="vault-pill">❤️ ${it.reacts}</span>` : ''}

@@ -311,3 +311,99 @@ test('select-chat.py handles cancel and missing DB without leaking URLs, tokens,
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('select-chat.py returns HTTP 303 + Connection: close with full body when --loading-url is set (no Safari connection drop)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join('/tmp', 'chatwrap-303-'));
+  try {
+    const dbPath = path.join(tmpDir, 'synthetic-chat.db');
+    const statePath = path.join(tmpDir, 'scratch', 'chat-selection.json');
+    const reportPath = path.join(tmpDir, 'report.json');
+    createSyntheticChatDb(dbPath);
+
+    const driver = `
+import http.client, importlib.util, json, pathlib, sys, threading, urllib.parse
+
+script_path, db_path, state_path, report_path = sys.argv[1:5]
+spec = importlib.util.spec_from_file_location("select_chat", script_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+report = {}
+
+def mock_launch_browser(url):
+    parsed = urllib.parse.urlparse(url)
+    token = urllib.parse.parse_qs(parsed.query).get("token", [""])[0]
+    report["captured_token"] = token
+    report["captured_port"] = parsed.port
+
+    def act():
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", parsed.port, timeout=5)
+            body = urllib.parse.urlencode({
+                "token": token,
+                "year": "2026",
+                "chat_id": "42",
+                "mode": "full_consented",
+                "consent": "yes",
+                "export_media": "yes",
+                "anonymize_initials_present": "1",
+                "labels": "Alex, Sam",
+            })
+            conn.request("POST", "/select", body=body, headers={"Content-Type": "application/x-www-form-urlencoded"})
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8")
+            report["status"] = resp.status
+            report["location"] = resp.getheader("Location")
+            report["connection"] = (resp.getheader("Connection") or "").lower()
+            report["body_len"] = len(raw)
+            conn.close()
+        except Exception as exc:
+            report["act_error"] = repr(exc)
+
+    threading.Thread(target=act, daemon=True).start()
+    return True
+
+mod.launch_browser = mock_launch_browser
+try:
+    mod.main([
+        "--db", db_path,
+        "--year", "2026",
+        "--state", state_path,
+        "--port", "0",
+        "--timeout", "5",
+        "--loading-url", "http://127.0.0.1:4740/loading.html",
+    ])
+finally:
+    pathlib.Path(report_path).write_text(json.dumps(report), encoding="utf-8")
+`;
+
+    const res = await new Promise((resolve, reject) => {
+      const child = spawn('python3', ['-c', driver, SELECT_SCRIPT, dbPath, statePath, reportPath], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
+      child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+      child.on('error', reject);
+      child.on('exit', (code) => {
+        const report = fs.existsSync(reportPath) ? JSON.parse(fs.readFileSync(reportPath, 'utf8')) : {};
+        resolve({ code, stdout, stderr, report });
+      });
+    });
+
+    assert.equal(res.code, 0, `Expected exit 0, got ${res.code}. stderr=${res.stderr}`);
+    assert.equal(res.report.act_error, undefined);
+    assert.equal(res.report.status, 303);
+    assert.equal(res.report.location, 'http://127.0.0.1:4740/loading.html');
+    assert.equal(res.report.connection, 'close');
+    assert.ok(res.report.body_len > 100);
+    // Also verify unchecked anonymize_initials preserves custom labels
+    const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    assert.equal(saved.anonymize_initials, false);
+    assert.equal(saved.labels, 'Alex,Sam');
+    assertNoLeakage(res.stdout + '\n' + res.stderr, [res.report.captured_token, String(res.report.captured_port), '42', 'Alex', 'Sam']);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

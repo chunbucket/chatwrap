@@ -480,12 +480,12 @@ test('wrapped.js renders empty peakMoments, empty principles, blank quotes, and 
   const allNext = makeEl();
   const runPr = new Function(
     'principles', 'prCiteIdx', 'principlesEl', 'CHAT_TITLE', 'WRAP_YEAR', 'meta', 'data', 'photos', 'membersJoined',
-    'esc', 'colorize', 'fmtNum', 'document', 'stepPrinciple', 'stepAllPrinciples', 'updatePrincipleCard',
+    'esc', 'colorize', 'memberCssKey', 'fmtNum', 'document', 'stepPrinciple', 'stepAllPrinciples', 'updatePrincipleCard',
     `${prBlock}; renderPrinciples(); return { html: principlesEl.innerHTML, prevDis: document.getElementById("pr-all-prev").disabled, nextDis: document.getElementById("pr-all-next").disabled };`
   );
   const prRes = runPr(
     [], [], prEl, 'DEMO', 2026, { closingQuote: 'Done' }, { totals: { messages: 1, tapbacks: 0, threads: 0 } }, [], 'A & B',
-    s => s, s => s, n => String(n),
+    s => s, s => s, s => String(s || '').replace(/[^a-zA-Z0-9_-]/g, '_'), n => String(n),
     { getElementById: id => (id === 'pr-all-prev' ? allPrev : allNext) },
     () => {}, () => {}, () => {}
   );
@@ -534,6 +534,79 @@ test('extract-chat.py --from-selection honors browser consent, denylist, and bui
     assert.equal(excerpts.includes('SYNTHETIC_CODENAME_OMEGA'), false);
     const st = JSON.parse(fs.readFileSync(path.join(scratchDir, 'build-status.json'), 'utf8'));
     assert.equal(st.phase, 'writing_narrative');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('extract-chat.py resolves real local Contact initials when anonymized and full names when anonymization is disabled', () => {
+  const tmpDir = fs.mkdtempSync(path.join('/tmp', 'chatwrap-contacts-'));
+  try {
+    const dbPath = path.join(tmpDir, 'chat.db');
+    const contactsDir = path.join(tmpDir, 'AddressBook');
+    const outDir = path.join(tmpDir, 'out');
+    const scratchDir = path.join(outDir, 'scratch');
+    fs.mkdirSync(contactsDir, { recursive: true });
+    fs.mkdirSync(scratchDir, { recursive: true });
+    fs.mkdirSync(path.join(outDir, 'data'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'data/land.geojson'), path.join(outDir, 'data/land.geojson'));
+
+    createSyntheticExtractionDb(dbPath, {
+      validImgPath: path.join(tmpDir, 'missing1.jpg'),
+      corruptImgPath: path.join(tmpDir, 'missing2.jpg'),
+      missingImgPath: path.join(tmpDir, 'missing3.jpg'),
+      movPath: path.join(tmpDir, 'clip.mov'),
+    });
+
+    // Synthetic AddressBook-v22.abcddb matching Me + handle 1 (+15550109999) + handle 2 (mock.member@example.org)
+    const abPath = path.join(contactsDir, 'AddressBook-v22.abcddb');
+    execFileSync('python3', ['-c', `
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.executescript("""
+CREATE TABLE ZABCDRECORD (Z_PK INTEGER PRIMARY KEY, ZFIRSTNAME TEXT, ZLASTNAME TEXT, ZNICKNAME TEXT, ZCONTAINERWHERECONTACTISME INTEGER);
+CREATE TABLE ZABCDPHONENUMBER (Z_PK INTEGER PRIMARY KEY, ZOWNER INTEGER, ZFULLNUMBER TEXT);
+CREATE TABLE ZABCDEMAILADDRESS (Z_PK INTEGER PRIMARY KEY, ZOWNER INTEGER, ZADDRESS TEXT, ZADDRESSNORMALIZED TEXT);
+INSERT INTO ZABCDRECORD VALUES (1, 'Elena', 'Park', NULL, 1);
+INSERT INTO ZABCDRECORD VALUES (2, 'Jordan', 'Kim', NULL, NULL);
+INSERT INTO ZABCDRECORD VALUES (3, 'Kai', 'Rivera', NULL, NULL);
+INSERT INTO ZABCDPHONENUMBER VALUES (1, 2, '(555) 010-9999');
+INSERT INTO ZABCDEMAILADDRESS VALUES (1, 3, 'Mock.Member@Example.org', 'mock.member@example.org');
+""")
+c.commit(); c.close()
+`, abPath]);
+
+    const statePath = path.join(scratchDir, 'chat-selection.json');
+
+    // 1. Anonymized (default): resolves real first initials ['E', 'J', 'K']
+    fs.writeFileSync(statePath, JSON.stringify({
+      chat_id: 42, year: 2026, mode: 'metadata_only', consent: false,
+      export_media: false, anonymize_initials: true,
+    }));
+    const rInit = spawnSync('python3', [
+      EXTRACT_SCRIPT, '--db', dbPath, '--state', statePath, '--out-dir', outDir,
+      '--from-selection', '--contacts-dir', contactsDir,
+    ], { encoding: 'utf8' });
+    assert.equal(rInit.status, 0, `out=${rInit.stdout} err=${rInit.stderr}`);
+    assertOpaqueOutput(rInit.stdout, rInit.stderr, [tmpDir, 'Elena', 'Jordan', 'Kai', 'Park', 'Kim', 'Rivera']);
+    const wdInit = JSON.parse(fs.readFileSync(path.join(outDir, 'data/wrapped-data.json'), 'utf8'));
+    assert.deepEqual(wdInit.meta.members.map(m => m.id), ['E', 'J', 'K']);
+
+    // 2. Anonymization disabled: resolves full names ['Elena Park', 'Jordan Kim', 'Kai Rivera']
+    fs.writeFileSync(statePath, JSON.stringify({
+      chat_id: 42, year: 2026, mode: 'metadata_only', consent: false,
+      export_media: false, anonymize_initials: false,
+    }));
+    const rFull = spawnSync('python3', [
+      EXTRACT_SCRIPT, '--db', dbPath, '--state', statePath, '--out-dir', outDir,
+      '--from-selection', '--contacts-dir', contactsDir,
+    ], { encoding: 'utf8' });
+    assert.equal(rFull.status, 0, `out=${rFull.stdout} err=${rFull.stderr}`);
+    assertOpaqueOutput(rFull.stdout, rFull.stderr, [tmpDir, 'Elena', 'Jordan', 'Kai', 'Park', 'Kim', 'Rivera']);
+    const wdFull = JSON.parse(fs.readFileSync(path.join(outDir, 'data/wrapped-data.json'), 'utf8'));
+    assert.deepEqual(wdFull.meta.members.map(m => m.id), ['Elena Park', 'Jordan Kim', 'Kai Rivera']);
+    const val = validateWrappedBundle(outDir);
+    assert.equal(val.ok, true, `Validation failed on full names: ${val.errors.join('; ')}`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

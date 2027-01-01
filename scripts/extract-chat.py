@@ -28,12 +28,15 @@ Privacy & safety contract:
 """
 import argparse
 import calendar
+import concurrent.futures
 import datetime
+import glob
 import hashlib
 import json
 import os
 import pathlib
 import plistlib
+import pwd
 import re
 import shutil
 import sqlite3
@@ -831,21 +834,215 @@ def is_safe_public_url(url: str, denylist_terms: list) -> bool:
     return True
 
 
-def make_member_labels(count: int, user_labels_csv: str) -> list:
+def _norm_phone(s: str) -> str:
+    digits = re.sub(r"\D", "", s or "")
+    if len(digits) >= 10:
+        return digits[-10:]
+    return digits
+
+
+def _clean_display_name(first: str, last: str, nick: str = "") -> tuple:
+    f = re.sub(r"\s+", " ", (first or "").strip())
+    l = re.sub(r"\s+", " ", (last or "").strip())
+    n = re.sub(r"\s+", " ", (nick or "").strip())
+    full = f"{f} {l}".strip() if (f or l) else n
+    return (f or n, l, full)
+
+
+def load_local_contact_names(contacts_dir: str = "", allow_system_me: bool = True) -> dict:
+    """
+    Read-only local lookup of macOS Contacts (AddressBook-v22.abcddb) strictly in memory.
+    Never prints or writes raw phone numbers, emails, or contact rows.
+    Returns {'phones': {last10: (first, last, full)}, 'emails': {lower: (first, last, full)}, 'me': (first, last, full) | None}.
+    """
+    phones = {}
+    emails = {}
+    me_info = None
+    db_files = []
+    if contacts_dir:
+        base = pathlib.Path(os.path.expanduser(contacts_dir))
+        if base.is_file():
+            db_files = [str(base)]
+        elif base.is_dir():
+            db_files = sorted(glob.glob(str(base / "**" / "AddressBook-v22.abcddb"), recursive=True))
+            direct = base / "AddressBook-v22.abcddb"
+            if direct.is_file() and str(direct) not in db_files:
+                db_files.insert(0, str(direct))
+
+    for db_file in db_files:
+        try:
+            uri = f"file:{urllib.parse.quote(os.path.abspath(db_file), safe='/')}?mode=ro"
+            cconn = sqlite3.connect(uri, uri=True)
+        except sqlite3.Error:
+            continue
+        try:
+            ccur = cconn.cursor()
+            ctables = {r[0] for r in ccur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if "ZABCDRECORD" not in ctables:
+                continue
+            rcols = {r[1] for r in ccur.execute("PRAGMA table_info(ZABCDRECORD)").fetchall()}
+            has_first = "ZFIRSTNAME" in rcols
+            has_last = "ZLASTNAME" in rcols
+            has_nick = "ZNICKNAME" in rcols
+            has_me_col = "ZCONTAINERWHERECONTACTISME" in rcols
+            if not (has_first or has_last or has_nick):
+                continue
+
+            rec_sel = [
+                "Z_PK",
+                "ZFIRSTNAME" if has_first else "NULL",
+                "ZLASTNAME" if has_last else "NULL",
+                "ZNICKNAME" if has_nick else "NULL",
+                "ZCONTAINERWHERECONTACTISME" if has_me_col else "NULL",
+            ]
+            by_pk = {}
+            for pk, fn, ln, nk, is_me in ccur.execute(f"SELECT {', '.join(rec_sel)} FROM ZABCDRECORD").fetchall():
+                info = _clean_display_name(fn, ln, nk)
+                if info[2]:
+                    by_pk[int(pk)] = info
+                    if is_me is not None and me_info is None:
+                        me_info = info
+
+            if "ZABCDPHONENUMBER" in ctables:
+                pcols = {r[1] for r in ccur.execute("PRAGMA table_info(ZABCDPHONENUMBER)").fetchall()}
+                if {"ZOWNER", "ZFULLNUMBER"}.issubset(pcols):
+                    for owner, num in ccur.execute("SELECT ZOWNER, ZFULLNUMBER FROM ZABCDPHONENUMBER WHERE ZOWNER IS NOT NULL AND ZFULLNUMBER IS NOT NULL").fetchall():
+                        info = by_pk.get(int(owner))
+                        key = _norm_phone(str(num))
+                        if info and len(key) >= 7 and key not in phones:
+                            phones[key] = info
+
+            if "ZABCDEMAILADDRESS" in ctables:
+                ecols = {r[1] for r in ccur.execute("PRAGMA table_info(ZABCDEMAILADDRESS)").fetchall()}
+                addr_col = "ZADDRESSNORMALIZED" if "ZADDRESSNORMALIZED" in ecols else ("ZADDRESS" if "ZADDRESS" in ecols else None)
+                if addr_col and "ZOWNER" in ecols:
+                    for owner, addr in ccur.execute(f"SELECT ZOWNER, {addr_col} FROM ZABCDEMAILADDRESS WHERE ZOWNER IS NOT NULL AND {addr_col} IS NOT NULL").fetchall():
+                        info = by_pk.get(int(owner))
+                        key = str(addr).strip().lower()
+                        if info and key and key not in emails:
+                            emails[key] = info
+        except sqlite3.Error:
+            pass
+        finally:
+            cconn.close()
+
+    if me_info is None and allow_system_me:
+        try:
+            gecos = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip()
+            if gecos and gecos.lower() not in ("user", "admin", "root", "system administrator"):
+                parts = gecos.split()
+                me_info = _clean_display_name(parts[0], " ".join(parts[1:]) if len(parts) > 1 else "")
+        except Exception:
+            pass
+
+    return {"phones": phones, "emails": emails, "me": me_info}
+
+
+def lookup_handle_name(raw_handle: str, contact_book: dict):
+    h = (raw_handle or "").strip()
+    if not h or not contact_book:
+        return None
+    if "@" in h:
+        hit = contact_book["emails"].get(h.lower())
+        if hit:
+            return hit
+    p = _norm_phone(h)
+    if len(p) >= 7:
+        hit = contact_book["phones"].get(p)
+        if hit:
+            return hit
+    return None
+
+
+def make_member_labels(
+    count: int,
+    user_labels_csv: str,
+    anonymize_initials: bool = True,
+    resolved_names=None,
+) -> list:
+    """
+    Generate unique participant labels:
+    - Explicit user_labels_csv always wins (preserving spaces in full names when anonymize_initials=False).
+    - When anonymize_initials=True: uses each participant's real first initial from local Contacts
+      (disambiguating collisions with first+last initial or 2 letters), falling back to A, B, C...
+    - When anonymize_initials=False: uses each participant's real full name from local Contacts,
+      falling back to Me / Member 2 / Member 3... (never exposing raw phone numbers or emails).
+    """
+    target_n = max(2, count)
     labels = []
     if user_labels_csv:
         for part in user_labels_csv.split(","):
-            clean = re.sub(r"[^A-Za-z0-9_-]", "", part.strip())[:12]
+            if anonymize_initials:
+                clean = re.sub(r"[^A-Za-z0-9_-]", "", part.strip())[:12]
+            else:
+                clean = re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 _'-]", "", part.strip())).strip()[:32]
             if clean and clean not in labels:
                 labels.append(clean)
-    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    idx = 0
-    while len(labels) < max(2, count):
-        cand = alphabet[idx] if idx < len(alphabet) else f"M{idx + 1}"
-        idx += 1
-        if cand not in labels:
+        if len(labels) >= target_n:
+            return labels[:target_n]
+
+    names = list(resolved_names or [])
+    while len(names) < target_n:
+        names.append(None)
+
+    used = set(labels)
+    if anonymize_initials:
+        # First pass: count first-initial collisions among resolved names
+        first_letters = []
+        for info in names[len(labels):target_n]:
+            f = (info[0] if info else "") or ""
+            m_ch = re.search(r"[A-Za-z]", f)
+            first_letters.append(m_ch.group(0).upper() if m_ch else "")
+        from collections import Counter
+        letter_counts = Counter(ch for ch in first_letters if ch)
+
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        alpha_idx = 0
+        for idx_rel, info in enumerate(names[len(labels):target_n]):
+            cand = ""
+            if info:
+                f, l, _ = info
+                f_alpha = re.sub(r"[^A-Za-z]", "", f or "")
+                l_alpha = re.sub(r"[^A-Za-z]", "", l or "")
+                if f_alpha:
+                    ch1 = f_alpha[0].upper()
+                    if letter_counts[ch1] == 1 and ch1 not in used:
+                        cand = ch1
+                    else:
+                        # Disambiguate shared first initial using first+last initial, then 2 letters of first name
+                        tries = []
+                        if l_alpha:
+                            tries.append(ch1 + l_alpha[0].upper())
+                        if len(f_alpha) >= 2:
+                            tries.append(ch1 + f_alpha[1].lower())
+                        tries.append(ch1)
+                        for t in tries:
+                            if t not in used:
+                                cand = t
+                                break
+            while not cand or cand in used:
+                cand = alphabet[alpha_idx] if alpha_idx < len(alphabet) else f"M{alpha_idx + 1}"
+                alpha_idx += 1
+            used.add(cand)
             labels.append(cand)
-    return labels[:max(2, count)]
+        return labels[:target_n]
+
+    # Full-name mode (anonymization disabled)
+    for slot_idx in range(len(labels), target_n):
+        info = names[slot_idx]
+        base_name = ""
+        if info and info[2]:
+            base_name = re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 _'-]", "", info[2])).strip()[:32]
+        if not base_name:
+            base_name = "Me" if slot_idx == 0 else f"Member {slot_idx + 1}"
+        cand = base_name
+        suffix = 2
+        while cand in used:
+            cand = f"{base_name} {suffix}"
+            suffix += 1
+        used.add(cand)
+        labels.append(cand)
+    return labels[:target_n]
 
 
 def check_schema(conn: sqlite3.Connection, need_attachments: bool):
@@ -890,7 +1087,25 @@ def main(argv=None):
     parser.add_argument("--state", default=str(DEFAULT_STATE), help="Path to scratch/chat-selection.json")
     parser.add_argument("--out-dir", default=str(REPO_ROOT), help="Output root directory (writes data/, scratch/, optional media/)")
     parser.add_argument("--title", default="GROUP CHAT", help="Generic wrapped title (never reads chat.display_name)")
-    parser.add_argument("--labels", default="", help="Comma-separated anonymized participant labels (e.g. A,B,C)")
+    parser.add_argument("--labels", default="", help="Comma-separated participant labels (initials or full names)")
+    parser.add_argument(
+        "--anonymize-initials",
+        dest="anonymize_initials",
+        action="store_true",
+        default=True,
+        help="Use real first-letter initials (default) instead of full participant names.",
+    )
+    parser.add_argument(
+        "--no-anonymize-initials",
+        dest="anonymize_initials",
+        action="store_false",
+        help="Disable initial anonymization and show full participant names from local Contacts or --labels.",
+    )
+    parser.add_argument(
+        "--contacts-dir",
+        default="",
+        help="Optional local AddressBook directory or SQLite file for read-only local name resolution.",
+    )
     parser.add_argument("--denylist", default="", help="Optional path to external private denylist file")
     parser.add_argument(
         "--include-redacted-text",
@@ -935,6 +1150,8 @@ def main(argv=None):
             args.title = str(sel["title"])
         if sel.get("labels") and not args.labels:
             args.labels = str(sel["labels"])
+        if "anonymize_initials" in sel:
+            args.anonymize_initials = bool(sel["anonymize_initials"])
         if sel.get("export_media") is True:
             args.export_media = True
         if sel.get("mode") == "full_consented" and sel.get("consent") is True:
@@ -997,7 +1214,8 @@ def main(argv=None):
             write_build_status(scratch_dir, "error", 1, total_steps, "Selected chat was not found in the local Messages database.")
             emit_error("chat_not_found")
 
-        # Build anonymized participant mapping strictly in memory (never emitted or saved)
+        # Build participant mapping strictly in memory (never emitted to stdout/stderr).
+        # Only consult system macOS Contacts when reading the user's real ~/Library/Messages/chat.db (or explicit --contacts-dir).
         handle_rows = cur.execute(
             """
             SELECT h.ROWID, h.id
@@ -1010,7 +1228,24 @@ def main(argv=None):
         ).fetchall()
         raw_handle_strings = [str(r[1]) for r in handle_rows if r[1]]
         distinct_handle_ids = [int(r[0]) for r in handle_rows]
-        labels = make_member_labels(len(distinct_handle_ids) + 1, args.labels)
+        raw_handle_by_id = {int(r[0]): str(r[1] or "") for r in handle_rows}
+
+        default_real_db = os.path.abspath(os.path.expanduser("~/Library/Messages/chat.db"))
+        using_real_db = os.path.abspath(os.path.expanduser(args.db)) == default_real_db
+        contacts_source = args.contacts_dir or (
+            os.path.expanduser("~/Library/Application Support/AddressBook") if using_real_db else ""
+        )
+        contact_book = load_local_contact_names(contacts_source, allow_system_me=using_real_db) if contacts_source else {"phones": {}, "emails": {}, "me": None}
+        resolved_names = [contact_book.get("me")] + [
+            lookup_handle_name(raw_handle_by_id.get(hid, ""), contact_book) for hid in distinct_handle_ids
+        ]
+
+        labels = make_member_labels(
+            len(distinct_handle_ids) + 1,
+            args.labels,
+            anonymize_initials=args.anonymize_initials,
+            resolved_names=resolved_names,
+        )
         me_label = labels[0]
         handle_map = {}
         for idx, hid in enumerate(distinct_handle_ids):
@@ -1388,52 +1623,79 @@ def main(argv=None):
                 total_imgs = len(image_candidates)
                 prog_start = 24 if args.include_redacted_text else 36
                 prog_end = 58 if args.include_redacted_text else 78
-                for idx_img, (mid, aid, src_p, mime_l, who, ds, mo) in enumerate(image_candidates, start=1):
-                    if total_imgs > 0 and (idx_img == 1 or idx_img % 4 == 0 or idx_img == total_imgs):
-                        pct_now = prog_start + (prog_end - prog_start) * (idx_img / float(total_imgs))
-                        write_build_status(
-                            scratch_dir,
-                            "extracting_media",
-                            2,
-                            total_steps,
-                            f"Developing camera roll & stripping EXIF ({idx_img} / {total_imgs})...",
-                            progress=pct_now,
-                            year=year,
-                        )
-                    rel_dst = f"media/extracted/p-{idx_img:04d}.jpg"
-                    abs_dst = out_root / rel_dst
-                    if not export_stripped_jpeg(src_p, abs_dst):
-                        failed_media_exports += 1
-                        continue
-                    coords = gps_by_att.get(aid)
-                    lat = coords[0] if coords else None
-                    lon = coords[1] if coords else None
-                    city_lbl = coarse_place_label(lat, lon) if coords else "Unmapped"
-                    if coords:
-                        ckey = (lat, lon)
-                        if ckey not in world_cities_map:
-                            world_cities_map[ckey] = {
-                                "city": city_lbl,
-                                "lat": lat,
-                                "lon": lon,
-                                "count": 0,
-                                "firstDate": ds,
-                            }
-                        world_cities_map[ckey]["count"] += 1
-                    mg = msg_guid_by_id.get(mid)
-                    ph_reacts = reacts_by_guid.get(mg, 0) if mg else 0
-                    exported_photos.append({
-                        "src": rel_dst,
-                        "date": ds,
-                        "month": ds[:7],
-                        "who": who,
-                        "city": city_lbl,
-                        "lat": lat,
-                        "lon": lon,
-                        "caption": "",
-                        "reacts": ph_reacts,
-                        "_bytes": abs_dst.stat().st_size if abs_dst.is_file() else 0,
-                    })
+                if total_imgs > 0:
+                    write_build_status(
+                        scratch_dir,
+                        "extracting_media",
+                        2,
+                        total_steps,
+                        f"Developing camera roll & stripping EXIF (1 / {total_imgs})...",
+                        progress=prog_start,
+                        year=year,
+                    )
+                    max_workers = max(1, min(4, os.cpu_count() or 2))
+                    export_results = [False] * total_imgs
+
+                    def _export_one(item):
+                        pos, src_p, abs_dst = item
+                        return pos, export_stripped_jpeg(src_p, abs_dst)
+
+                    jobs = [
+                        (pos, cand[2], out_root / f"media/extracted/p-{pos + 1:04d}.jpg")
+                        for pos, cand in enumerate(image_candidates)
+                    ]
+                    done_count = 0
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+                        for pos, ok in pool.map(_export_one, jobs):
+                            export_results[pos] = ok
+                            done_count += 1
+                            if done_count % 4 == 0 or done_count == total_imgs:
+                                pct_now = prog_start + (prog_end - prog_start) * (done_count / float(total_imgs))
+                                write_build_status(
+                                    scratch_dir,
+                                    "extracting_media",
+                                    2,
+                                    total_steps,
+                                    f"Developing camera roll & stripping EXIF ({done_count} / {total_imgs})...",
+                                    progress=pct_now,
+                                    year=year,
+                                )
+
+                    for pos, (mid, aid, src_p, mime_l, who, ds, mo) in enumerate(image_candidates):
+                        if not export_results[pos]:
+                            failed_media_exports += 1
+                            continue
+                        rel_dst = f"media/extracted/p-{pos + 1:04d}.jpg"
+                        abs_dst = out_root / rel_dst
+                        coords = gps_by_att.get(aid)
+                        lat = coords[0] if coords else None
+                        lon = coords[1] if coords else None
+                        city_lbl = coarse_place_label(lat, lon) if coords else "Unmapped"
+                        if coords:
+                            ckey = (lat, lon)
+                            if ckey not in world_cities_map:
+                                world_cities_map[ckey] = {
+                                    "city": city_lbl,
+                                    "lat": lat,
+                                    "lon": lon,
+                                    "count": 0,
+                                    "firstDate": ds,
+                                }
+                            world_cities_map[ckey]["count"] += 1
+                        mg = msg_guid_by_id.get(mid)
+                        ph_reacts = reacts_by_guid.get(mg, 0) if mg else 0
+                        exported_photos.append({
+                            "src": rel_dst,
+                            "date": ds,
+                            "month": ds[:7],
+                            "who": who,
+                            "city": city_lbl,
+                            "lat": lat,
+                            "lon": lon,
+                            "caption": "",
+                            "reacts": ph_reacts,
+                            "_bytes": abs_dst.stat().st_size if abs_dst.is_file() else 0,
+                        })
 
         # Build 12 honest month-by-month entries (Jan..Dec)
         photos_by_month = {m: [] for m in range(1, 13)}

@@ -15,6 +15,60 @@ const PORT = Number(process.env.PORT || 4740);
 const HOST = '127.0.0.1';
 const POSTER_CACHE_DIR = path.join(ROOT, 'scratch', 'video-posters');
 const posterInFlight = new Map();
+const MAX_POSTER_JOBS = 3;
+let activePosterJobs = 0;
+const posterQueue = [];
+let mediaMapCache = { key: '', data: null };
+
+function withPosterSlot(fn) {
+  return new Promise((resolve, reject) => {
+    const run = () => {
+      activePosterJobs++;
+      Promise.resolve()
+        .then(fn)
+        .then(resolve, reject)
+        .finally(() => {
+          activePosterJobs--;
+          const next = posterQueue.shift();
+          if (next) next();
+        });
+    };
+    if (activePosterJobs < MAX_POSTER_JOBS) run();
+    else posterQueue.push(run);
+  });
+}
+
+function getLocalMediaMap() {
+  const mapFile = path.join(ROOT, 'scratch', 'local-media-map.json');
+  if (!fs.existsSync(mapFile)) {
+    mediaMapCache = { key: '', data: null };
+    return null;
+  }
+  try {
+    const st = fs.statSync(mapFile);
+    const key = `${st.size}:${Math.trunc(st.mtimeMs)}`;
+    if (mediaMapCache.key === key && mediaMapCache.data) return mediaMapCache.data;
+    const parsed = JSON.parse(fs.readFileSync(mapFile, 'utf8'));
+    mediaMapCache = { key, data: parsed };
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function pipeFileSafely(filePath, res, opts) {
+  const stream = fs.createReadStream(filePath, opts);
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
+    if (!res.writableEnded) res.end();
+  });
+  res.on('close', () => {
+    if (!stream.destroyed) stream.destroy();
+  });
+  stream.pipe(res);
+}
 
 function findFfmpeg() {
   for (const cand of ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg']) {
@@ -84,13 +138,18 @@ function generateVideoPoster(srcPath, mediaId) {
     });
   });
 
-  const p = tryFfmpeg(0.25)
-    .catch(() => tryFfmpeg(0))
-    .catch(() => tryQlmanage())
-    .then(() => {
-      fs.renameSync(tmpPath, dstPath);
+  const p = withPosterSlot(() =>
+    tryFfmpeg(0.25)
+      .catch(() => tryFfmpeg(0))
+      .catch(() => tryQlmanage())
+      .then(() => {
+        fs.renameSync(tmpPath, dstPath);
+        return dstPath;
+      })
+  )
+    .then((outPath) => {
       posterInFlight.delete(dstPath);
-      return dstPath;
+      return outPath;
     })
     .catch((err) => {
       posterInFlight.delete(dstPath);
@@ -186,17 +245,8 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname.startsWith('/api/local-media/')) {
     const mediaId = url.pathname.slice('/api/local-media/'.length);
-    const mapFile = path.join(ROOT, 'scratch', 'local-media-map.json');
-    if (!/^m-\d{4,}$/.test(mediaId) || !fs.existsSync(mapFile)) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found');
-      return;
-    }
-    let entry = null;
-    try {
-      const m = JSON.parse(fs.readFileSync(mapFile, 'utf8'));
-      entry = m[mediaId] || null;
-    } catch {}
+    const mediaMap = /^m-\d{4,}$/.test(mediaId) ? getLocalMediaMap() : null;
+    const entry = mediaMap ? (mediaMap[mediaId] || null) : null;
     if (!entry || !entry.path || !fs.existsSync(entry.path) || !fs.statSync(entry.path).isFile()) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not Found');
@@ -212,7 +262,7 @@ const server = http.createServer((req, res) => {
             'Cache-Control': 'no-store',
           });
           if (req.method === 'HEAD') { res.end(); return; }
-          fs.createReadStream(posterPath).pipe(res);
+          pipeFileSafely(posterPath, res);
         })
         .catch(() => {
           const posterSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1b2b48"/><stop offset="100%" stop-color="#0d1628"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><text x="160" y="152" text-anchor="middle" fill="#9fb6df" font-family="Tahoma,sans-serif" font-size="11" font-weight="700">LOCAL VIDEO · CLICK TO PLAY</text></svg>`;
@@ -238,9 +288,12 @@ const server = http.createServer((req, res) => {
             'Cache-Control': 'no-store',
           });
           if (req.method === 'HEAD') { res.end(); return; }
-          fs.createReadStream(entry.path, { start, end }).pipe(res);
+          pipeFileSafely(entry.path, res, { start, end });
           return;
         }
+        res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+        res.end();
+        return;
       }
     }
     res.writeHead(200, {
@@ -250,7 +303,7 @@ const server = http.createServer((req, res) => {
       'Cache-Control': 'no-store',
     });
     if (req.method === 'HEAD') { res.end(); return; }
-    fs.createReadStream(entry.path).pipe(res);
+    pipeFileSafely(entry.path, res);
     return;
   }
 
@@ -284,7 +337,16 @@ const server = http.createServer((req, res) => {
     res.end();
     return;
   }
-  fs.createReadStream(target).pipe(res);
+  pipeFileSafely(target, res);
+});
+
+server.on('error', (err) => {
+  if (err && err.code === 'EADDRINUSE') {
+    console.error(`Port ${PORT} is already in use on ${HOST}. Try: PORT=${PORT + 1} npm run preview`);
+  } else {
+    console.error('chatwrap server error:', err?.message || err);
+  }
+  process.exit(1);
 });
 
 server.listen(PORT, HOST, () => {
