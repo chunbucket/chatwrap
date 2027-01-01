@@ -520,7 +520,8 @@ finally:
     assert.equal(res.report.post_status, 200);
 
     const status = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
-    assert.equal(status.chatName, 'Alex Rivera', 'build-status.json should record chatName for Booting up "<chat name>"');
+    assert.equal(status.chatName, 'Alex Rivera', 'build-status.json should record chatName for Booting up your chat with "<person>"');
+    assert.equal(status.isDm, true, 'build-status.json should record isDm=true for DM chats');
     assertNoLeakage(res.stdout + '\n' + res.stderr, [res.report.captured_token, String(res.report.captured_port), 'Alex Rivera', 'Sam Park', '5550101111']);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

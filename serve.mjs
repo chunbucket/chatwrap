@@ -532,6 +532,7 @@ const server = http.createServer((req, res) => {
         const prog = Number(raw.progress);
         const yr = Number(raw.year);
         const chatName = String(raw.chatName || '').trim().slice(0, 64);
+        const isDm = Boolean(raw.isDm);
         payload = {
           phase: String(raw.phase || 'working').slice(0, 40),
           step: Number.isFinite(Number(raw.step)) ? Number(raw.step) : 1,
@@ -540,6 +541,7 @@ const server = http.createServer((req, res) => {
           ...(Number.isFinite(prog) && prog >= 0 && prog <= 100 ? { progress: Math.round(prog) } : {}),
           ...(Number.isFinite(yr) && yr >= 2008 && yr <= 2100 ? { year: Math.trunc(yr) } : {}),
           ...(chatName ? { chatName } : {}),
+          ...(isDm ? { isDm: true } : {}),
         };
         if (payload.phase === 'ready') {
           syncRootSnapshotIfChanged();

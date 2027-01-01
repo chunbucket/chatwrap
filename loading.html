@@ -342,6 +342,7 @@
     let isError = false;
     let redirected = false;
     let lastChatName = '';
+    let lastIsDm = false;
 
     function setSubtitleSmooth(text) {
       if (!text || labelEl.textContent === text) return;
@@ -386,8 +387,17 @@
       if (st.chatName && String(st.chatName).trim()) {
         lastChatName = String(st.chatName).trim().slice(0, 64);
       }
+      if (typeof st.isDm === 'boolean') {
+        lastIsDm = st.isDm;
+      }
       if (!nextReady && !nextError) {
-        titleEl.textContent = lastChatName ? `Booting up "${lastChatName}"...` : 'Booting up chatwrap...';
+        if (lastChatName && lastIsDm) {
+          titleEl.textContent = `Booting up your chat with "${lastChatName}"...`;
+        } else if (lastChatName) {
+          titleEl.textContent = `Booting up "${lastChatName}"...`;
+        } else {
+          titleEl.textContent = 'Booting up chatwrap...';
+        }
       }
 
       // Preserve live numeric progress labels like "(24 / 51)", otherwise let fun quips rotate
@@ -440,7 +450,13 @@
         isReady = true;
         floorPct = 100;
         ceilingPct = 100;
-        titleEl.textContent = lastChatName ? `"${lastChatName}" is ready!` : 'chatwrap is ready!';
+        if (lastChatName && lastIsDm) {
+          titleEl.textContent = `Your chat with "${lastChatName}" is ready!`;
+        } else if (lastChatName) {
+          titleEl.textContent = `"${lastChatName}" is ready!`;
+        } else {
+          titleEl.textContent = 'chatwrap is ready!';
+        }
         setSubtitleSmooth('All receipts verified — opening chatwrap...');
         footEl.textContent = 'Launching chatwrap...';
         openBtn.hidden = false;

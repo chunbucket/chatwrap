@@ -343,6 +343,7 @@ def write_selection(
     denylist_lines=None,
     anonymize_initials: bool = True,
     chat_name: str = "",
+    is_dm: bool = False,
 ):
     clean_title = re.sub(r"[\r\n\t]+", " ", (title or "").strip())[:48]
     clean_chat_name = re.sub(r"[\r\n\t]+", " ", (chat_name or clean_title).strip())[:64]
@@ -391,6 +392,8 @@ def write_selection(
     }
     if clean_chat_name:
         status_payload["chatName"] = clean_chat_name
+    if is_dm and not clean_title:
+        status_payload["isDm"] = True
     write_text_atomic(
         status_path,
         json.dumps(status_payload, indent=2) + "\n",
@@ -788,6 +791,7 @@ def main(argv=None):
     expected_hosts = set()
     valid_ids_by_year = {}
     names_by_year = {}
+    is_dm_by_year = {}
 
     class ChooserHandler(BaseHTTPRequestHandler):
         def log_message(self, format, *log_args):
@@ -839,6 +843,7 @@ def main(argv=None):
                 return
             valid_ids_by_year[yr] = {c["chat_id"] for c in chats}
             names_by_year[yr] = {c["chat_id"]: c["name"] for c in chats}
+            is_dm_by_year[yr] = {c["chat_id"]: bool(c.get("is_dm")) for c in chats}
             self.send_html(200, render_page(chats, yr, token, state_label, back_url=back_url))
 
         def do_POST(self):
@@ -909,6 +914,7 @@ def main(argv=None):
             chosen_name = title or (names_by_year.get(yr, {}).get(chat_id, ""))
             if chosen_name in ("(Direct message)",) or chosen_name.startswith("(Unnamed group"):
                 chosen_name = ""
+            chosen_is_dm = bool(is_dm_by_year.get(yr, {}).get(chat_id, False)) and not bool(title.strip())
 
             saved = write_selection(
                 state_path,
@@ -922,6 +928,7 @@ def main(argv=None):
                 denylist_lines=deny_lines,
                 anonymize_initials=anonymize_initials,
                 chat_name=chosen_name,
+                is_dm=chosen_is_dm,
             )
             result["status"] = "selected"
             result["stateFile"] = state_label
