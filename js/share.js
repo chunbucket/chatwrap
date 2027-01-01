@@ -1,23 +1,23 @@
 /**
- * 06 Share — Zero-dependency Share Studio for chatwrap.
- * - Renders 3 crisp HiDPI downloadable PNG graphics (4:5 Portrait or 16:9 Wide):
- *     1) Year Receipt (Stats, 365-day waveform & member leaderboard)
- *     2) Atlas & Camera Roll (Projected MapQuest map + top Polaroid strip)
- *     3) Group Manifesto (Core Principles + closing quote)
- * - Plays & exports a 5-chapter 1280x720 animated XP/MapQuest/AIM Wrapped Movie
- *   (or plays a pre-rendered local MP4 via /api/wrapped-film if present).
+ * 06 Share — 9:16 Vertical Windows XP Recap Movie + 3 Matching Share Graphics.
+ * Matches the classic vertical Windows XP Bliss / Taskbar / MapQuest / 2004 AIM /
+ * Core Principles recap film aesthetic, generated live from wrapped-data.json.
  */
 
-const FILM_W = 1280;
-const FILM_H = 720;
-const FILM_DURATION = 28; // seconds
-const CHAPTERS = [
-  { id: 'intro', label: '01 · Title Card', start: 0, end: 4.8 },
-  { id: 'stats', label: '02 · Year in Numbers', start: 4.8, end: 10.6 },
-  { id: 'atlas', label: '03 · Atlas & Camera Roll', start: 10.6, end: 17.8 },
-  { id: 'aim', label: '04 · Highlights & Rules', start: 17.8, end: 23.8 },
-  { id: 'outro', label: '05 · Closing Receipt', start: 23.8, end: 28.0 },
+const FILM_W = 720;
+const FILM_H = 1280;
+const CARD_W = 1080;
+const CARD_H = 1920;
+const FILM_DURATION = 42; // seconds
+
+const ACTS = [
+  { id: 'map', label: '01 · Messages, Map & Photos', start: 0, end: 22.0 },
+  { id: 'aim', label: '02 · 2004 AIM Highlights', start: 22.0, end: 33.0 },
+  { id: 'principles', label: '03 · Core Principles', start: 33.0, end: 42.0 },
 ];
+
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS_INITIAL = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 
 function clamp01(v) {
   return Math.max(0, Math.min(1, v));
@@ -28,9 +28,9 @@ function easeOutCubic(t) {
   return 1 - Math.pow(1 - x, 3);
 }
 
-function easeInOutQuad(t) {
+function easeInOutCubic(t) {
   const x = clamp01(t);
-  return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
 
 function fmtNum(n) {
@@ -85,6 +85,28 @@ function wrapLines(ctx, text, maxW, maxLines = 4) {
   return lines;
 }
 
+function drawTextWithRedactions(ctx, text, x, y, color, font) {
+  ctx.font = font;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const parts = String(text || '').split(/(█+)/g);
+  let cx = x;
+  const fh = parseInt(font.match(/(\d+)px/)?.[1] || '14', 10);
+  for (const part of parts) {
+    if (!part) continue;
+    if (/^█+$/.test(part)) {
+      const rw = Math.max(24, ctx.measureText(part).width);
+      ctx.fillStyle = '#0e141f';
+      ctx.fillRect(cx + 1, y + 1, rw - 2, fh + 1);
+      cx += rw;
+    } else {
+      ctx.fillStyle = color;
+      ctx.fillText(part, cx, y);
+      cx += ctx.measureText(part).width;
+    }
+  }
+}
+
 function drawCoverImage(ctx, img, x, y, w, h, zoom = 1.0, focusY = 0.35) {
   if (!img || !img.complete || !img.naturalWidth) {
     ctx.fillStyle = '#dce6f4';
@@ -106,158 +128,270 @@ function drawCoverImage(ctx, img, x, y, w, h, zoom = 1.0, focusY = 0.35) {
   ctx.restore();
 }
 
-function drawBlissBackdrop(ctx, w, h, blissImg) {
-  if (blissImg && blissImg.complete && blissImg.naturalWidth) {
-    drawCoverImage(ctx, blissImg, 0, 0, w, h, 1.04, 0.5);
-    const veil = ctx.createLinearGradient(0, 0, 0, h);
-    veil.addColorStop(0, 'rgba(15, 55, 130, 0.24)');
-    veil.addColorStop(0.65, 'rgba(18, 46, 98, 0.14)');
-    veil.addColorStop(1, 'rgba(15, 42, 22, 0.32)');
-    ctx.fillStyle = veil;
-    ctx.fillRect(0, 0, w, h);
-    return;
-  }
-  const sky = ctx.createLinearGradient(0, 0, 0, h);
-  sky.addColorStop(0, '#2c75d8');
-  sky.addColorStop(0.56, '#8fc3f7');
-  sky.addColorStop(0.72, '#69a942');
-  sky.addColorStop(1, '#3d7c27');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, w, h);
+function loadImgAsync(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const im = new Image();
+    im.crossOrigin = 'anonymous';
+    im.onload = () => resolve(im);
+    im.onerror = () => resolve(null);
+    im.src = src;
+  });
 }
 
-function drawXpFrame(ctx, x, y, w, h, title, rightText = '') {
+// =========================================================================
+// AUTHENTIC WINDOWS XP DESKTOP + WINDOW + TASKBAR CHROME (720x1280 space)
+// =========================================================================
+
+function drawXpDesktopShell(ctx, title, subLeft, subRight, taskbarLabel, blissImg, aimIconImg, xpFlagImg) {
+  const W = FILM_W;
+  const H = FILM_H;
+
+  // 1. Classic Bliss wallpaper
+  if (blissImg && blissImg.complete && blissImg.naturalWidth) {
+    drawCoverImage(ctx, blissImg, 0, 0, W, H, 1.02, 0.5);
+  } else {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#2e77da');
+    g.addColorStop(0.58, '#95c9f9');
+    g.addColorStop(0.7, '#67ab3f');
+    g.addColorStop(1, '#3b7b25');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // 2. Classic Windows XP Blue Taskbar at bottom (H=44)
+  const taskH = 44;
+  const taskY = H - taskH;
+  const tbGrad = ctx.createLinearGradient(0, taskY, 0, H);
+  tbGrad.addColorStop(0, '#3d8cf7');
+  tbGrad.addColorStop(0.12, '#245edb');
+  tbGrad.addColorStop(0.85, '#1949b5');
+  tbGrad.addColorStop(1, '#12378f');
+  ctx.fillStyle = tbGrad;
+  ctx.fillRect(0, taskY, W, taskH);
+
+  // Green Start button
+  const startGrad = ctx.createLinearGradient(0, taskY, 0, H);
+  startGrad.addColorStop(0, '#62c455');
+  startGrad.addColorStop(0.2, '#3ea838');
+  startGrad.addColorStop(0.85, '#2b8a25');
+  startGrad.addColorStop(1, '#1f6c1c');
   ctx.save();
-  ctx.shadowColor = 'rgba(0, 18, 56, 0.34)';
-  ctx.shadowBlur = 28;
-  ctx.shadowOffsetY = 12;
-  drawRoundRect(ctx, x, y, w, h, 10);
+  ctx.beginPath();
+  ctx.moveTo(0, taskY);
+  ctx.lineTo(106, taskY);
+  ctx.quadraticCurveTo(122, taskY + taskH / 2, 106, H);
+  ctx.lineTo(0, H);
+  ctx.closePath();
+  ctx.fillStyle = startGrad;
+  ctx.fill();
+  ctx.restore();
+
+  if (xpFlagImg && xpFlagImg.complete && xpFlagImg.naturalWidth) {
+    ctx.drawImage(xpFlagImg, 14, taskY + 11, 22, 22);
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'italic 800 20px "Trebuchet MS", Tahoma, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('start', 43, taskY + taskH / 2 + 1);
+
+  // Active Taskbar Window Pill
+  drawRoundRect(ctx, 130, taskY + 7, 198, taskH - 14, 4);
+  ctx.fillStyle = '#18429e';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  if (aimIconImg && aimIconImg.complete && aimIconImg.naturalWidth) {
+    ctx.drawImage(aimIconImg, 138, taskY + 13, 18, 18);
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 13px Tahoma, sans-serif';
+  ctx.fillText(String(taskbarLabel || 'CHATWRAP').slice(0, 22), 162, taskY + taskH / 2 + 0.5);
+
+  // System tray clock
+  const trayW = 104;
+  const trayGrad = ctx.createLinearGradient(0, taskY, 0, H);
+  trayGrad.addColorStop(0, '#1995ee');
+  trayGrad.addColorStop(1, '#106ec8');
+  ctx.fillStyle = trayGrad;
+  ctx.fillRect(W - trayW, taskY + 1, trayW, taskH - 1);
+  ctx.fillStyle = 'rgba(255,255,255,0.94)';
+  ctx.font = '700 13px Tahoma, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('5:18 PM', W - trayW / 2 + 6, taskY + taskH / 2 + 0.5);
+
+  // 3. Main Vertical XP Window (inset nicely over Bliss)
+  const wx = 26;
+  const wy = 24;
+  const ww = W - 52;
+  const wh = H - taskH - 44;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 18, 56, 0.36)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
+  drawRoundRect(ctx, wx, wy, ww, wh, 9);
   ctx.fillStyle = '#ece9d8';
   ctx.fill();
   ctx.restore();
 
   ctx.save();
-  drawRoundRect(ctx, x, y, w, h, 10);
+  drawRoundRect(ctx, wx, wy, ww, wh, 9);
   ctx.clip();
 
-  // XP Luna blue title bar
-  const tbH = Math.max(38, Math.round(h * 0.068));
-  const tbGrad = ctx.createLinearGradient(x, y, x, y + tbH);
-  tbGrad.addColorStop(0, '#3e8af5');
-  tbGrad.addColorStop(0.18, '#235dd9');
-  tbGrad.addColorStop(0.84, '#1b4ec0');
-  tbGrad.addColorStop(1, '#133a98');
-  ctx.fillStyle = tbGrad;
-  ctx.fillRect(x, y, w, tbH);
-
-  // Gloss top hairline
+  // XP Titlebar
+  const titleH = 38;
+  const tGrad = ctx.createLinearGradient(wx, wy, wx, wy + titleH);
+  tGrad.addColorStop(0, '#3e8af5');
+  tGrad.addColorStop(0.18, '#235dd9');
+  tGrad.addColorStop(0.84, '#1b4ec0');
+  tGrad.addColorStop(1, '#133a98');
+  ctx.fillStyle = tGrad;
+  ctx.fillRect(wx, wy, ww, titleH);
   ctx.fillStyle = 'rgba(255,255,255,0.28)';
-  ctx.fillRect(x, y + 1, w, 2);
+  ctx.fillRect(wx, wy + 1, ww, 2);
 
-  // Right meta + XP window buttons
-  const btnSz = Math.round(tbH * 0.54);
-  const btnY = y + Math.round((tbH - btnSz) / 2);
-  const closeX = x + w - btnSz - 10;
-  const maxX = closeX - btnSz - 5;
-  const minX = maxX - btnSz - 5;
+  if (aimIconImg && aimIconImg.complete && aimIconImg.naturalWidth) {
+    ctx.drawImage(aimIconImg, wx + 12, wy + 10, 18, 18);
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 15px "Trebuchet MS", Tahoma, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(title || '').slice(0, 52), wx + 36, wy + titleH / 2 + 1);
 
-  const drawCap = (bx, bg1, bg2, sym) => {
-    const g = ctx.createLinearGradient(bx, btnY, bx, btnY + btnSz);
-    g.addColorStop(0, bg1);
-    g.addColorStop(1, bg2);
-    drawRoundRect(ctx, bx, btnY, btnSz, btnSz, 3);
-    ctx.fillStyle = g;
+  // Caption buttons
+  const capSz = 22;
+  const capY = wy + 8;
+  const closeX = wx + ww - capSz - 8;
+  const maxX = closeX - capSz - 4;
+  const minX = maxX - capSz - 4;
+  const drawCap = (bx, c1, c2, sym) => {
+    const cg = ctx.createLinearGradient(bx, capY, bx, capY + capSz);
+    cg.addColorStop(0, c1);
+    cg.addColorStop(1, c2);
+    drawRoundRect(ctx, bx, capY, capSz, capSz, 3);
+    ctx.fillStyle = cg;
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.font = `700 ${Math.round(btnSz * 0.62)}px Tahoma, sans-serif`;
+    ctx.font = '700 13px Tahoma, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(sym, bx + btnSz / 2, btnY + btnSz / 2 + 0.5);
+    ctx.fillText(sym, bx + capSz / 2, capY + capSz / 2 + 0.5);
   };
   drawCap(minX, '#4e91f7', '#1a4fb8', '–');
   drawCap(maxX, '#4e91f7', '#1a4fb8', '□');
   drawCap(closeX, '#f1755d', '#c5321a', '×');
 
-  let rightW = 0;
-  if (rightText) {
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.font = `700 ${Math.round(tbH * 0.34)}px Tahoma, sans-serif`;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    rightW = ctx.measureText(rightText).width + 20;
-    ctx.fillText(rightText, minX - 14, y + tbH / 2 + 1);
-  }
+  // Sub-header bar (globe + breadcrumb + date/page pill)
+  const subY = wy + titleH;
+  const subH = 30;
+  ctx.fillStyle = '#f5f3e8';
+  ctx.fillRect(wx, subY, ww, subH);
+  ctx.strokeStyle = '#c8c3ae';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(wx, subY + subH);
+  ctx.lineTo(wx + ww, subY + subH);
+  ctx.stroke();
 
-  // Title text (ellipsized cleanly so it never collides with rightText or caption buttons)
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `700 ${Math.round(tbH * 0.42)}px "Trebuchet MS", Tahoma, sans-serif`;
-  ctx.textBaseline = 'middle';
+  // Tiny blue globe dot
+  ctx.beginPath();
+  ctx.arc(wx + 20, subY + subH / 2, 6.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#2c76db';
+  ctx.fill();
+  ctx.strokeStyle = '#b9dcff';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#2d4163';
+  ctx.font = '700 12px Tahoma, sans-serif';
   ctx.textAlign = 'left';
-  const maxTitleW = Math.max(80, (minX - rightW - 24) - (x + 16));
-  let safeTitle = String(title || '');
-  while (safeTitle.length > 6 && ctx.measureText(safeTitle).width > maxTitleW) {
-    safeTitle = safeTitle.slice(0, -2) + '…';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(subLeft, wx + 34, subY + subH / 2 + 0.5);
+
+  if (subRight) {
+    ctx.font = '700 11.5px Tahoma, sans-serif';
+    const rw = ctx.measureText(subRight).width + 16;
+    drawRoundRect(ctx, wx + ww - rw - 10, subY + 5, rw, 20, 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = '#9ab3d4';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#0a246a';
+    ctx.textAlign = 'center';
+    ctx.fillText(subRight, wx + ww - rw / 2 - 10, subY + 15.5);
   }
-  ctx.fillText(safeTitle, x + 16, y + tbH / 2 + 1);
 
   ctx.restore();
 
   // Outer XP blue border
-  drawRoundRect(ctx, x, y, w, h, 10);
+  drawRoundRect(ctx, wx, wy, ww, wh, 9);
   ctx.strokeStyle = '#0054e3';
   ctx.lineWidth = 3;
   ctx.stroke();
 
-  return { bodyX: x + 18, bodyY: y + tbH + 16, bodyW: w - 36, bodyH: h - tbH - 32, tbH };
+  return {
+    x: wx + 12,
+    y: wy + titleH + subH + 10,
+    w: ww - 24,
+    h: wh - titleH - subH - 22,
+    winX: wx,
+    winW: ww,
+  };
 }
 
-function drawLandGeo(ctx, landGeo, x, y, w, h, bounds) {
+// =========================================================================
+// MAPQUEST PROJECTION HELPER
+// =========================================================================
+
+function mercY(lat) {
+  const cl = Math.max(-78, Math.min(78, lat));
+  const r = (cl * Math.PI) / 180;
+  return Math.log(Math.tan(Math.PI / 4 + r / 2));
+}
+
+function drawMapQuest(ctx, landGeo, x, y, w, h, cam) {
   ctx.save();
   ctx.beginPath();
   ctx.rect(x, y, w, h);
   ctx.clip();
 
-  // Classic MapQuest ocean
   const sea = ctx.createLinearGradient(x, y, x, y + h);
-  sea.addColorStop(0, '#c6def7');
-  sea.addColorStop(1, '#b5d3f2');
+  sea.addColorStop(0, '#c6dff8');
+  sea.addColorStop(1, '#b1d0f1');
   ctx.fillStyle = sea;
   ctx.fillRect(x, y, w, h);
 
-  // Subtle graticule
+  // Graticule
   ctx.strokeStyle = 'rgba(255,255,255,0.45)';
   ctx.lineWidth = 1;
-  for (let gx = 1; gx < 6; gx++) {
-    const px = x + (w * gx) / 6;
-    ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px, y + h); ctx.stroke();
+  for (let gx = 1; gx < 5; gx++) {
+    ctx.beginPath(); ctx.moveTo(x + (w * gx) / 5, y); ctx.lineTo(x + (w * gx) / 5, y + h); ctx.stroke();
   }
   for (let gy = 1; gy < 4; gy++) {
-    const py = y + (h * gy) / 4;
-    ctx.beginPath(); ctx.moveTo(x, py); ctx.lineTo(x + w, py); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, y + (h * gy) / 4); ctx.lineTo(x + w, y + (h * gy) / 4); ctx.stroke();
   }
 
-  const merc = (lat) => {
-    const cl = Math.max(-78, Math.min(78, lat));
-    const r = (cl * Math.PI) / 180;
-    return Math.log(Math.tan(Math.PI / 4 + r / 2));
-  };
-
-  const lonMin = bounds.lonMin;
-  const lonMax = bounds.lonMax;
-  const myMin = merc(bounds.latMin);
-  const myMax = merc(bounds.latMax);
+  const scale = (w / 360) * cam.zoom;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const camMy = mercY(cam.lat);
   const proj = (lon, lat) => [
-    x + ((lon - lonMin) / Math.max(0.001, lonMax - lonMin)) * w,
-    y + (1 - (merc(lat) - myMin) / Math.max(0.001, myMax - myMin)) * h,
+    cx + (lon - cam.lon) * scale,
+    cy - (mercY(lat) - camMy) * (scale * (180 / Math.PI)),
   ];
 
-  // Draw landmass polygons
-  ctx.fillStyle = '#efe8cf';
+  ctx.fillStyle = '#efe7cb';
   ctx.strokeStyle = '#b9ad84';
-  ctx.lineWidth = 1.1;
+  ctx.lineWidth = 1.05;
   const feats = (landGeo && landGeo.features) || [];
   for (const f of feats) {
     const geom = f.geometry;
@@ -278,975 +412,985 @@ function drawLandGeo(ctx, landGeo, x, y, w, h, bounds) {
     }
   }
 
+  // Compass rose in top-right (signature MapQuest detail!)
+  const rx = x + w - 28;
+  const ry = y + 28;
+  ctx.beginPath();
+  ctx.arc(rx, ry, 15, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.88)';
+  ctx.fill();
+  ctx.strokeStyle = '#7c98be';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.fillStyle = '#0a246a';
+  ctx.font = '800 10px Tahoma, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('N', rx, ry - 7);
+  ctx.beginPath();
+  ctx.moveTo(rx, ry - 2); ctx.lineTo(rx - 4, ry + 7); ctx.lineTo(rx + 4, ry + 7); ctx.closePath();
+  ctx.fillStyle = '#c84900';
+  ctx.fill();
+
   ctx.restore();
+  ctx.strokeStyle = '#7f9db9';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x, y, w, h);
   return proj;
 }
 
-function computeMapBounds(worldCities, aspectRatio) {
-  const pts = (worldCities || []).filter(c => Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lon)));
-  if (!pts.length) {
-    return { lonMin: -135, lonMax: 145, latMin: -35, latMax: 65 };
-  }
-  let minLat = Math.min(...pts.map(p => Number(p.lat)));
-  let maxLat = Math.max(...pts.map(p => Number(p.lat)));
-  let minLon = Math.min(...pts.map(p => Number(p.lon)));
-  let maxLon = Math.max(...pts.map(p => Number(p.lon)));
-  const spanLat = Math.max(12, (maxLat - minLat) * 1.45);
-  const spanLon = Math.max(22, (maxLon - minLon) * 1.45);
-  const cLat = (minLat + maxLat) / 2;
-  const cLon = (minLon + maxLon) / 2;
-  const adjLon = Math.max(spanLon, spanLat * aspectRatio * 1.18);
-  const adjLat = Math.max(spanLat, (adjLon / Math.max(0.6, aspectRatio)) * 0.72);
-  return {
-    lonMin: Math.max(-175, cLon - adjLon / 2),
-    lonMax: Math.min(175, cLon + adjLon / 2),
-    latMin: Math.max(-58, cLat - adjLat / 2),
-    latMax: Math.min(72, cLat + adjLat / 2),
-  };
-}
+// =========================================================================
+// PART 1: MESSAGES, MAP & PHOTOS (matches 00:00-00:29 of reference film!)
+// =========================================================================
 
-function loadImgAsync(src) {
-  return new Promise((resolve) => {
-    if (!src) return resolve(null);
-    const im = new Image();
-    im.crossOrigin = 'anonymous';
-    im.onload = () => resolve(im);
-    im.onerror = () => resolve(null);
-    im.src = src;
-  });
-}
-
-function pickHighlightPhotos(data, maxCount = 6) {
-  const out = [];
-  const seen = new Set();
-  for (const lm of data.landmarks || []) {
-    if (lm.photo && !seen.has(lm.photo)) {
-      seen.add(lm.photo);
-      out.push({
-        src: lm.photo,
-        date: lm.photoDate || lm.date || '',
-        city: lm.photoCity || lm.city || '',
-        title: lm.title || '',
-        who: lm.photoWho || '',
-      });
-    }
-  }
-  for (const ph of data.photos || []) {
-    if (out.length >= maxCount) break;
-    if (ph.src && !seen.has(ph.src)) {
-      seen.add(ph.src);
-      out.push({
-        src: ph.src,
-        date: ph.date || '',
-        city: ph.city || '',
-        title: ph.city || ph.date || '',
-        who: ph.who || '',
-      });
-    }
-  }
-  return out.slice(0, maxCount);
-}
-
-function summarizeCities(worldCities) {
-  const byName = new Map();
-  for (const c of worldCities || []) {
-    const nm = String(c.city || c.name || '').trim();
-    if (!nm || nm === 'Unmapped') continue;
-    const prev = byName.get(nm);
-    if (!prev) {
-      byName.set(nm, { name: nm, lat: Number(c.lat), lon: Number(c.lon), count: Number(c.count || 1) });
-    } else {
-      prev.count += Number(c.count || 1);
-    }
-  }
-  return [...byName.values()].sort((a, b) => b.count - a.count);
-}
-
-function computeStats(data, members, colors) {
+function drawPart1MapFrame(ctx, state, progress01, opts = {}) {
+  const { data, landGeo, members, colors, chatTitle, year, blissImg, aimIconImg, xpFlagImg, imgBySrc, activeDaySpan } = state;
   const daily = data.daily || [];
-  const totals = data.totals || {};
-  const byWho = {};
-  for (const m of members) byWho[m.id] = 0;
-  let maxDay = { date: '', total: 0 };
-  const monthTotals = new Array(12).fill(0);
-  for (const d of daily) {
-    const t = Number(d.total || 0);
-    if (t > maxDay.total) maxDay = { date: d.date, total: t };
-    const mo = Number((d.date || '').slice(5, 7)) - 1;
-    if (mo >= 0 && mo < 12) monthTotals[mo] += t;
-    for (const m of members) {
-      byWho[m.id] = (byWho[m.id] || 0) + Number(d[m.id] || 0);
-    }
-  }
-  const FULL_MONTHS = [
-    'January', 'February', 'March', 'April', 'May', 'June',
-    'July', 'August', 'September', 'October', 'November', 'December',
-  ];
-  let peakMoIdx = 0;
-  for (let i = 1; i < 12; i++) {
-    if (monthTotals[i] > monthTotals[peakMoIdx]) peakMoIdx = i;
-  }
-  const leaderboard = members
-    .map(m => ({ id: m.id, label: m.label || m.id, count: byWho[m.id] || 0, color: colors[m.id] || m.color || '#004eb8' }))
-    .sort((a, b) => b.count - a.count);
+  const startIdx = activeDaySpan.start;
+  const endIdx = activeDaySpan.end;
+  const dayIdx = Math.max(0, Math.min(daily.length - 1, Math.round(startIdx + (endIdx - startIdx) * clamp01(progress01))));
+  const curDay = daily[dayIdx] || { date: `${year}-12-31`, total: 0 };
+  const dateDot = String(curDay.date || `${year}-12-31`).replace(/^20/, '').replace(/-/g, '.');
 
-  const activeDays = daily.filter(d => Number(d.total || 0) > 0).length;
-  return {
-    messages: Number(totals.messages || 0),
-    tapbacks: Number(totals.tapbacks || 0),
-    threads: Number(totals.threads || 0),
-    photos: Number(totals.photos || (data.photos || []).length),
-    activeDays,
-    maxDay,
-    peakMonthName: FULL_MONTHS[peakMoIdx],
-    peakMonthCount: monthTotals[peakMoIdx],
-    leaderboard,
-  };
-}
-
-// =========================================================================
-// 3 SHAREABLE GRAPHICS RENDERERS (4:5 Portrait 1080x1350 or 16:9 1280x720)
-// =========================================================================
-
-function renderGraphicStats(canvas, ctx, state, format) {
-  const W = format === 'wide' ? 1280 : 1080;
-  const H = format === 'wide' ? 720 : 1350;
-  canvas.width = W;
-  canvas.height = H;
-  const { data, stats, chatTitle, year, blissImg } = state;
-
-  drawBlissBackdrop(ctx, W, H, blissImg);
-  const pad = format === 'wide' ? 32 : 42;
-  const { bodyX, bodyY, bodyW, bodyH } = drawXpFrame(
-    ctx, pad, pad, W - pad * 2, H - pad * 2,
-    `${chatTitle} ${year} — Year Receipt`,
-    'chatwrap'
+  const body = drawXpDesktopShell(
+    ctx,
+    `${chatTitle} ${year} — Messages, Map & Photos`,
+    `${chatTitle} ${year}  |  Messages, Map & Photos`,
+    dateDot,
+    `${chatTitle} — ${year}`,
+    blissImg, aimIconImg, xpFlagImg
   );
 
-  // Header band inside XP window
-  ctx.fillStyle = '#0a246a';
-  ctx.font = `800 ${format === 'wide' ? 40 : 50}px "Trebuchet MS", Tahoma, sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText(`${chatTitle}`, bodyX + 6, bodyY + 2);
+  // Compute cumulative totals up to dayIdx
+  let cumTot = 0;
+  const cumBy = {};
+  for (const m of members) cumBy[m.id] = 0;
+  for (let i = 0; i <= dayIdx; i++) {
+    const d = daily[i];
+    cumTot += Number(d.total || 0);
+    for (const m of members) cumBy[m.id] += Number(d[m.id] || 0);
+  }
+  const activeSpanSoFar = Math.max(1, dayIdx - startIdx + 1);
+  const avgPerDay = Math.round(cumTot / activeSpanSoFar);
 
-  ctx.fillStyle = '#4e5d75';
-  ctx.font = `700 ${format === 'wide' ? 17 : 21}px Tahoma, sans-serif`;
-  const memSummary = stats.leaderboard.length > 6
-    ? `${stats.leaderboard.length} members · ${year} Archive`
-    : `${stats.leaderboard.map(m => m.label).join(' · ')}  |  ${year} Archive`;
-  ctx.fillText(memSummary, bodyX + 6, bodyY + (format === 'wide' ? 50 : 62));
+  // 1. TOP STATS PANEL (Giant Blue Total Messages + Top 3-4 Leaderboard Bars)
+  const topMembers = members
+    .map(m => ({ id: m.id, label: m.label || m.id, val: cumBy[m.id] || 0, color: colors[m.id] || m.color || '#004eb8' }))
+    .sort((a, b) => b.val - a.val)
+    .slice(0, 4);
+  const statsH = 54 + Math.max(2, topMembers.length) * 32 + 10;
 
-  // Big 3 metrics strip (clean recessed XP box)
-  const statTop = bodyY + (format === 'wide' ? 88 : 110);
-  const statH = format === 'wide' ? 102 : 142;
-  drawRoundRect(ctx, bodyX, statTop, bodyW, statH, 6);
+  drawRoundRect(ctx, body.x, body.y, body.w, statsH, 5);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
   ctx.strokeStyle = '#9db4d2';
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.4;
   ctx.stroke();
 
-  const metrics = [
-    { val: fmtNum(stats.messages), lbl: 'MESSAGES SENT', col: '#0a246a' },
-    { val: fmtNum(stats.tapbacks), lbl: 'TAPBACKS', col: '#c84900' },
-    { val: fmtNum(stats.photos), lbl: 'CAMERA ROLL PHOTOS', col: '#137a46' },
-  ];
-  const colW = bodyW / 3;
-  metrics.forEach((m, idx) => {
-    const cx = bodyX + colW * idx + colW / 2;
-    if (idx > 0) {
-      ctx.strokeStyle = '#dde5f0';
-      ctx.beginPath();
-      ctx.moveTo(bodyX + colW * idx, statTop + 18);
-      ctx.lineTo(bodyX + colW * idx, statTop + statH - 18);
-      ctx.stroke();
-    }
-    ctx.fillStyle = m.col;
-    ctx.font = `800 ${format === 'wide' ? 38 : 50}px "Trebuchet MS", Tahoma, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(m.val, cx, statTop + statH * 0.43);
-    ctx.fillStyle = '#5c6b82';
-    ctx.font = `700 ${format === 'wide' ? 12 : 14}px Tahoma, sans-serif`;
-    ctx.fillText(m.lbl, cx, statTop + statH * 0.78);
-  });
-
-  // 365-Day Waveform Panel
-  const waveTop = statTop + statH + (format === 'wide' ? 18 : 28);
-  const waveH = format === 'wide' ? 132 : 210;
-  drawRoundRect(ctx, bodyX, waveTop, bodyW, waveH, 6);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.strokeStyle = '#9db4d2';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
+  // Giant blue message counter
   ctx.fillStyle = '#0a246a';
-  ctx.font = `700 ${format === 'wide' ? 14 : 17}px Tahoma, sans-serif`;
+  ctx.font = '800 38px "Trebuchet MS", Tahoma, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText(`365-DAY ACTIVITY WAVEFORM`, bodyX + 16, waveTop + 13);
+  const totStr = fmtNum(cumTot);
+  ctx.fillText(totStr, body.x + 14, body.y + 8);
+  const totW = ctx.measureText(totStr).width;
+
+  ctx.fillStyle = '#607089';
+  ctx.font = '700 11px Tahoma, sans-serif';
+  ctx.fillText('TOTAL MESSAGES', body.x + 22 + totW, body.y + 24);
+
+  // Right today / avg readout
   ctx.fillStyle = '#c84900';
+  ctx.font = '700 12px Tahoma, sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText(`Peak Month: ${stats.peakMonthName} (${fmtNum(stats.peakMonthCount)} msgs)`, bodyX + bodyW - 16, waveTop + 13);
+  ctx.fillText(`+${fmtNum(curDay.total || 0)} TODAY  /  ${fmtNum(avgPerDay)}/DAY AVG`, body.x + body.w - 14, body.y + 23);
 
-  const daily = data.daily || [];
-  const maxD = Math.max(1, ...daily.map(d => Number(d.total || 0)));
-  const plotX = bodyX + 16;
-  const plotY = waveTop + (format === 'wide' ? 42 : 52);
-  const plotW = bodyW - 32;
-  const plotH = waveH - (format === 'wide' ? 66 : 86);
-  const barStep = plotW / Math.max(1, daily.length);
-  for (let i = 0; i < daily.length; i++) {
-    const v = Number(daily[i].total || 0);
-    if (!v) continue;
-    const bh = Math.max(2, (v / maxD) * plotH);
-    const ratio = v / maxD;
-    ctx.fillStyle = ratio > 0.6 ? '#c84900' : (ratio > 0.25 ? '#1d5bc4' : '#6c97d6');
-    ctx.fillRect(plotX + i * barStep, plotY + plotH - bh, Math.max(1.5, barStep - 0.5), bh);
-  }
-  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  ctx.fillStyle = '#607087';
-  ctx.font = `700 ${format === 'wide' ? 11 : 13}px Tahoma, sans-serif`;
-  ctx.textAlign = 'center';
-  for (let m = 0; m < 12; m++) {
-    ctx.fillText(MONTHS[m], plotX + ((m + 0.5) / 12) * plotW, plotY + plotH + 8);
-  }
+  // Leaderboard rows (#1, #2, #3...)
+  const maxVal = Math.max(1, topMembers[0]?.val || 1);
+  topMembers.forEach((m, idx) => {
+    const ry = body.y + 54 + idx * 32;
+    const midY = ry + 13;
+    const pct = Math.round((m.val / Math.max(1, cumTot)) * 100);
 
-  // Leaderboard Panel
-  const lbTop = waveTop + waveH + (format === 'wide' ? 18 : 28);
-  const footerH = format === 'wide' ? 28 : 42;
-  const lbH = Math.max(120, (bodyY + bodyH - footerH) - lbTop);
-  drawRoundRect(ctx, bodyX, lbTop, bodyW, lbH, 6);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.strokeStyle = '#9db4d2';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  ctx.fillStyle = '#0a246a';
-  ctx.font = `700 ${format === 'wide' ? 14 : 17}px Tahoma, sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText('LEADERBOARD', bodyX + 16, lbTop + 14);
-  ctx.fillStyle = '#5c6b82';
-  ctx.textAlign = 'right';
-  ctx.fillText(`${stats.activeDays} active days in ${year}`, bodyX + bodyW - 16, lbTop + 14);
-
-  const maxRows = format === 'wide' ? 4 : 7;
-  const topRows = stats.leaderboard.filter(r => r.count > 0).slice(0, maxRows);
-  const maxC = Math.max(1, topRows[0]?.count || 1);
-  const rowAreaTop = lbTop + (format === 'wide' ? 42 : 52);
-  const rowH = Math.min(format === 'wide' ? 36 : 56, (lbH - (format === 'wide' ? 54 : 68)) / Math.max(1, topRows.length));
-
-  topRows.forEach((r, idx) => {
-    const ry = rowAreaTop + idx * rowH;
-    const midY = ry + rowH * 0.45;
-    const pct = Math.round((r.count / Math.max(1, stats.messages)) * 100);
-
-    // Rank + color badge
     ctx.fillStyle = '#5c6b82';
-    ctx.font = `700 ${format === 'wide' ? 13 : 16}px Tahoma, sans-serif`;
+    ctx.font = '700 12px Tahoma, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`#${idx + 1}`, bodyX + 18, midY);
+    ctx.fillText(`#${idx + 1}`, body.x + 14, midY);
 
-    const badgeW = Math.min(130, Math.max(30, ctx.measureText(r.label).width + 18));
-    const badgeH = format === 'wide' ? 24 : 30;
-    drawRoundRect(ctx, bodyX + 54, midY - badgeH / 2, badgeW, badgeH, 4);
-    ctx.fillStyle = r.color;
+    const bw = Math.min(96, Math.max(24, ctx.measureText(m.label).width + 14));
+    drawRoundRect(ctx, body.x + 40, midY - 10, bw, 20, 3);
+    ctx.fillStyle = m.color;
     ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.font = `700 ${format === 'wide' ? 13 : 16}px Tahoma, sans-serif`;
+    ctx.font = '700 11.5px Tahoma, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(r.label.slice(0, 14), bodyX + 54 + badgeW / 2, midY + 0.5);
+    ctx.fillText(m.label.slice(0, 12), body.x + 40 + bw / 2, midY + 0.5);
 
-    const trackX = bodyX + 54 + badgeW + 14;
-    const numColW = format === 'wide' ? 115 : 140;
-    const trackW = Math.max(80, bodyX + bodyW - numColW - trackX);
-    const trackH = format === 'wide' ? 14 : 18;
-    drawRoundRect(ctx, trackX, midY - trackH / 2, trackW, trackH, 3);
+    const tx = body.x + 40 + bw + 10;
+    const tw = Math.max(100, body.x + body.w - 118 - tx);
+    drawRoundRect(ctx, tx, midY - 6, tw, 12, 2);
     ctx.fillStyle = '#eef3fa';
     ctx.fill();
-    drawRoundRect(ctx, trackX, midY - trackH / 2, Math.max(8, (r.count / maxC) * trackW), trackH, 3);
-    ctx.fillStyle = r.color;
+    drawRoundRect(ctx, tx, midY - 6, Math.max(5, (m.val / maxVal) * tw), 12, 2);
+    ctx.fillStyle = m.color;
     ctx.fill();
 
-    ctx.fillStyle = '#162238';
-    ctx.font = `700 ${format === 'wide' ? 13 : 16}px Tahoma, sans-serif`;
+    ctx.fillStyle = '#122038';
+    ctx.font = '700 12.5px Tahoma, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`${fmtNum(r.count)} (${pct}%)`, bodyX + bodyW - 18, midY);
+    ctx.fillText(fmtNum(m.val), body.x + body.w - 50, midY);
+
+    ctx.fillStyle = '#5c6b82';
+    ctx.font = '700 11px Tahoma, sans-serif';
+    ctx.fillText(`${pct}%`, body.x + body.w - 14, midY);
   });
 
-  // Footer
-  ctx.fillStyle = '#4e5d75';
-  ctx.font = `700 ${format === 'wide' ? 12 : 14}px Tahoma, sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'bottom';
-  ctx.fillText(`Peak Day: ${stats.maxDay.date || year} (${fmtNum(stats.maxDay.total)} msgs)`, bodyX + 4, bodyY + bodyH);
-  ctx.textAlign = 'right';
-  ctx.fillText('github.com/chunbucket/chatwrap', bodyX + bodyW - 4, bodyY + bodyH);
-}
+  // 2. LIGHT-BLUE MONTHLY SUMMARY BANNER
+  const curMoIdx = Math.max(0, Math.min(11, Number((curDay.date || `${year}-01-01`).slice(5, 7)) - 1));
+  const curLm = (data.landmarks || [])[curMoIdx] || {};
+  const bannerY = body.y + statsH + 8;
+  const bannerH = 44;
+  drawRoundRect(ctx, body.x, bannerY, body.w, bannerH, 4);
+  ctx.fillStyle = '#e7f1ff';
+  ctx.fill();
+  ctx.strokeStyle = '#9bbce6';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
 
-function renderGraphicAtlas(canvas, ctx, state, format) {
-  const W = format === 'wide' ? 1280 : 1080;
-  const H = format === 'wide' ? 720 : 1350;
-  canvas.width = W;
-  canvas.height = H;
-  const { data, landGeo, cities, photoAssets, chatTitle, year, blissImg } = state;
+  const bannerRaw = (data.monthlySummaries && data.monthlySummaries[curMoIdx])
+    || `${MONTHS_SHORT[curMoIdx]} · ${curLm.title || ''} ${curLm.subtitle || ''}`;
+  ctx.font = '700 12px Tahoma, sans-serif';
+  const bLines = wrapLines(ctx, bannerRaw, body.w - 22, 2);
+  bLines.forEach((ln, li) => {
+    drawTextWithRedactions(ctx, ln, body.x + 11, bannerY + 8 + li * 16, '#122b52', '700 12px Tahoma, sans-serif');
+  });
 
-  drawBlissBackdrop(ctx, W, H, blissImg);
-  const pad = format === 'wide' ? 32 : 42;
-  const { bodyX, bodyY, bodyW, bodyH } = drawXpFrame(
-    ctx, pad, pad, W - pad * 2, H - pad * 2,
-    `${chatTitle} ${year} · Atlas`,
-    `${cities.length || 1} ${cities.length === 1 ? 'spot' : 'places'}`
-  );
+  // 3. BOTTOM SECTIONS (Filmstrip + 12-Month Stacked Bar Chart)
+  const chartH = 126;
+  const chartY = body.y + body.h - chartH;
+  const stripH = 122;
+  const stripY = chartY - stripH - 8;
 
-  ctx.fillStyle = '#0a246a';
-  ctx.font = `800 ${format === 'wide' ? 32 : 44}px "Trebuchet MS", Tahoma, sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText('Where We Went', bodyX + 4, bodyY);
+  // 4. CENTER INTERACTIVE MAPQUEST ATLAS (fills between banner & filmstrip!)
+  const mapY = bannerY + bannerH + 8;
+  const mapH = Math.max(240, stripY - mapY - 8);
 
-  const cityListStr = cities.length
-    ? cities.slice(0, 6).map(c => c.name).join(' · ')
-    : `${fmtNum((data.photos || []).length)} camera roll moments from ${year}`;
-  ctx.fillStyle = '#4e5d75';
-  ctx.font = `700 ${format === 'wide' ? 15 : 19}px Tahoma, sans-serif`;
-  ctx.fillText(cityListStr, bodyX + 4, bodyY + (format === 'wide' ? 40 : 54));
+  // Determine dynamic camera based on cities visible up to curDay
+  const allMapped = (data.photos || []).filter(p => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon)));
+  const visMapped = allMapped.filter(p => (p.date || '') <= (curDay.date || ''));
+  const citySpots = state.citySpots;
 
-  const contentTop = bodyY + (format === 'wide' ? 72 : 94);
-  const footerH = format === 'wide' ? 28 : 38;
-  const contentH = bodyY + bodyH - footerH - contentTop;
-
-  let mapX, mapY, mapW, mapH, stripX, stripY, stripW, stripH;
-  if (format === 'wide') {
-    mapX = bodyX; mapY = contentTop; mapW = Math.round(bodyW * 0.57); mapH = contentH;
-    stripX = mapX + mapW + 16; stripY = contentTop; stripW = bodyW - mapW - 16; stripH = contentH;
-  } else {
-    mapX = bodyX; mapY = contentTop; mapW = bodyW; mapH = Math.round(contentH * 0.53);
-    stripX = bodyX; stripY = mapY + mapH + 20; stripW = bodyW; stripH = contentH - mapH - 20;
+  // Smooth camera target: overview for static poster or world beats, zoom into active city during landmarks
+  let cam = state.overviewCam;
+  let activeCardLm = null;
+  if (!opts.staticPoster && state.featuredLandmarks.length) {
+    // Show pop-up event cards for active landmark windows
+    for (const flm of state.featuredLandmarks) {
+      if (Math.abs(dayIdx - flm.dayIdx) <= 14) {
+        activeCardLm = flm;
+        if (flm.lat != null && flm.lon != null) {
+          const blend = 1 - Math.abs(dayIdx - flm.dayIdx) / 14;
+          const ease = easeInOutCubic(Math.min(1, blend * 1.8));
+          cam = {
+            lon: state.overviewCam.lon + (flm.lon - state.overviewCam.lon) * ease,
+            lat: state.overviewCam.lat + (flm.lat - state.overviewCam.lat) * ease,
+            zoom: state.overviewCam.zoom + (Math.max(state.overviewCam.zoom * 1.9, 3.2) - state.overviewCam.zoom) * ease,
+          };
+        }
+        break;
+      }
+    }
+  } else if (opts.staticPoster && state.featuredLandmarks.length) {
+    activeCardLm = state.featuredLandmarks[state.featuredLandmarks.length - 1];
   }
 
-  // Projected MapQuest map
-  const bounds = computeMapBounds(data.worldCities, mapW / Math.max(1, mapH));
-  const proj = drawLandGeo(ctx, landGeo, mapX, mapY, mapW, mapH, bounds);
-  ctx.strokeStyle = '#7f9db9';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(mapX, mapY, mapW, mapH);
+  const proj = drawMapQuest(ctx, landGeo, body.x, mapY, body.w, mapH, cam);
 
-  // Draw travel connectors + numbered pins
-  const pinPts = cities.slice(0, 7).map((c, idx) => {
-    const [px, py] = proj(c.lon, c.lat);
-    return { ...c, px, py, idx: idx + 1 };
-  });
-  if (pinPts.length > 1) {
+  // Draw dashed curved travel arcs between visited spots
+  const visCities = citySpots.filter(c => (c.firstDate || '') <= (curDay.date || ''));
+  if (visCities.length > 1) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(200, 73, 0, 0.58)';
-    ctx.lineWidth = 2.4;
-    ctx.setLineDash([6, 5]);
     ctx.beginPath();
-    pinPts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.px, p.py) : ctx.lineTo(p.px, p.py)));
-    ctx.stroke();
+    ctx.rect(body.x, mapY, body.w, mapH);
+    ctx.clip();
+    for (let i = 1; i < visCities.length; i++) {
+      const [x1, y1] = proj(visCities[i - 1].lon, visCities[i - 1].lat);
+      const [x2, y2] = proj(visCities[i].lon, visCities[i].lat);
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2 - Math.min(48, Math.hypot(x2 - x1, y2 - y1) * 0.22);
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(0, 78, 184, 0.72)' : 'rgba(200, 73, 0, 0.75)';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(mx, my, x2, y2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
-  for (const p of pinPts) {
-    if (p.px < mapX + 12 || p.px > mapX + mapW - 12 || p.py < mapY + 12 || p.py > mapY + mapH - 12) continue;
+
+  // Draw Polaroid photo pins on mapped cities
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(body.x, mapY, body.w, mapH);
+  ctx.clip();
+  const drawnPins = [];
+  for (const spot of visCities.slice(0, 6)) {
+    const [px, py] = proj(spot.lon, spot.lat);
+    if (px < body.x + 18 || px > body.x + body.w - 18 || py < mapY + 18 || py > mapY + mapH - 18) continue;
+    // Avoid overlapping Polaroid cards
+    const tooClose = drawnPins.some(o => Math.abs(o.x - px) < 76 && Math.abs(o.y - py) < 82);
+    // Pin dot
     ctx.beginPath();
-    ctx.arc(p.px, p.py, 11, 0, Math.PI * 2);
+    ctx.arc(px, py, 6, 0, Math.PI * 2);
     ctx.fillStyle = '#c84900';
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 11px Tahoma, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(p.idx), p.px, p.py + 0.5);
+    if (!tooClose) {
+      drawnPins.push({ x: px, y: py });
+      const cardW = 66;
+      const cardH = 72;
+      const cx = Math.min(body.x + body.w - cardW - 8, Math.max(body.x + 8, px - cardW / 2));
+      const cy = Math.max(mapY + 8, py - cardH - 10);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.28)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 3;
+      drawRoundRect(ctx, cx, cy, cardW, cardH, 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = '#9db4d2';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(cx, cy, cardW, cardH);
 
-    // Label pill
-    ctx.font = `700 ${format === 'wide' ? 12 : 14}px Tahoma, sans-serif`;
-    const lblW = ctx.measureText(p.name).width + 14;
-    const lx = Math.min(mapX + mapW - lblW - 8, Math.max(mapX + 8, p.px - lblW / 2));
-    const ly = p.py + 15 + 22 < mapY + mapH ? p.py + 15 : p.py - 36;
-    drawRoundRect(ctx, lx, ly, lblW, 22, 4);
-    ctx.fillStyle = 'rgba(10, 36, 106, 0.88)';
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(p.name, lx + lblW / 2, ly + 11.5);
-  }
+      const pImg = spot.photo ? imgBySrc.get(spot.photo) : null;
+      drawCoverImage(ctx, pImg, cx + 4, cy + 4, cardW - 8, cardH - 22, 1.0, 0.32);
 
-  // Polaroid photo strip (2x2 grid)
-  const picks = photoAssets.slice(0, 4);
-  const gap = 12;
-  const cols = 2;
-  const rows = 2;
-  const cw = (stripW - gap) / cols;
-  const ch = (stripH - gap) / rows;
-  for (let i = 0; i < 4; i++) {
-    const col = i % cols;
-    const row = Math.floor(i / cols);
-    const px = stripX + col * (cw + gap);
-    const py = stripY + row * (ch + gap);
-    drawRoundRect(ctx, px, py, cw, ch, 4);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.strokeStyle = '#9db4d2';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    const p = picks[i];
-    const imgPad = 8;
-    const capH = 26;
-    if (p && p.img) {
-      drawCoverImage(ctx, p.img, px + imgPad, py + imgPad, cw - imgPad * 2, ch - imgPad * 2 - capH, 1.0, 0.35);
-      ctx.fillStyle = '#24324a';
-      ctx.font = `700 ${format === 'wide' ? 11 : 13}px Tahoma, sans-serif`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      const cap = [p.date ? p.date.slice(5) : '', p.city && p.city !== 'Unmapped' ? p.city : ''].filter(Boolean).join(' · ') || `${year}`;
-      ctx.fillText(cap.slice(0, 24), px + imgPad + 2, py + ch - capH / 2 - 2);
-    } else {
-      ctx.fillStyle = '#eef3fa';
-      ctx.fillRect(px + imgPad, py + imgPad, cw - imgPad * 2, ch - imgPad * 2 - capH);
-      ctx.fillStyle = '#7c8ca3';
-      ctx.font = '700 12px Tahoma, sans-serif';
+      ctx.fillStyle = '#0a246a';
+      ctx.font = '700 9.5px Tahoma, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${chatTitle} · ${year}`, px + cw / 2, py + (ch - capH) / 2);
+      const pinLbl = String(spot.name || '')
+        .replace(/^New York City$/i, 'New York')
+        .replace(/^San Francisco$/i, 'SF')
+        .slice(0, 12);
+      ctx.fillText(pinLbl, cx + cardW / 2, cy + cardH - 9);
+    }
+  }
+  ctx.restore();
+
+  // Pop-up Event Card over bottom of map (classic blue XP bar + photo + quote!)
+  if (activeCardLm) {
+    const ecH = 128;
+    const ecW = body.w - 22;
+    const ecX = body.x + 11;
+    const ecY = mapY + mapH - ecH - 10;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 18, 56, 0.34)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 4;
+    drawRoundRect(ctx, ecX, ecY, ecW, ecH, 6);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    drawRoundRect(ctx, ecX, ecY, ecW, ecH, 6);
+    ctx.clip();
+    const hdrGrad = ctx.createLinearGradient(ecX, ecY, ecX, ecY + 24);
+    hdrGrad.addColorStop(0, '#3a84f0');
+    hdrGrad.addColorStop(1, '#1d52c4');
+    ctx.fillStyle = hdrGrad;
+    ctx.fillRect(ecX, ecY, ecW, 24);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 11px Tahoma, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const ecHdr = `${activeCardLm.dateLabel || activeCardLm.month} · ${activeCardLm.city && activeCardLm.city !== 'Unmapped' ? activeCardLm.city : chatTitle}`;
+    ctx.fillText(ecHdr, ecX + 10, ecY + 12.5);
+    ctx.restore();
+
+    drawRoundRect(ctx, ecX, ecY, ecW, ecH, 6);
+    ctx.strokeStyle = '#0054e3';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    const thumbSz = 88;
+    const thumbX = ecX + 10;
+    const thumbY = ecY + 32;
+    const eImg = activeCardLm.photo ? imgBySrc.get(activeCardLm.photo) : null;
+    if (eImg) {
+      drawCoverImage(ctx, eImg, thumbX, thumbY, thumbSz, thumbSz, 1.0, 0.32);
+      ctx.strokeStyle = '#9db4d2';
+      ctx.strokeRect(thumbX, thumbY, thumbSz, thumbSz);
+    }
+
+    const tx = eImg ? thumbX + thumbSz + 12 : ecX + 12;
+    const tw = ecX + ecW - tx - 10;
+    ctx.fillStyle = '#0a246a';
+    ctx.font = '800 15px "Trebuchet MS", Tahoma, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(String(activeCardLm.title || '').slice(0, 42), tx, ecY + 32);
+
+    ctx.font = '400 11.5px Tahoma, sans-serif';
+    const subLines = wrapLines(ctx, activeCardLm.subtitle || '', tw, 2);
+    subLines.forEach((sl, si) => {
+      drawTextWithRedactions(ctx, sl, tx, ecY + 52 + si * 15, '#3b4b63', '400 11.5px Tahoma, sans-serif');
+    });
+
+    if (activeCardLm.quote) {
+      ctx.fillStyle = '#122038';
+      ctx.font = 'italic 700 11.5px Tahoma, sans-serif';
+      const ql = wrapLines(ctx, `“${activeCardLm.quote}”`, tw, 2);
+      ql.forEach((q, qi) => ctx.fillText(q, tx, ecY + 86 + qi * 14));
     }
   }
 
-  ctx.fillStyle = '#4e5d75';
-  ctx.font = `700 ${format === 'wide' ? 12 : 14}px Tahoma, sans-serif`;
+  // 5. MY PICTURES — FILMSTRIP
+  drawRoundRect(ctx, body.x, stripY, body.w, stripH, 4);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = '#9db4d2';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  const fHdrH = 22;
+  ctx.fillStyle = '#dce8f8';
+  ctx.fillRect(body.x + 1, stripY + 1, body.w - 2, fHdrH);
+  ctx.fillStyle = '#0a246a';
+  ctx.font = '700 11px Tahoma, sans-serif';
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'bottom';
-  ctx.fillText(`Coarse 0.1° EXIF-stripped atlas · ${fmtNum((data.photos || []).length)} photos`, bodyX + 4, bodyY + bodyH);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`My Pictures — ${year} Filmstrip`, body.x + 10, stripY + fHdrH / 2 + 1);
+  ctx.fillStyle = '#5c6b82';
   ctx.textAlign = 'right';
-  ctx.fillText('github.com/chunbucket/chatwrap', bodyX + bodyW - 4, bodyY + bodyH);
+  ctx.fillText(`${fmtNum((data.photos || []).length)} photos`, body.x + body.w - 10, stripY + fHdrH / 2 + 1);
+
+  const filmPhotos = state.filmstripPhotos;
+  const slotCount = 6;
+  const slotGap = 8;
+  const slotW = (body.w - 16 - slotGap * (slotCount - 1)) / slotCount;
+  const slotH = stripH - fHdrH - 14;
+  const maxOffset = Math.max(0, filmPhotos.length - slotCount);
+  const startSlot = opts.staticPoster ? 0 : Math.floor(maxOffset * clamp01(progress01));
+
+  for (let i = 0; i < slotCount; i++) {
+    const sx = body.x + 8 + i * (slotW + slotGap);
+    const sy = stripY + fHdrH + 7;
+    const ph = filmPhotos[startSlot + i];
+    ctx.fillStyle = '#f4f6fa';
+    ctx.fillRect(sx, sy, slotW, slotH);
+    ctx.strokeStyle = '#c5d3e5';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sx, sy, slotW, slotH);
+    if (ph) {
+      const im = imgBySrc.get(ph.src);
+      drawCoverImage(ctx, im, sx + 2, sy + 2, slotW - 4, slotH - 18, 1.0, 0.32);
+      ctx.fillStyle = '#2d3f5a';
+      ctx.font = '700 9.5px Tahoma, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const moLbl = MONTHS_SHORT[Math.max(0, Math.min(11, Number((ph.date || '').slice(5, 7)) - 1))] || '';
+      const cLbl = ph.city && ph.city !== 'Unmapped'
+        ? ph.city
+            .replace(/^New York City$/i, 'NYC')
+            .replace(/^Los Angeles$/i, 'LA')
+            .replace(/^San Francisco$/i, 'SF')
+        : '';
+      ctx.fillText([moLbl, cLbl].filter(Boolean).join(' · ').slice(0, 13), sx + slotW / 2, sy + slotH - 8);
+    }
+  }
+
+  // 6. BOTTOM 12-MONTH STACKED DAILY ACTIVITY CHART (J F M A M J J A S O N D)
+  drawRoundRect(ctx, body.x, chartY, body.w, chartH, 4);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = '#9db4d2';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  const maxDayTotal = Math.max(1, ...daily.map(d => Number(d.total || 0)));
+  const cPadX = 14;
+  const cPlotX = body.x + cPadX;
+  const cPlotY = chartY + 12;
+  const cPlotW = body.w - cPadX * 2;
+  const cPlotH = chartH - 34;
+
+  // Baseline
+  ctx.strokeStyle = '#d3dfee';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(cPlotX, cPlotY + cPlotH);
+  ctx.lineTo(cPlotX + cPlotW, cPlotY + cPlotH);
+  ctx.stroke();
+
+  const stepW = cPlotW / Math.max(1, daily.length);
+  for (let i = 0; i <= dayIdx; i++) {
+    const d = daily[i];
+    const tot = Number(d.total || 0);
+    if (!tot) continue;
+    const totalH = Math.max(2, (tot / maxDayTotal) * cPlotH);
+    let curY = cPlotY + cPlotH;
+    for (const m of members.slice(0, 6)) {
+      const mv = Number(d[m.id] || 0);
+      if (!mv) continue;
+      const mh = (mv / tot) * totalH;
+      ctx.fillStyle = colors[m.id] || m.color || '#004eb8';
+      ctx.fillRect(cPlotX + i * stepW, curY - mh, Math.max(1.5, stepW - 0.4), mh);
+      curY -= mh;
+    }
+  }
+
+  // Playhead line
+  if (!opts.staticPoster) {
+    const headX = cPlotX + dayIdx * stepW;
+    ctx.strokeStyle = '#c84900';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(headX, cPlotY);
+    ctx.lineTo(headX, cPlotY + cPlotH);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#55657d';
+  ctx.font = '700 11px Tahoma, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  for (let m = 0; m < 12; m++) {
+    ctx.fillText(MONTHS_INITIAL[m], cPlotX + ((m + 0.5) / 12) * cPlotW, cPlotY + cPlotH + 6);
+  }
 }
 
-function renderGraphicManifesto(canvas, ctx, state, format) {
-  const W = format === 'wide' ? 1280 : 1080;
-  const H = format === 'wide' ? 720 : 1350;
-  canvas.width = W;
-  canvas.height = H;
-  const { data, stats, chatTitle, year, blissImg } = state;
+// =========================================================================
+// PART 2: 2004 AOL INSTANT MESSENGER HIGHLIGHTS (matches 00:30-00:43!)
+// =========================================================================
 
-  drawBlissBackdrop(ctx, W, H, blissImg);
-  const pad = format === 'wide' ? 32 : 42;
-  const { bodyX, bodyY, bodyW, bodyH } = drawXpFrame(
-    ctx, pad, pad, W - pad * 2, H - pad * 2,
-    `${chatTitle} ${year} · Rules`,
-    '05 Principles'
+function drawPart2AimFrame(ctx, state, localT, opts = {}) {
+  const { data, colors, chatTitle, year, blissImg, aimIconImg, xpFlagImg, imgBySrc } = state;
+  const peaks = (data.peakMoments || []).slice(0, 5);
+  const peakIdx = opts.staticPoster
+    ? 0
+    : Math.min(Math.max(0, peaks.length - 1), Math.floor(clamp01(localT) * Math.max(1, peaks.length)));
+  const peak = peaks[peakIdx];
+  const slotLocal = opts.staticPoster
+    ? 1
+    : (clamp01(localT) * Math.max(1, peaks.length)) - peakIdx;
+
+  const body = drawXpDesktopShell(
+    ctx,
+    `AOL Instant Messenger — ${peak ? peak.title : 'Highlights'}`,
+    `${chatTitle} ${year}  |  Highlights`,
+    peaks.length ? `0${peakIdx + 1} / 0${peaks.length}` : '00 / 00',
+    `${chatTitle} — ${year}`,
+    blissImg, aimIconImg, xpFlagImg
+  );
+
+  // Header card
+  ctx.fillStyle = '#0a246a';
+  ctx.font = '800 26px "Trebuchet MS", Tahoma, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(peak ? String(peak.title).slice(0, 38) : '2004 AIM Highlights', body.x + 2, body.y + 2);
+
+  ctx.fillStyle = '#4e5d75';
+  ctx.font = '700 12.5px Tahoma, sans-serif';
+  ctx.fillText(peak ? `${peak.date}  ·  ${peak.stat}` : 'Metadata-only mode — add peakMoments in data/wrapped-data.json', body.x + 2, body.y + 34);
+
+  // 5-Tab Bar
+  const tabY = body.y + 58;
+  const tabH = 26;
+  if (peaks.length) {
+    const gap = 5;
+    const tw = (body.w - gap * (peaks.length - 1)) / peaks.length;
+    peaks.forEach((p, idx) => {
+      const tx = body.x + idx * (tw + gap);
+      const isOn = idx === peakIdx;
+      drawRoundRect(ctx, tx, tabY, tw, tabH, 3);
+      ctx.fillStyle = isOn ? '#1e57c8' : '#e6e2d3';
+      ctx.fill();
+      ctx.strokeStyle = isOn ? '#0e3885' : '#9aaac0';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = isOn ? '#ffffff' : '#24324a';
+      ctx.font = '700 10.5px Tahoma, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(p.tab || `Log #0${idx + 1}`).slice(0, 14), tx + tw / 2, tabY + tabH / 2 + 0.5);
+    });
+  }
+
+  // Inner AIM Instant Message Window
+  const aimY = tabY + tabH + 10;
+  const footH = 40;
+  const aimH = body.y + body.h - footH - aimY;
+  drawRoundRect(ctx, body.x, aimY, body.w, aimH, 5);
+  ctx.fillStyle = '#ece9d8';
+  ctx.fill();
+  ctx.strokeStyle = '#0054e3';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Mini AIM blue bar
+  const abGrad = ctx.createLinearGradient(body.x, aimY, body.x, aimY + 26);
+  abGrad.addColorStop(0, '#3e8af5');
+  abGrad.addColorStop(1, '#1849b4');
+  ctx.fillStyle = abGrad;
+  ctx.fillRect(body.x + 1, aimY + 1, body.w - 2, 26);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 12px Tahoma, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${chatTitle} — Instant Message`, body.x + 12, aimY + 14);
+
+  // Menu bar (File Edit Insert People | Warning Level: 0%)
+  ctx.fillStyle = '#ece9d8';
+  ctx.fillRect(body.x + 1, aimY + 27, body.w - 2, 22);
+  ctx.fillStyle = '#2d3b50';
+  ctx.font = '400 11px Tahoma, sans-serif';
+  ctx.fillText('File    Edit    Insert    People', body.x + 10, aimY + 38);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#5c6b82';
+  ctx.fillText(`Warning Level: 0%  ·  ${state.members.length} online`, body.x + body.w - 10, aimY + 38);
+
+  // White transcript pane
+  const paneX = body.x + 10;
+  const paneY = aimY + 52;
+  const paneW = body.w - 20;
+  const composeH = 112;
+  const paneH = aimH - 52 - composeH - 8;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(paneX, paneY, paneW, paneH);
+  ctx.strokeStyle = '#7f9db9';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(paneX, paneY, paneW, paneH);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(paneX + 2, paneY + 2, paneW - 4, paneH - 4);
+  ctx.clip();
+
+  let cy = paneY + 14;
+  ctx.fillStyle = '#6c7a90';
+  ctx.font = 'italic 700 13px Tahoma, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(peak ? `*** Topic: "${peak.title}" (${peak.date})` : '*** No highlight logs in this archive yet.', paneX + 14, cy);
+  cy += 30;
+
+  if (peak && Array.isArray(peak.lines)) {
+    const imgCardH = peak.photo ? 204 : 0;
+    const maxLines = peak.photo ? 9 : 13;
+    const allLines = peak.lines.slice(0, maxLines);
+    const visCount = opts.staticPoster ? allLines.length : Math.max(1, Math.ceil(clamp01(slotLocal * 1.4) * allLines.length));
+
+    for (let i = 0; i < visCount; i++) {
+      const ln = allLines[i];
+      const col = colors[ln.who] || '#004eb8';
+      ctx.fillStyle = col;
+      ctx.font = '800 16px Tahoma, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`${ln.who}:`, paneX + 14, cy);
+
+      ctx.fillStyle = '#8b97a8';
+      ctx.font = '400 11px Tahoma, sans-serif';
+      ctx.fillText(ln.time || '', paneX + 14, cy + 20);
+
+      const textX = paneX + 90;
+      const reactW = ln.react ? 60 : 10;
+      const textW = paneW - 102 - reactW;
+      ctx.font = '400 16px Tahoma, sans-serif';
+      const wrapped = wrapLines(ctx, ln.text || '', textW, 2);
+      wrapped.forEach((wln, wi) => {
+        drawTextWithRedactions(ctx, wln, textX, cy + wi * 22, '#121d2e', '400 16px Tahoma, sans-serif');
+      });
+
+      if (ln.react) {
+        drawRoundRect(ctx, paneX + paneW - 60, cy, 48, 24, 3);
+        ctx.fillStyle = '#ffffe1';
+        ctx.fill();
+        ctx.strokeStyle = '#d3c27a';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#332800';
+        ctx.font = '700 13px Tahoma, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(ln.react).slice(0, 6), paneX + paneW - 36, cy + 12.5);
+      }
+
+      cy += Math.max(42, wrapped.length * 22 + 18);
+      if (cy > paneY + paneH - (peak.photo ? imgCardH + 22 : 24)) break;
+    }
+
+    // AIM Direct Image card (pops in once lines finish!)
+    if (peak.photo && (opts.staticPoster || slotLocal > 0.38)) {
+      const pImg = imgBySrc.get(peak.photo);
+      const cardW = paneW - 28;
+      const cardH = imgCardH;
+      const cardY = Math.min(paneY + paneH - cardH - 14, Math.max(cy + 10, paneY + paneH - cardH - 44));
+      drawRoundRect(ctx, paneX + 14, cardY, cardW, cardH, 4);
+      ctx.fillStyle = '#f8fbff';
+      ctx.fill();
+      ctx.strokeStyle = '#9bb6d9';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      drawCoverImage(ctx, pImg, paneX + 26, cardY + 14, 224, cardH - 28, 1.0, 0.32);
+      ctx.strokeStyle = '#9db4d2';
+      ctx.strokeRect(paneX + 26, cardY + 14, 224, cardH - 28);
+
+      const infoX = paneX + 266;
+      const infoW = paneX + 14 + cardW - infoX - 14;
+      ctx.fillStyle = '#0a246a';
+      ctx.font = '800 13px Tahoma, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText('AIM Direct Image', infoX, cardY + 28);
+      ctx.fillStyle = '#1d52c4';
+      ctx.font = '700 14.5px Tahoma, sans-serif';
+      const lblLines = wrapLines(ctx, String(peak.photoLabel || `photo_${year}.jpg`), infoW, 2);
+      lblLines.forEach((ll, li) => ctx.fillText(ll, infoX, cardY + 54 + li * 20));
+      ctx.fillStyle = '#5c6b82';
+      ctx.font = '400 12.5px Tahoma, sans-serif';
+      ctx.fillText(`Attached from ${year} camera roll`, infoX, cardY + 106);
+      ctx.fillText(String(peak.date || ''), infoX, cardY + 128);
+      if (peak.stat) {
+        ctx.fillStyle = '#c84900';
+        ctx.font = '700 12px Tahoma, sans-serif';
+        ctx.fillText(String(peak.stat).slice(0, 32), infoX, cardY + 156);
+      }
+    }
+  }
+  ctx.restore();
+
+  // AIM Formatting toolbar + compose box + Send button
+  const fmtY = paneY + paneH + 6;
+  ctx.fillStyle = '#2d3b50';
+  ctx.font = '700 12px Tahoma, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('A   B   I   U   Link   😊', paneX + 4, fmtY + 10);
+
+  const boxY = fmtY + 24;
+  const boxH = 68;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(paneX, boxY, paneW - 96, boxH);
+  ctx.strokeStyle = '#7f9db9';
+  ctx.strokeRect(paneX, boxY, paneW - 96, boxH);
+  ctx.fillStyle = '#7c8a9e';
+  ctx.font = '400 12.5px Tahoma, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(`Type message to ${chatTitle}...`, paneX + 10, boxY + 10);
+
+  drawRoundRect(ctx, paneX + paneW - 86, boxY, 86, boxH, 4);
+  const sGrad = ctx.createLinearGradient(0, boxY, 0, boxY + boxH);
+  sGrad.addColorStop(0, '#ffffff');
+  sGrad.addColorStop(1, '#ddd9c7');
+  ctx.fillStyle = sGrad;
+  ctx.fill();
+  ctx.strokeStyle = '#003c74';
+  ctx.stroke();
+  ctx.fillStyle = '#0a246a';
+  ctx.font = '800 14px Tahoma, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Send', paneX + paneW - 43, boxY + boxH / 2);
+
+  // Bottom Log progress footer
+  const ftY = aimY + aimH + 10;
+  ctx.fillStyle = '#1f3354';
+  ctx.font = '700 11px Tahoma, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(peak ? `${String(peak.title).toUpperCase().slice(0, 36)} — LOG ${peakIdx + 1} OF ${peaks.length}` : 'HIGHLIGHTS', body.x + 2, ftY);
+
+  drawRoundRect(ctx, body.x, ftY + 18, body.w, 10, 3);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = '#9aaac0';
+  ctx.stroke();
+  drawRoundRect(ctx, body.x + 2, ftY + 20, Math.max(12, (body.w - 4) * ((peakIdx + clamp01(slotLocal)) / Math.max(1, peaks.length))), 6, 2);
+  ctx.fillStyle = '#245edb';
+  ctx.fill();
+}
+
+// =========================================================================
+// PART 3: CORE PRINCIPLES FLIPPING RECEIPTS 1/4 -> 4/4 (matches 00:44-00:55!)
+// =========================================================================
+
+function drawPart3PrinciplesFrame(ctx, state, localT, opts = {}) {
+  const { data, colors, chatTitle, year, blissImg, aimIconImg, xpFlagImg } = state;
+  const principles = (data.principles || []).slice(0, 5);
+  const receiptStep = opts.staticPoster ? 0 : Math.min(3, Math.floor(clamp01(localT) * 4));
+  const totalReceipts = principles.reduce((acc, p) => acc + (p.citations ? p.citations.length : 0), 0);
+
+  const body = drawXpDesktopShell(
+    ctx,
+    `${chatTitle} ${year} — Core Principles`,
+    `${chatTitle} ${year}  |  Core Principles`,
+    `05 · PRINCIPLES`,
+    `${chatTitle} — ${year}`,
+    blissImg, aimIconImg, xpFlagImg
   );
 
   ctx.fillStyle = '#0a246a';
-  ctx.font = `800 ${format === 'wide' ? 34 : 46}px "Trebuchet MS", Tahoma, sans-serif`;
+  ctx.font = '800 32px "Trebuchet MS", Tahoma, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText('Unwritten Rules of the Chat', bodyX + 4, bodyY);
-
-  const principles = (data.principles || []).slice(0, 5);
-  const quoteText = (data.meta && data.meta.closingQuote) || `${fmtNum(stats.messages)} messages logged in ${year}.`;
-  const quoteAttr = (data.meta && data.meta.closingAttr) || `${chatTitle} · ${year}`;
-
-  const topY = bodyY + (format === 'wide' ? 52 : 70);
-  const footerH = format === 'wide' ? 28 : 38;
-  const availH = bodyY + bodyH - footerH - topY;
-
-  if (format === 'wide') {
-    const leftW = Math.round(bodyW * 0.6);
-    const rightX = bodyX + leftW + 18;
-    const rightW = bodyW - leftW - 18;
-
-    // 5 crisp rule rows
-    const rowH = Math.floor(availH / Math.max(1, principles.length || 1));
-    if (principles.length) {
-      principles.forEach((p, i) => {
-        const ry = topY + i * rowH;
-        drawRoundRect(ctx, bodyX, ry, leftW, rowH - 8, 5);
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
-        ctx.strokeStyle = '#9db4d2';
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-
-        ctx.fillStyle = '#c84900';
-        ctx.font = '800 18px Tahoma, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText(String(p.num || `0${i + 1}`), bodyX + 14, ry + 13);
-
-        ctx.fillStyle = '#0a246a';
-        ctx.font = '800 17px "Trebuchet MS", Tahoma, sans-serif';
-        ctx.fillText(String(p.rule || '').slice(0, 48), bodyX + 50, ry + 13);
-
-        ctx.fillStyle = '#47576e';
-        ctx.font = '400 13px Tahoma, sans-serif';
-        const dLines = wrapLines(ctx, p.detail || '', leftW - 64, 2);
-        dLines.forEach((ln, li) => ctx.fillText(ln, bodyX + 50, ry + 38 + li * 17));
-      });
-    } else {
-      drawRoundRect(ctx, bodyX, topY, leftW, availH, 6);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      ctx.fillStyle = '#4e5d75';
-      ctx.font = '700 18px Tahoma, sans-serif';
-      ctx.fillText('Metadata-only archive — add principles in data/wrapped-data.json', bodyX + 20, topY + 24);
-    }
-
-    // Right yellow XP closing receipt card
-    drawRoundRect(ctx, rightX, topY, rightW, availH - 8, 6);
-    ctx.fillStyle = '#ffffe1';
-    ctx.fill();
-    ctx.strokeStyle = '#c8b45c';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.fillStyle = '#7a5c00';
-    ctx.font = '800 13px Tahoma, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText('QUOTE OF THE YEAR', rightX + 22, topY + 22);
-
-    ctx.fillStyle = '#122038';
-    ctx.font = '800 26px "Trebuchet MS", Tahoma, sans-serif';
-    const qLines = wrapLines(ctx, `“${quoteText}”`, rightW - 44, 7);
-    qLines.forEach((ln, li) => ctx.fillText(ln, rightX + 22, topY + 58 + li * 34));
-
-    ctx.fillStyle = '#c84900';
-    ctx.font = '700 15px Tahoma, sans-serif';
-    ctx.fillText(quoteAttr, rightX + 22, topY + availH - 58);
-  } else {
-    // Portrait 4:5 layout: Principles stack on top, big yellow Quote Receipt below
-    const quoteH = 310;
-    const listH = availH - quoteH - 22;
-    const rowH = Math.floor(listH / Math.max(1, principles.length || 1));
-
-    if (principles.length) {
-      principles.forEach((p, i) => {
-        const ry = topY + i * rowH;
-        drawRoundRect(ctx, bodyX, ry, bodyW, rowH - 12, 6);
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
-        ctx.strokeStyle = '#9db4d2';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        ctx.fillStyle = '#c84900';
-        ctx.font = '800 24px Tahoma, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText(String(p.num || `0${i + 1}`), bodyX + 20, ry + 18);
-
-        ctx.fillStyle = '#0a246a';
-        ctx.font = '800 24px "Trebuchet MS", Tahoma, sans-serif';
-        ctx.fillText(String(p.rule || '').slice(0, 44), bodyX + 68, ry + 18);
-
-        ctx.fillStyle = '#47576e';
-        ctx.font = '400 17px Tahoma, sans-serif';
-        const dLines = wrapLines(ctx, p.detail || '', bodyW - 88, 2);
-        dLines.forEach((ln, li) => ctx.fillText(ln, bodyX + 68, ry + 54 + li * 23));
-      });
-    } else {
-      drawRoundRect(ctx, bodyX, topY, bodyW, listH, 6);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      ctx.fillStyle = '#4e5d75';
-      ctx.font = '700 20px Tahoma, sans-serif';
-      ctx.fillText('Metadata-only archive — add principles in data/wrapped-data.json', bodyX + 24, topY + 28);
-    }
-
-    const qY = topY + listH + 14;
-    drawRoundRect(ctx, bodyX, qY, bodyW, quoteH, 8);
-    ctx.fillStyle = '#ffffe1';
-    ctx.fill();
-    ctx.strokeStyle = '#c8b45c';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-
-    ctx.fillStyle = '#7a5c00';
-    ctx.font = '800 15px Tahoma, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText('END OF LOG — QUOTE OF THE YEAR', bodyX + 26, qY + 24);
-
-    ctx.fillStyle = '#122038';
-    ctx.font = '800 32px "Trebuchet MS", Tahoma, sans-serif';
-    const qLines = wrapLines(ctx, `“${quoteText}”`, bodyW - 52, 4);
-    qLines.forEach((ln, li) => ctx.fillText(ln, bodyX + 26, qY + 62 + li * 42));
-
-    ctx.fillStyle = '#c84900';
-    ctx.font = '700 18px Tahoma, sans-serif';
-    ctx.fillText(quoteAttr, bodyX + 26, qY + quoteH - 46);
-  }
+  ctx.fillText('Core Principles', body.x + 2, body.y + 2);
 
   ctx.fillStyle = '#4e5d75';
-  ctx.font = `700 ${format === 'wide' ? 12 : 14}px Tahoma, sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'bottom';
-  ctx.fillText(`${fmtNum(stats.messages)} msgs · ${fmtNum(stats.tapbacks)} tapbacks · ${fmtNum(stats.photos)} photos`, bodyX + 4, bodyY + bodyH);
-  ctx.textAlign = 'right';
-  ctx.fillText('github.com/chunbucket/chatwrap', bodyX + bodyW - 4, bodyY + bodyH);
-}
+  ctx.font = '700 12.5px Tahoma, sans-serif';
+  ctx.fillText(
+    `${principles.length} rules we lived in ${year} · flipping through ${totalReceipts} real chat receipts`,
+    body.x + 2,
+    body.y + 40
+  );
 
-// =========================================================================
-// 5-CHAPTER 1280x720 ANIMATED WRAPPED MOVIE RENDERER
-// =========================================================================
+  const listY = body.y + 66;
+  const listH = body.y + body.h - listY;
 
-function drawMovieFrame(ctx, t, state) {
-  const { data, stats, landGeo, cities, photoAssets, chatTitle, year, blissImg } = state;
-  const W = FILM_W;
-  const H = FILM_H;
-
-  drawBlissBackdrop(ctx, W, H, blissImg);
-
-  // Subtle top cinematic film pill
-  const ch = CHAPTERS.find(c => t >= c.start && t < c.end) || CHAPTERS[CHAPTERS.length - 1];
-  const localT = clamp01((t - ch.start) / Math.max(0.001, ch.end - ch.start));
-
-  // Soft cross-fade near chapter boundaries (keep intro visible right at t=0 so resting poster is crisp!)
-  const fadeIn = ch.id === 'intro' ? 1 : clamp01((t - ch.start) / 0.35);
-  const fadeOut = ch.id === 'outro' ? 1 : clamp01((ch.end - t) / 0.3);
-  const alpha = Math.min(fadeIn, fadeOut);
-
-  ctx.save();
-  ctx.globalAlpha = alpha;
-
-  if (ch.id === 'intro') {
-    const drop = (1 - easeOutCubic(clamp01(localT * 2.2))) * 36;
-    const winW = 860;
-    const winH = 440;
-    const wx = (W - winW) / 2;
-    const wy = (H - winH) / 2 + drop;
-    const { bodyX, bodyY, bodyW } = drawXpFrame(ctx, wx, wy, winW, winH, `${chatTitle} — ${year} Interactive Wrapped`, '127.0.0.1');
-
-    ctx.fillStyle = '#0a246a';
-    ctx.font = '800 66px "Trebuchet MS", Tahoma, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillText(chatTitle, wx + winW / 2, bodyY + 34);
-
-    ctx.fillStyle = '#c84900';
-    ctx.font = '800 28px "Trebuchet MS", Tahoma, sans-serif';
-    ctx.fillText(`${year} WRAPPED`, wx + winW / 2, bodyY + 114);
-
-    // Animated counters
-    const cntProg = easeOutCubic(clamp01((localT - 0.18) / 0.55));
-    const pills = [
-      `${fmtNum(Math.round(stats.messages * cntProg))} texts`,
-      `${fmtNum(Math.round(stats.tapbacks * cntProg))} tapbacks`,
-      `${fmtNum(Math.round(stats.photos * cntProg))} photos`,
-    ];
-    const pillY = bodyY + 188;
-    const pillW = 220;
-    const gap = 24;
-    const startX = wx + (winW - (pillW * 3 + gap * 2)) / 2;
-    pills.forEach((txt, i) => {
-      const px = startX + i * (pillW + gap);
-      drawRoundRect(ctx, px, pillY, pillW, 64, 6);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      ctx.strokeStyle = '#9db4d2';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.fillStyle = i === 1 ? '#c84900' : (i === 2 ? '#137a46' : '#0a246a');
-      ctx.font = '800 24px "Trebuchet MS", Tahoma, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(txt, px + pillW / 2, pillY + 33);
-    });
-
-    // Member badges row
-    const shown = stats.leaderboard.slice(0, 8);
-    ctx.font = '700 16px Tahoma, sans-serif';
-    const bText = stats.leaderboard.length > 8
-      ? `${stats.leaderboard.length} members in chat`
-      : shown.map(m => m.label).join('  ·  ');
-    ctx.fillStyle = '#4a5a72';
-    ctx.textAlign = 'center';
-    ctx.fillText(bText, wx + winW / 2, bodyY + 296);
-  } else if (ch.id === 'stats') {
-    const pad = 44;
-    const { bodyX, bodyY, bodyW, bodyH } = drawXpFrame(ctx, pad, pad, W - pad * 2, H - pad * 2, `${chatTitle} ${year} — 365-Day Activity & Leaderboard`, ch.label);
-
-    // Animated waveform sweep
-    const sweep = easeInOutQuad(clamp01(localT * 1.45));
-    const daily = data.daily || [];
-    const maxD = Math.max(1, ...daily.map(d => Number(d.total || 0)));
-    const wX = bodyX;
-    const wY = bodyY + 6;
-    const wW = bodyW;
-    const wH = 200;
-    drawRoundRect(ctx, wX, wY, wW, wH, 6);
+  if (!principles.length) {
+    drawRoundRect(ctx, body.x, listY, body.w, 160, 5);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.strokeStyle = '#9db4d2';
-    ctx.lineWidth = 1.5;
     ctx.stroke();
+    ctx.fillStyle = '#4e5d75';
+    ctx.font = '700 14px Tahoma, sans-serif';
+    ctx.fillText('Metadata-only archive — add principles in data/wrapped-data.json', body.x + 16, listY + 24);
+    return;
+  }
 
-    ctx.fillStyle = '#0a246a';
-    ctx.font = '700 16px Tahoma, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(`365-DAY WAVEFORM  ·  PEAK MONTH: ${stats.peakMonthName.toUpperCase()} (${fmtNum(stats.peakMonthCount)} MSGS)`, wX + 16, wY + 14);
+  const gap = 12;
+  const cardH = Math.floor((listH - gap * (principles.length - 1)) / principles.length);
 
-    const plotX = wX + 18;
-    const plotY = wY + 46;
-    const plotW = wW - 36;
-    const plotH = 122;
-    const drawnDays = Math.floor(daily.length * sweep);
-    const barStep = plotW / Math.max(1, daily.length);
-    for (let i = 0; i < drawnDays; i++) {
-      const v = Number(daily[i].total || 0);
-      if (!v) continue;
-      const bh = Math.max(2, (v / maxD) * plotH);
-      ctx.fillStyle = (v / maxD) > 0.6 ? '#c84900' : ((v / maxD) > 0.25 ? '#1d5bc4' : '#6c97d6');
-      ctx.fillRect(plotX + i * barStep, plotY + plotH - bh, Math.max(2, barStep - 0.5), bh);
-    }
-
-    // Animated leaderboard bars
-    const lbY = wY + wH + 20;
-    const lbH = bodyY + bodyH - lbY;
-    drawRoundRect(ctx, bodyX, lbY, bodyW, lbH, 6);
+  principles.forEach((p, idx) => {
+    const cy = listY + idx * (cardH + gap);
+    drawRoundRect(ctx, body.x, cy, body.w, cardH, 5);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.strokeStyle = '#9db4d2';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    const rows = stats.leaderboard.filter(r => r.count > 0).slice(0, 6);
-    const maxC = Math.max(1, rows[0]?.count || 1);
-    const barProg = easeOutCubic(clamp01((localT - 0.12) / 0.62));
-    const rh = Math.min(48, (lbH - 36) / Math.max(1, rows.length));
-    rows.forEach((r, idx) => {
-      const ry = lbY + 18 + idx * rh;
-      const midY = ry + rh / 2;
-      ctx.fillStyle = '#5c6b82';
-      ctx.font = '700 15px Tahoma, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`#${idx + 1}`, bodyX + 18, midY);
-
-      const bw = Math.min(140, Math.max(32, ctx.measureText(r.label).width + 20));
-      drawRoundRect(ctx, bodyX + 54, midY - 13, bw, 26, 4);
-      ctx.fillStyle = r.color;
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.fillText(r.label.slice(0, 14), bodyX + 54 + bw / 2, midY + 0.5);
-
-      const tx = bodyX + 54 + bw + 16;
-      const tw = bodyX + bodyW - 140 - tx;
-      drawRoundRect(ctx, tx, midY - 8, tw, 16, 3);
-      ctx.fillStyle = '#eef3fa';
-      ctx.fill();
-      drawRoundRect(ctx, tx, midY - 8, Math.max(6, (r.count / maxC) * tw * barProg), 16, 3);
-      ctx.fillStyle = r.color;
-      ctx.fill();
-
-      ctx.fillStyle = '#162238';
-      ctx.textAlign = 'right';
-      ctx.fillText(fmtNum(Math.round(r.count * barProg)), bodyX + bodyW - 20, midY);
-    });
-  } else if (ch.id === 'atlas') {
-    const pad = 44;
-    const { bodyX, bodyY, bodyW, bodyH } = drawXpFrame(ctx, pad, pad, W - pad * 2, H - pad * 2, `${chatTitle} ${year} — MapQuest Atlas & Camera Roll`, ch.label);
-    const mapW = Math.round(bodyW * 0.55);
-    const bounds = computeMapBounds(data.worldCities, mapW / Math.max(1, bodyH));
-    const proj = drawLandGeo(ctx, landGeo, bodyX, bodyY, mapW, bodyH, bounds);
-    ctx.strokeStyle = '#7f9db9';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(bodyX, bodyY, mapW, bodyH);
-
-    // Animate city pins popping in sequentially
-    const pinPts = cities.slice(0, 7).map((c, i) => {
-      const [px, py] = proj(c.lon, c.lat);
-      return { ...c, px, py, i };
-    });
-    pinPts.forEach((p, idx) => {
-      const pop = easeOutCubic(clamp01((localT - idx * 0.1) / 0.18));
-      if (pop <= 0) return;
-      if (p.px < bodyX + 12 || p.px > bodyX + mapW - 12 || p.py < bodyY + 12 || p.py > bodyY + bodyH - 12) return;
-      ctx.beginPath();
-      ctx.arc(p.px, p.py, 11 * pop, 0, Math.PI * 2);
-      ctx.fillStyle = '#c84900';
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-
-      ctx.font = '700 13px Tahoma, sans-serif';
-      const lw = ctx.measureText(p.name).width + 14;
-      const lx = Math.min(bodyX + mapW - lw - 8, Math.max(bodyX + 8, p.px - lw / 2));
-      const ly = p.py + 16 + 22 < bodyY + bodyH ? p.py + 16 : p.py - 36;
-      drawRoundRect(ctx, lx, ly, lw, 22, 4);
-      ctx.fillStyle = 'rgba(10, 36, 106, 0.9)';
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(p.name, lx + lw / 2, ly + 11);
-    });
-
-    // Right: animated Polaroid photo showcase with gentle Ken Burns zoom
-    const rightX = bodyX + mapW + 20;
-    const rightW = bodyW - mapW - 20;
-    drawRoundRect(ctx, rightX, bodyY, rightW, bodyH, 6);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.strokeStyle = '#9db4d2';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    const validPhotos = photoAssets.filter(p => p.img);
-    if (validPhotos.length) {
-      const slot = Math.min(validPhotos.length - 1, Math.floor(localT * validPhotos.length));
-      const slotLocal = (localT * validPhotos.length) - slot;
-      const cur = validPhotos[slot];
-      const kbZoom = 1.0 + 0.08 * clamp01(slotLocal);
-      drawCoverImage(ctx, cur.img, rightX + 14, bodyY + 14, rightW - 28, bodyH - 84, kbZoom, 0.35);
-
-      ctx.fillStyle = '#0a246a';
-      ctx.font = '800 20px "Trebuchet MS", Tahoma, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(String(cur.title || cur.city || `${year} Camera Roll`).slice(0, 34), rightX + 16, bodyY + bodyH - 58);
-      ctx.fillStyle = '#5c6b82';
-      ctx.font = '700 14px Tahoma, sans-serif';
-      ctx.fillText([cur.date, cur.city && cur.city !== 'Unmapped' ? cur.city : ''].filter(Boolean).join(' · '), rightX + 16, bodyY + bodyH - 31);
-    } else {
-      ctx.fillStyle = '#4e5d75';
-      ctx.font = '700 18px Tahoma, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`${fmtNum(stats.photos)} moments from ${year}`, rightX + rightW / 2, bodyY + bodyH / 2);
-    }
-  } else if (ch.id === 'aim') {
-    const pad = 44;
-    const { bodyX, bodyY, bodyW, bodyH } = drawXpFrame(ctx, pad, pad, W - pad * 2, H - pad * 2, `${chatTitle} — 2004 AIM Highlights & Core Principles`, ch.label);
-    const leftW = Math.round(bodyW * 0.54);
-    const rightX = bodyX + leftW + 18;
-    const rightW = bodyW - leftW - 18;
-
-    // Left: 2004 AIM Chatroom lines typing in
-    drawRoundRect(ctx, bodyX, bodyY, leftW, bodyH, 5);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.strokeStyle = '#7f9db9';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    const peak = (data.peakMoments || [])[0];
-    ctx.fillStyle = '#0a246a';
-    ctx.font = '800 18px "Trebuchet MS", Tahoma, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(peak ? `${peak.title} (${peak.date})` : '2004 AIM Highlights', bodyX + 16, bodyY + 14);
-
-    if (peak && Array.isArray(peak.lines)) {
-      const shownLines = peak.lines.slice(0, 8);
-      const visibleCount = Math.max(1, Math.ceil(clamp01(localT * 1.45) * shownLines.length));
-      let cy = bodyY + 52;
-      for (let i = 0; i < visibleCount; i++) {
-        const ln = shownLines[i];
-        const col = (state.colors && state.colors[ln.who]) || '#004eb8';
-        ctx.fillStyle = col;
-        ctx.font = '800 15px Tahoma, sans-serif';
-        ctx.fillText(`${ln.who}:`, bodyX + 16, cy);
-        const nameW = Math.min(120, ctx.measureText(`${ln.who}: `).width + 6);
-        ctx.fillStyle = '#162238';
-        ctx.font = '400 15px Tahoma, sans-serif';
-        const wrapped = wrapLines(ctx, `${ln.text}${ln.react ? `  [${ln.react}]` : ''}`, leftW - nameW - 34, 2);
-        wrapped.forEach((wln, wi) => ctx.fillText(wln, bodyX + 16 + nameW, cy + wi * 20));
-        cy += wrapped.length * 20 + 14;
-        if (cy > bodyY + bodyH - 28) break;
-      }
-    }
-
-    // Right: Core Principles card reveal
-    drawRoundRect(ctx, rightX, bodyY, rightW, bodyH, 5);
-    ctx.fillStyle = '#f8f6ec';
-    ctx.fill();
-    ctx.strokeStyle = '#9db4d2';
-    ctx.lineWidth = 1.6;
+    // Soft top tint header bar
+    const hBarH = 34;
+    ctx.fillStyle = '#eef4fc';
+    ctx.fillRect(body.x + 1, cy + 1, body.w - 2, hBarH);
+    ctx.strokeStyle = '#d3e0f2';
+    ctx.beginPath();
+    ctx.moveTo(body.x + 1, cy + hBarH);
+    ctx.lineTo(body.x + body.w - 1, cy + hBarH);
     ctx.stroke();
 
     ctx.fillStyle = '#c84900';
-    ctx.font = '800 15px Tahoma, sans-serif';
-    ctx.fillText('CORE PRINCIPLES', rightX + 18, bodyY + 16);
+    ctx.font = '800 16px Tahoma, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(p.num || `0${idx + 1}`), body.x + 12, cy + hBarH / 2 + 1);
 
-    const prs = (data.principles || []).slice(0, 5);
-    const visPrs = Math.max(1, Math.ceil(clamp01((localT - 0.1) * 1.5) * Math.max(1, prs.length)));
-    prs.slice(0, visPrs).forEach((p, idx) => {
-      const py = bodyY + 50 + idx * 88;
-      drawRoundRect(ctx, rightX + 14, py, rightW - 28, 76, 4);
-      ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#0a246a';
+    ctx.font = '800 17.5px "Trebuchet MS", Tahoma, sans-serif';
+    ctx.fillText(String(p.rule || '').slice(0, 42), body.x + 44, cy + hBarH / 2 + 1);
+
+    const cites = p.citations || [];
+    const ci = cites.length ? receiptStep % cites.length : 0;
+    const c = cites[ci];
+
+    // Right 1/4 counter + dots
+    ctx.fillStyle = '#3b5785';
+    ctx.font = '700 12px Tahoma, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(cites.length ? `${ci + 1} / ${cites.length}` : '0 / 0', body.x + body.w - 12, cy + hBarH / 2 + 1);
+
+    // Detail sentence
+    ctx.font = '400 13.5px Tahoma, sans-serif';
+    const dLines = wrapLines(ctx, p.detail || '', body.w - 26, 2);
+    dLines.forEach((dl, di) => {
+      drawTextWithRedactions(ctx, dl, body.x + 12, cy + hBarH + 8 + di * 17, '#394860', '400 13.5px Tahoma, sans-serif');
+    });
+
+    // Receipt box (classic XP cream/yellow highlight box!)
+    if (c) {
+      const boxY = cy + hBarH + (dLines.length > 1 ? 47 : 32);
+      const boxH = Math.max(66, cy + cardH - boxY - 10);
+      drawRoundRect(ctx, body.x + 10, boxY, body.w - 20, boxH, 4);
+      ctx.fillStyle = ci % 2 === 1 ? '#f4f8ff' : '#ffffe1';
       ctx.fill();
-      ctx.strokeStyle = '#cfdbed';
+      ctx.strokeStyle = ci % 2 === 1 ? '#b7cbe8' : '#d6c474';
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
-      ctx.fillStyle = '#0a246a';
-      ctx.font = '800 16px "Trebuchet MS", Tahoma, sans-serif';
-      ctx.fillText(`${p.num || `0${idx + 1}`}  ${String(p.rule || '').slice(0, 36)}`, rightX + 26, py + 12);
-      ctx.fillStyle = '#4e5d75';
-      ctx.font = '400 13px Tahoma, sans-serif';
-      const dl = wrapLines(ctx, p.detail || '', rightW - 52, 2);
-      dl.forEach((d, di) => ctx.fillText(d, rightX + 26, py + 36 + di * 16));
-    });
+      const whoCol = colors[c.who] || '#004eb8';
+      ctx.fillStyle = whoCol;
+      ctx.font = '800 12.5px Tahoma, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`[${c.date || year}]  ${c.who}:`, body.x + 20, boxY + 10);
+
+      if (c.badge) {
+        ctx.fillStyle = '#7a5c00';
+        ctx.font = '700 12px Tahoma, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(String(c.badge), body.x + body.w - 20, boxY + 10);
+      }
+
+      const cleanQ = String(c.quote || '').trim().replace(/^["“]+|["”]+$/g, '');
+      ctx.font = '700 14.5px "Trebuchet MS", Tahoma, sans-serif';
+      const qLines = wrapLines(ctx, `“${cleanQ}”`, body.w - 42, 2);
+      qLines.forEach((ql, qi) => {
+        drawTextWithRedactions(ctx, ql, body.x + 20, boxY + 32 + qi * 19, '#101d32', '700 14.5px "Trebuchet MS", Tahoma, sans-serif');
+      });
+    }
+  });
+}
+
+// =========================================================================
+// UNIFIED MOVIE + 3 GRAPHICS DISPATCHER
+// =========================================================================
+
+function drawMovieAt(ctx, t, state) {
+  const act = ACTS.find(a => t >= a.start && t < a.end) || ACTS[ACTS.length - 1];
+  const localT = clamp01((t - act.start) / Math.max(0.001, act.end - act.start));
+
+  if (act.id === 'map') {
+    drawPart1MapFrame(ctx, state, localT, { staticPoster: false });
+  } else if (act.id === 'aim') {
+    drawPart2AimFrame(ctx, state, localT, { staticPoster: false });
   } else {
-    // Outro closing receipt card
-    const winW = 940;
-    const winH = 440;
-    const wx = (W - winW) / 2;
-    const wy = (H - winH) / 2;
-    const { bodyX, bodyY, bodyW, bodyH } = drawXpFrame(ctx, wx, wy, winW, winH, `${chatTitle} // ${year} — End of Log`, 'chatwrap');
-
-    drawRoundRect(ctx, bodyX, bodyY + 8, bodyW, bodyH - 54, 6);
-    ctx.fillStyle = '#ffffe1';
-    ctx.fill();
-    ctx.strokeStyle = '#c8b45c';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    const quote = (data.meta && data.meta.closingQuote) || `${fmtNum(stats.messages)} messages logged in ${year}.`;
-    const attr = (data.meta && data.meta.closingAttr) || `${chatTitle} · ${year}`;
-    ctx.fillStyle = '#101c30';
-    ctx.font = '800 34px "Trebuchet MS", Tahoma, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    const ql = wrapLines(ctx, `“${quote}”`, bodyW - 76, 4);
-    const qStartY = bodyY + 56 + Math.max(0, (4 - ql.length) * 18);
-    ql.forEach((ln, i) => ctx.fillText(ln, wx + winW / 2, qStartY + i * 44));
-
-    ctx.fillStyle = '#c84900';
-    ctx.font = '800 20px Tahoma, sans-serif';
-    ctx.fillText(attr, wx + winW / 2, bodyY + bodyH - 86);
-
-    ctx.fillStyle = '#4e5d75';
-    ctx.font = '700 15px Tahoma, sans-serif';
-    ctx.fillText(
-      `${fmtNum(stats.messages)} texts · ${fmtNum(stats.tapbacks)} tapbacks · ${fmtNum(stats.photos)} photos · github.com/chunbucket/chatwrap`,
-      wx + winW / 2,
-      bodyY + bodyH - 22
-    );
+    drawPart3PrinciplesFrame(ctx, state, localT, { staticPoster: false });
   }
 
-  ctx.restore();
+  // Subtle green progress hairline at very bottom
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillRect(0, FILM_H - 4, FILM_W, 4);
+  ctx.fillStyle = '#40d85e';
+  ctx.fillRect(0, FILM_H - 4, FILM_W * clamp01(t / FILM_DURATION), 4);
+}
 
-  // Bottom progress bar on film
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-  ctx.fillRect(0, H - 5, W, 5);
-  ctx.fillStyle = '#34d058';
-  ctx.fillRect(0, H - 5, W * clamp01(t / FILM_DURATION), 5);
+function renderHiDpiCard(canvas, drawFn) {
+  canvas.width = CARD_W;
+  canvas.height = CARD_H;
+  const ctx = canvas.getContext('2d');
+  ctx.save();
+  ctx.scale(CARD_W / FILM_W, CARD_H / FILM_H);
+  drawFn(ctx);
+  ctx.restore();
+}
+
+function buildShareState({ data, landGeo, members, colors, chatTitle, year }) {
+  const daily = data.daily || [];
+  let firstActive = daily.findIndex(d => Number(d.total || 0) > 0);
+  let lastActive = daily.length - 1;
+  for (let i = daily.length - 1; i >= 0; i--) {
+    if (Number(daily[i].total || 0) > 0) { lastActive = i; break; }
+  }
+  if (firstActive < 0) firstActive = 0;
+  if (lastActive <= firstActive) lastActive = Math.max(firstActive, daily.length - 1);
+
+  // Deduplicated mapped city spots with representative photo & firstDate
+  const byCity = new Map();
+  for (const ph of data.photos || []) {
+    if (!Number.isFinite(Number(ph.lat)) || !Number.isFinite(Number(ph.lon))) continue;
+    const nm = String(ph.city || '').trim();
+    if (!nm || nm === 'Unmapped') continue;
+    const prev = byCity.get(nm);
+    if (!prev) {
+      byCity.set(nm, {
+        name: nm,
+        lat: Number(ph.lat),
+        lon: Number(ph.lon),
+        firstDate: ph.date || `${year}-01-01`,
+        photo: ph.src || '',
+        count: 1,
+      });
+    } else {
+      prev.count++;
+      if ((ph.date || '') < prev.firstDate) prev.firstDate = ph.date;
+      if (!prev.photo && ph.src) prev.photo = ph.src;
+    }
+  }
+  const citySpots = [...byCity.values()].sort((a, b) => a.firstDate.localeCompare(b.firstDate));
+
+  // Overview camera framing all cities cleanly
+  let overviewCam = { lon: -40, lat: 30, zoom: 1.35 };
+  if (citySpots.length) {
+    const lons = citySpots.map(c => c.lon);
+    const lats = citySpots.map(c => c.lat);
+    const minLon = Math.min(...lons);
+    const maxLon = Math.max(...lons);
+    const minLat = Math.min(...lats);
+    const maxLat = Math.max(...lats);
+    const spanLon = Math.max(24, (maxLon - minLon) * 1.45);
+    const spanLat = Math.max(18, (maxLat - minLat) * 1.65);
+    const zLon = 360 / spanLon;
+    const zLat = 160 / spanLat;
+    overviewCam = {
+      lon: (minLon + maxLon) / 2,
+      lat: (minLat + maxLat) / 2,
+      zoom: Math.max(1.05, Math.min(4.8, Math.min(zLon, zLat))),
+    };
+  }
+
+  // Pick up to 5 featured monthly landmarks that have real activity & quotes
+  const dateToIdx = new Map(daily.map((d, i) => [d.date, i]));
+  const featuredLandmarks = (data.landmarks || [])
+    .filter(lm => Number(lm.msgCount || 0) > 0 && (lm.quote || lm.photo))
+    .map(lm => {
+      const midDate = lm.photoDate || lm.quoteDate || lm.date || `${lm.month}-15`;
+      const idx = dateToIdx.get(midDate) ?? Math.min(daily.length - 1, Math.max(0, (Number((lm.month || '2026-01').slice(5, 7)) - 1) * 30 + 14));
+      const spot = citySpots.find(s => s.name === lm.city || s.name === lm.photoCity);
+      return { ...lm, dayIdx: idx, lat: spot?.lat ?? null, lon: spot?.lon ?? null };
+    });
+
+  // Pick diverse photos for the filmstrip (up to 18)
+  const filmstripPhotos = [];
+  const seenSrc = new Set();
+  const allP = data.photos || [];
+  const step = Math.max(1, Math.floor(allP.length / 18));
+  for (let i = 0; i < allP.length && filmstripPhotos.length < 18; i += step) {
+    if (allP[i].src && !seenSrc.has(allP[i].src)) {
+      seenSrc.add(allP[i].src);
+      filmstripPhotos.push(allP[i]);
+    }
+  }
+
+  // Collect all unique photo srcs we need to preload
+  const neededSrcs = new Set();
+  filmstripPhotos.forEach(p => { if (p.src) neededSrcs.add(p.src); });
+  citySpots.forEach(c => { if (c.photo) neededSrcs.add(c.photo); });
+  featuredLandmarks.forEach(l => { if (l.photo) neededSrcs.add(l.photo); });
+  (data.peakMoments || []).forEach(pk => { if (pk.photo) neededSrcs.add(pk.photo); });
+
+  return {
+    data,
+    landGeo,
+    members,
+    colors,
+    chatTitle,
+    year,
+    activeDaySpan: { start: firstActive, end: lastActive },
+    citySpots,
+    overviewCam,
+    featuredLandmarks,
+    filmstripPhotos,
+    neededSrcs: [...neededSrcs],
+    imgBySrc: new Map(),
+    blissImg: null,
+    aimIconImg: null,
+    xpFlagImg: null,
+  };
 }
 
 // =========================================================================
@@ -1270,8 +1414,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
   const filmDownloadLink = document.getElementById('share-film-download');
   const filmModeToggle = document.getElementById('share-film-mode');
   const filmStatusEl = document.getElementById('share-film-status');
-  const chapterBtns = [...document.querySelectorAll('#share-chapters [data-chap]')];
-  const fmtBtns = [...document.querySelectorAll('#share-fmt-toggle [data-fmt]')];
+  const actBtns = [...document.querySelectorAll('#share-chapters [data-chap]')];
 
   const cardCanvases = [
     document.getElementById('share-card-1'),
@@ -1279,33 +1422,17 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
     document.getElementById('share-card-3'),
   ];
   const cardMeta = [
-    { key: 'receipt', title: '01 · Year Receipt', render: renderGraphicStats },
-    { key: 'atlas', title: '02 · Atlas & Camera Roll', render: renderGraphicAtlas },
-    { key: 'manifesto', title: '03 · Unwritten Rules', render: renderGraphicManifesto },
+    { key: 'map-stats', title: '01 · Map & Stats', draw: (ctx) => drawPart1MapFrame(ctx, state, 1.0, { staticPoster: true }) },
+    { key: 'aim-highlight', title: '02 · 2004 AIM Log', draw: (ctx) => drawPart2AimFrame(ctx, state, 0.0, { staticPoster: true }) },
+    { key: 'core-principles', title: '03 · Core Principles', draw: (ctx) => drawPart3PrinciplesFrame(ctx, state, 0.0, { staticPoster: true }) },
   ];
 
-  const stats = computeStats(data, members, colors);
-  const cities = summarizeCities(data.worldCities);
-  const rawPhotoPicks = pickHighlightPhotos(data, 6);
+  const state = buildShareState({ data, landGeo, members, colors, chatTitle, year });
   const slug = slugify(`${chatTitle}-${year}`);
 
-  const state = {
-    data,
-    landGeo,
-    members,
-    colors,
-    stats,
-    cities,
-    chatTitle,
-    year,
-    blissImg: null,
-    photoAssets: rawPhotoPicks.map(p => ({ ...p, img: null })),
-  };
-
-  let cardFormat = 'portrait'; // 'portrait' | 'wide'
   let playing = false;
   let recording = false;
-  let currentTime = 3.6; // crisp settled title-card poster frame (100% counters) before pressing Play
+  let currentTime = 16.5; // dynamic late-year resting poster frame with populated map, filmstrip & chart
   let lastFrameMs = 0;
   let rafId = 0;
   let useLocalMp4 = false;
@@ -1320,20 +1447,18 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
   function renderAllCards() {
     cardCanvases.forEach((cv, i) => {
       if (!cv) return;
-      const ctx = cv.getContext('2d');
-      cardMeta[i].render(cv, ctx, state, cardFormat);
-      cv.closest('.share-card')?.classList.toggle('is-wide', cardFormat === 'wide');
+      renderHiDpiCard(cv, cardMeta[i].draw);
     });
   }
 
   function renderCurrentMovieFrame() {
     if (!fctx) return;
-    drawMovieFrame(fctx, currentTime, state);
+    drawMovieAt(fctx, currentTime, state);
     if (filmScrub) filmScrub.value = String(Math.round((currentTime / FILM_DURATION) * 1000));
     if (filmTimeEl) filmTimeEl.textContent = `${fmtClock(currentTime)} / ${fmtClock(FILM_DURATION)}`;
-    const ch = CHAPTERS.find(c => currentTime >= c.start && currentTime < c.end) || CHAPTERS[CHAPTERS.length - 1];
-    if (filmChapEl) filmChapEl.textContent = ch.label;
-    chapterBtns.forEach(b => b.classList.toggle('on', b.dataset.chap === ch.id));
+    const act = ACTS.find(a => currentTime >= a.start && currentTime < a.end) || ACTS[ACTS.length - 1];
+    if (filmChapEl) filmChapEl.textContent = act.label;
+    actBtns.forEach(b => b.classList.toggle('on', b.dataset.chap === act.id));
   }
 
   function syncPlayBtn() {
@@ -1344,7 +1469,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
   function stepMovie(now) {
     if (!playing) return;
     if (!lastFrameMs) lastFrameMs = now;
-    const dt = Math.min(0.1, (now - lastFrameMs) / 1000);
+    const dt = Math.min(0.08, (now - lastFrameMs) / 1000);
     lastFrameMs = now;
     currentTime += dt;
     if (currentTime >= FILM_DURATION) {
@@ -1381,6 +1506,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
   function applyFilmMode(useMp4) {
     useLocalMp4 = Boolean(useMp4 && localFilmUrl);
     const canvasCtrls = document.getElementById('share-canvas-ctrls');
+    const chaptersBar = document.getElementById('share-chapters');
     if (filmCanvas) filmCanvas.hidden = useLocalMp4;
     if (filmVideo) {
       filmVideo.hidden = !useLocalMp4;
@@ -1391,6 +1517,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
       }
     }
     if (canvasCtrls) canvasCtrls.hidden = useLocalMp4;
+    if (chaptersBar) chaptersBar.hidden = useLocalMp4;
     if (filmDownloadLink) {
       filmDownloadLink.hidden = !useLocalMp4;
       if (useLocalMp4) {
@@ -1401,16 +1528,15 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
     if (filmExportBtn) filmExportBtn.hidden = useLocalMp4;
     if (filmModeToggle) {
       filmModeToggle.hidden = !localFilmUrl;
-      filmModeToggle.textContent = useLocalMp4 ? 'Switch to Live Reel' : 'Play Rendered MP4';
+      filmModeToggle.textContent = useLocalMp4 ? 'Live 9:16 Reel' : 'Rendered MP4';
     }
     syncPlayBtn();
     if (!useLocalMp4) renderCurrentMovieFrame();
   }
 
-  // Export live 1280x720 Canvas movie locally via MediaRecorder
   async function exportCanvasMovie() {
     if (recording || !filmCanvas || typeof MediaRecorder === 'undefined' || !filmCanvas.captureStream) {
-      if (filmStatusEl) filmStatusEl.textContent = 'Browser video recording unavailable here — use PNG graphics or render MP4 locally.';
+      if (filmStatusEl) filmStatusEl.textContent = 'Browser video export unavailable here — download PNGs or render MP4 locally.';
       return;
     }
     recording = true;
@@ -1430,7 +1556,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
     const ext = mime.includes('mp4') ? 'mp4' : 'webm';
     const stream = filmCanvas.captureStream(30);
     const chunks = [];
-    const rec = mime ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4_500_000 }) : new MediaRecorder(stream);
+    const rec = mime ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5_000_000 }) : new MediaRecorder(stream);
     rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
 
     const donePromise = new Promise((resolve) => {
@@ -1439,7 +1565,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${slug}-wrapped.${ext}`;
+        a.download = `${slug}-9x16-wrapped.${ext}`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -1462,7 +1588,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
       lastFrameMs = now;
       currentTime += dt;
       renderCurrentMovieFrame();
-      if (filmStatusEl) filmStatusEl.textContent = `Recording local video (${fmtClock(currentTime)} / ${fmtClock(FILM_DURATION)})...`;
+      if (filmStatusEl) filmStatusEl.textContent = `Recording 9:16 movie (${fmtClock(currentTime)} / ${fmtClock(FILM_DURATION)})...`;
       if (currentTime >= FILM_DURATION) {
         currentTime = FILM_DURATION;
         renderCurrentMovieFrame();
@@ -1480,32 +1606,14 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
       filmExportBtn.disabled = false;
       filmExportBtn.textContent = 'Export Video';
     }
-    if (filmStatusEl) filmStatusEl.textContent = `Saved ${slug}-wrapped.${ext} locally.`;
+    if (filmStatusEl) filmStatusEl.textContent = `Saved ${slug}-9x16-wrapped.${ext} locally.`;
   }
 
-  // Controls wiring
-  const isPosterRest = () => !playing && Math.abs(currentTime - 3.6) < 0.05;
-  if (filmPlayBtn) {
-    filmPlayBtn.addEventListener('click', () => (playing ? pauseMovie() : startMovie(isPosterRest())));
-  }
-  if (filmOverlay) {
-    filmOverlay.addEventListener('click', () => startMovie(isPosterRest()));
-  }
-  if (filmCanvas) {
-    filmCanvas.addEventListener('click', () => (playing ? pauseMovie() : startMovie(isPosterRest())));
-  }
-  if (filmReplayBtn) {
-    filmReplayBtn.addEventListener('click', () => startMovie(true));
-  }
-  chapterBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      if (recording || useLocalMp4) return;
-      const target = CHAPTERS.find(c => c.id === btn.dataset.chap);
-      if (!target) return;
-      currentTime = target.start + 0.8;
-      renderCurrentMovieFrame();
-    });
-  });
+  const isPosterRest = () => !playing && Math.abs(currentTime - 16.5) < 0.05;
+  if (filmPlayBtn) filmPlayBtn.addEventListener('click', () => (playing ? pauseMovie() : startMovie(isPosterRest())));
+  if (filmOverlay) filmOverlay.addEventListener('click', () => startMovie(isPosterRest()));
+  if (filmCanvas) filmCanvas.addEventListener('click', () => (playing ? pauseMovie() : startMovie(isPosterRest())));
+  if (filmReplayBtn) filmReplayBtn.addEventListener('click', () => startMovie(true));
   if (filmScrub) {
     filmScrub.addEventListener('input', () => {
       if (recording) return;
@@ -1514,47 +1622,38 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
       renderCurrentMovieFrame();
     });
   }
-  if (filmExportBtn) {
-    filmExportBtn.addEventListener('click', () => { void exportCanvasMovie(); });
-  }
-  if (filmModeToggle) {
-    filmModeToggle.addEventListener('click', () => applyFilmMode(!useLocalMp4));
-  }
+  if (filmExportBtn) filmExportBtn.addEventListener('click', () => { void exportCanvasMovie(); });
+  if (filmModeToggle) filmModeToggle.addEventListener('click', () => applyFilmMode(!useLocalMp4));
 
-  fmtBtns.forEach(btn => {
+  actBtns.forEach(btn => {
     btn.addEventListener('click', () => {
-      cardFormat = btn.dataset.fmt === 'wide' ? 'wide' : 'portrait';
-      fmtBtns.forEach(b => {
-        const on = b === btn;
-        b.classList.toggle('on', on);
-        b.setAttribute('aria-pressed', String(on));
-      });
-      renderAllCards();
+      if (recording || useLocalMp4) return;
+      const target = ACTS.find(a => a.id === btn.dataset.chap);
+      if (!target) return;
+      currentTime = target.start + (target.id === 'map' ? 10 : 1.5);
+      renderCurrentMovieFrame();
     });
   });
 
-  // Download PNG, Copy PNG, & Lightbox expand for each of the 3 graphics
+  // Download 1080x1920 PNG, Copy PNG, & Lightbox expand for all 3 graphics
   rootEl.querySelectorAll('.share-card').forEach((cardEl, idx) => {
     const cv = cardCanvases[idx];
     const meta = cardMeta[idx];
     if (!cv || !meta) return;
-
     const dlBtn = cardEl.querySelector('[data-share-act="download"]');
     const cpBtn = cardEl.querySelector('[data-share-act="copy"]');
     const stageEl = cardEl.querySelector('.share-card-stage');
 
     if (dlBtn) {
       dlBtn.addEventListener('click', () => {
-        const url = cv.toDataURL('image/png');
         const a = document.createElement('a');
-        a.href = url;
-        a.download = `${slug}-${meta.key}-${cardFormat}.png`;
+        a.href = cv.toDataURL('image/png');
+        a.download = `${slug}-${meta.key}-9x16.png`;
         document.body.appendChild(a);
         a.click();
         a.remove();
       });
     }
-
     if (cpBtn) {
       cpBtn.addEventListener('click', async () => {
         try {
@@ -1567,11 +1666,9 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
             return;
           }
         } catch {}
-        // Graceful fallback: download PNG if clipboard image write is unavailable
         dlBtn?.click();
       });
     }
-
     if (stageEl && typeof openViewer === 'function') {
       const openFull = () => {
         openViewer({
@@ -1579,7 +1676,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
           date: String(year),
           city: meta.title,
           who: members[0]?.id || '',
-          caption: `${chatTitle} ${year} — ${meta.title} (${cardFormat === 'wide' ? '1280×720' : '1080×1350'} PNG)`,
+          caption: `${chatTitle} ${year} — ${meta.title} (1080×1920 PNG)`,
         });
       };
       stageEl.addEventListener('click', openFull);
@@ -1592,21 +1689,26 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
     }
   });
 
-  // Initial synchronous render with vector fallback, then sharpen once Bliss + photos load
+  // Render immediately, then crisp up once Bliss, XP icons, and photos load
   renderAllCards();
   renderCurrentMovieFrame();
 
   Promise.all([
     loadImgAsync('assets/xp-bliss.jpg'),
-    ...state.photoAssets.map(p => loadImgAsync(p.src)),
-  ]).then(([bliss, ...imgs]) => {
+    loadImgAsync('assets/aim-runner.svg'),
+    loadImgAsync('assets/xp-flag.svg'),
+    ...state.neededSrcs.map(src => loadImgAsync(src).then(img => [src, img])),
+  ]).then(([bliss, aimIcon, xpFlag, ...photoPairs]) => {
     state.blissImg = bliss;
-    imgs.forEach((im, i) => { state.photoAssets[i].img = im; });
+    state.aimIconImg = aimIcon;
+    state.xpFlagImg = xpFlag;
+    for (const [src, img] of photoPairs) {
+      if (img) state.imgBySrc.set(src, img);
+    }
     renderAllCards();
     renderCurrentMovieFrame();
   });
 
-  // Check if a pre-rendered local MP4 film is available (e.g. media/wrapped-film.mp4 or scratch/wrapped-film.mp4)
   const metaFilm = data.meta && data.meta.filmUrl ? String(data.meta.filmUrl) : '';
   if (metaFilm) {
     localFilmUrl = metaFilm;
