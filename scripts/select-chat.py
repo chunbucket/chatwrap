@@ -55,7 +55,17 @@ def launch_browser(url: str) -> bool:
         return False
 
 
+def year_apple_ns_bounds(year: int):
+    """Return local-time (start_ns, end_ns) bounds in Apple CoreData epoch nanoseconds."""
+    start_dt = datetime.datetime(year, 1, 1, 0, 0, 0).astimezone()
+    end_dt = datetime.datetime(year + 1, 1, 1, 0, 0, 0).astimezone()
+    start_ns = int((start_dt.timestamp() - 978307200) * 1_000_000_000)
+    end_ns = int((end_dt.timestamp() - 978307200) * 1_000_000_000)
+    return start_ns, end_ns
+
+
 def query_chats(db_path: str, year: int, limit: int):
+    start_ns, end_ns = year_apple_ns_bounds(year)
     uri = f"file:{urllib.parse.quote(db_path, safe='/')}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
     try:
@@ -64,40 +74,68 @@ def query_chats(db_path: str, year: int, limit: int):
             """
             SELECT
                 c.ROWID AS chat_id,
-                CASE
-                    WHEN NULLIF(TRIM(c.display_name), '') IS NOT NULL THEN TRIM(c.display_name)
-                    WHEN (COUNT(DISTINCT chj.handle_id) + 1) <= 2 THEN '(Direct message)'
-                    ELSE '(Unnamed group · ' || (COUNT(DISTINCT chj.handle_id) + 1) || ' members)'
-                END AS name,
-                COUNT(DISTINCT chj.handle_id) + 1 AS member_count,
-                COUNT(DISTINCT cmj.message_id) AS total_msgs,
-                SUM(CASE WHEN strftime('%Y', datetime(m.date/1000000000 + 978307200, 'unixepoch', 'localtime')) = ? THEN 1 ELSE 0 END) AS year_msgs,
+                c.display_name,
+                (SELECT COUNT(DISTINCT chj.handle_id) + 1 FROM chat_handle_join chj WHERE chj.chat_id = c.ROWID) AS member_count,
+                COUNT(cmj.message_id) AS total_msgs,
+                SUM(CASE WHEN m.date >= ? AND m.date < ? THEN 1 ELSE 0 END) AS year_msgs,
                 MIN(date(m.date/1000000000 + 978307200, 'unixepoch', 'localtime')) AS first_day,
                 MAX(date(m.date/1000000000 + 978307200, 'unixepoch', 'localtime')) AS last_day
             FROM chat c
             JOIN chat_message_join cmj ON c.ROWID = cmj.chat_id
             JOIN message m ON m.ROWID = cmj.message_id
-            LEFT JOIN chat_handle_join chj ON c.ROWID = chj.chat_id
             GROUP BY c.ROWID
             HAVING member_count >= 2 AND year_msgs > 0
             ORDER BY year_msgs DESC, total_msgs DESC
             LIMIT ?
             """,
-            (str(year), limit),
+            (start_ns, end_ns, limit),
         )
         rows = cur.fetchall()
-        return [
-            {
-                "chat_id": int(r[0]),
-                "name": str(r[1]),
-                "members": int(r[2]),
-                "total_msgs": int(r[3]),
-                "year_msgs": int(r[4]),
-                "first_day": str(r[5] or "?"),
-                "last_day": str(r[6] or "?"),
-            }
-            for r in rows
-        ]
+        out = []
+        for r in rows:
+            cid, disp, mem_cnt, tot, ymsgs, fday, lday = r
+            mem_cnt = int(mem_cnt or 1)
+            clean_disp = (disp or "").strip()
+            if clean_disp:
+                name = clean_disp
+            elif mem_cnt <= 2:
+                name = "(Direct message)"
+            else:
+                name = f"(Unnamed group · {mem_cnt} members)"
+            out.append(
+                {
+                    "chat_id": int(cid),
+                    "name": name,
+                    "members": mem_cnt,
+                    "total_msgs": int(tot or 0),
+                    "year_msgs": int(ymsgs or 0),
+                    "first_day": str(fday or "?"),
+                    "last_day": str(lday or "?"),
+                }
+            )
+        return out
+    finally:
+        conn.close()
+
+
+def verify_chat_exists(db_path: str, chat_id: int, year: int) -> bool:
+    """Fast indexed check (<1 ms) that chat_id exists with at least 1 message in `year`."""
+    start_ns, end_ns = year_apple_ns_bounds(year)
+    uri = f"file:{urllib.parse.quote(db_path, safe='/')}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        cur = conn.cursor()
+        row = cur.execute(
+            """
+            SELECT 1
+            FROM chat_message_join cmj
+            JOIN message m ON m.ROWID = cmj.message_id
+            WHERE cmj.chat_id = ? AND m.date >= ? AND m.date < ?
+            LIMIT 1
+            """,
+            (int(chat_id), start_ns, end_ns),
+        ).fetchone()
+        return row is not None
     finally:
         conn.close()
 
@@ -428,6 +466,11 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
     consentChk.addEventListener('change', syncMode);
     anonChk.addEventListener('change', syncAnon);
     filterInput.addEventListener('input', syncFilter);
+    document.getElementById('select-form').addEventListener('submit', (e) => {{
+      if (e.submitter && e.submitter.getAttribute('formaction') === '/cancel') return;
+      buildBtn.textContent = 'Launching...';
+      buildBtn.style.opacity = '0.82';
+    }});
     syncAnon();
     syncMode();
   </script>
@@ -528,6 +571,7 @@ def main(argv=None):
     result = {"status": "timeout"}
     done_event = threading.Event()
     expected_hosts = set()
+    valid_ids_by_year = {}
 
     class ChooserHandler(BaseHTTPRequestHandler):
         def log_message(self, format, *log_args):
@@ -577,6 +621,7 @@ def main(argv=None):
             except sqlite3.Error:
                 self.send_html(500, render_done_page("Database Error", "Could not read local Messages database. Check macOS Full Disk Access."))
                 return
+            valid_ids_by_year[yr] = {c["chat_id"] for c in chats}
             self.send_html(200, render_page(chats, yr, token, state_label))
 
         def do_POST(self):
@@ -630,13 +675,17 @@ def main(argv=None):
             raw_deny = (form.get("denylist") or [""])[0]
             deny_lines = [part.strip() for part in re.split(r"[,\r\n]+", raw_deny) if part.strip()]
 
-            try:
-                valid_ids = {c["chat_id"] for c in query_chats(args.db, yr, max(args.limit, 500))}
-            except sqlite3.Error:
-                self.send_html(500, render_done_page("Database Error", "Could not verify selection against local Messages database."))
-                return
+            cached_ids = valid_ids_by_year.get(yr)
+            if cached_ids is not None and chat_id in cached_ids:
+                is_valid = True
+            else:
+                try:
+                    is_valid = verify_chat_exists(args.db, chat_id, yr)
+                except sqlite3.Error:
+                    self.send_html(500, render_done_page("Database Error", "Could not verify selection against local Messages database."))
+                    return
 
-            if chat_id not in valid_ids:
+            if not is_valid:
                 self.send_html(400, render_done_page("Invalid Selection", "Selected chat was not found for that year."))
                 return
 
