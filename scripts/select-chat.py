@@ -101,14 +101,22 @@ def load_local_contact_names(contacts_dir: str = "") -> dict:
     emails = {}
     db_files = []
     if contacts_dir:
-        base = pathlib.Path(os.path.expanduser(contacts_dir))
-        if base.is_file():
-            db_files = [str(base)]
-        elif base.is_dir():
-            db_files = sorted(glob.glob(str(base / "**" / "AddressBook-v22.abcddb"), recursive=True))
-            direct = base / "AddressBook-v22.abcddb"
-            if direct.is_file() and str(direct) not in db_files:
-                db_files.insert(0, str(direct))
+        try:
+            base = pathlib.Path(os.path.expanduser(contacts_dir))
+            if base.is_file():
+                db_files = [str(base)]
+            elif base.is_dir():
+                cands = []
+                direct = base / "AddressBook-v22.abcddb"
+                if direct.is_file():
+                    cands.append(str(direct))
+                cands.extend(sorted(glob.glob(str(base / "Sources" / "*" / "AddressBook-v22.abcddb"))))
+                if not cands:
+                    cands.extend(sorted(glob.glob(str(base / "*" / "AddressBook-v22.abcddb"))))
+                seen_db = set()
+                db_files = [p for p in cands if not (p in seen_db or seen_db.add(p))]
+        except OSError:
+            db_files = []
 
     for db_file in db_files:
         try:
@@ -204,21 +212,36 @@ def query_chats(db_path: str, year: int, limit: int, contact_book=None):
         ident_expr = "c.chat_identifier" if "chat_identifier" in chat_cols else "NULL"
         cur.execute(
             f"""
+            WITH active_chats AS (
+                SELECT cmj.chat_id, COUNT(cmj.message_id) AS year_msgs
+                FROM chat_message_join cmj
+                JOIN message m ON m.ROWID = cmj.message_id
+                WHERE m.date >= ? AND m.date < ?
+                GROUP BY cmj.chat_id
+            ),
+            handle_counts AS (
+                SELECT chj.chat_id, COUNT(DISTINCT chj.handle_id) + 1 AS member_count
+                FROM chat_handle_join chj
+                JOIN active_chats ac ON ac.chat_id = chj.chat_id
+                GROUP BY chj.chat_id
+            )
             SELECT
                 c.ROWID AS chat_id,
                 c.display_name,
                 {ident_expr} AS chat_identifier,
-                (SELECT COUNT(DISTINCT chj.handle_id) + 1 FROM chat_handle_join chj WHERE chj.chat_id = c.ROWID) AS member_count,
+                COALESCE(hc.member_count, 1) AS member_count,
                 COUNT(cmj.message_id) AS total_msgs,
-                SUM(CASE WHEN m.date >= ? AND m.date < ? THEN 1 ELSE 0 END) AS year_msgs,
-                MIN(date(m.date/1000000000 + 978307200, 'unixepoch', 'localtime')) AS first_day,
-                MAX(date(m.date/1000000000 + 978307200, 'unixepoch', 'localtime')) AS last_day
-            FROM chat c
-            JOIN chat_message_join cmj ON c.ROWID = cmj.chat_id
+                ac.year_msgs AS year_msgs,
+                date(MIN(m.date)/1000000000 + 978307200, 'unixepoch', 'localtime') AS first_day,
+                date(MAX(m.date)/1000000000 + 978307200, 'unixepoch', 'localtime') AS last_day
+            FROM active_chats ac
+            JOIN chat c ON c.ROWID = ac.chat_id
+            LEFT JOIN handle_counts hc ON hc.chat_id = ac.chat_id
+            JOIN chat_message_join cmj ON cmj.chat_id = ac.chat_id
             JOIN message m ON m.ROWID = cmj.message_id
+            WHERE COALESCE(hc.member_count, 1) >= 2
             GROUP BY c.ROWID
-            HAVING member_count >= 2 AND year_msgs > 0
-            ORDER BY year_msgs DESC, total_msgs DESC
+            ORDER BY ac.year_msgs DESC, total_msgs DESC
             LIMIT ?
             """,
             (start_ns, end_ns, limit),
@@ -413,7 +436,7 @@ def write_selection(
     return payload
 
 
-def render_page(chats, year: int, token: str, state_label: str, back_url: str = "") -> bytes:
+def render_page(chats, year: int, token: str, state_label: str, back_url: str = "", base_path: str = "") -> bytes:
     dm_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3CradialGradient id='bh' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23e3f8ff'/%3E%3Cstop offset='45%25' stop-color='%2369ccf8'/%3E%3Cstop offset='100%25' stop-color='%231976c8'/%3E%3C/radialGradient%3E%3ClinearGradient id='bb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23b7eeff'/%3E%3Cstop offset='40%25' stop-color='%2348b3f2'/%3E%3Cstop offset='100%25' stop-color='%231160ad'/%3E%3C/linearGradient%3E%3CradialGradient id='gh' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ebffdc'/%3E%3Cstop offset='45%25' stop-color='%236de052'/%3E%3Cstop offset='100%25' stop-color='%231f8c1d'/%3E%3C/radialGradient%3E%3ClinearGradient id='gb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c8fba9'/%3E%3Cstop offset='40%25' stop-color='%2349c938'/%3E%3Cstop offset='100%25' stop-color='%23187816'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M12 24.5c0-5 3.1-8.5 7.4-8.5s7.4 3.5 7.4 8.5c0 1.3-1.2 2-3.2 2h-8.4c-2 0-3.2-.7-3.2-2z' fill='url(%23bb)' stroke='%2308326b' stroke-width='1.6'/%3E%3Ccircle cx='19.4' cy='10.2' r='4.9' fill='url(%23bh)' stroke='%2308326b' stroke-width='1.6'/%3E%3Cpath d='M4.2 26.8c0-5.4 3.4-9.3 8.2-9.3s8.2 3.9 8.2 9.3c0 1.4-1.3 2.2-3.5 2.2H7.7c-2.2 0-3.5-.8-3.5-2.2z' fill='url(%23gb)' stroke='%230c4710' stroke-width='1.7'/%3E%3Ccircle cx='12.4' cy='11.6' r='5.4' fill='url(%23gh)' stroke='%230c4710' stroke-width='1.7'/%3E%3C/svg%3E"
     grp_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='o' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ffd08a'/%3E%3Cstop offset='100%25' stop-color='%23d45500'/%3E%3C/linearGradient%3E%3ClinearGradient id='c' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c4f3ff'/%3E%3Cstop offset='100%25' stop-color='%231479cc'/%3E%3C/linearGradient%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c9fdaa'/%3E%3Cstop offset='100%25' stop-color='%231b8519'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M2.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5H4.4c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='11.8' r='4' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Cpath d='M18.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5h-7.2c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Ccircle cx='24' cy='11.8' r='4' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Cpath d='M8.8 27.2c0-4.9 3.1-8.5 7.2-8.5s7.2 3.6 7.2 8.5c0 1.2-1 1.9-2.8 1.9h-8.8c-1.8 0-2.8-.7-2.8-1.9z' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3Ccircle cx='16' cy='12.5' r='4.8' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3C/svg%3E"
     chat_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='yb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23fff8b8'/%3E%3Cstop offset='50%25' stop-color='%23ffd23f'/%3E%3Cstop offset='100%25' stop-color='%23e59a00'/%3E%3C/linearGradient%3E%3ClinearGradient id='wb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='65%25' stop-color='%23e6f1ff'/%3E%3Cstop offset='100%25' stop-color='%23bdd6f5'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M12.5 5.2h12.8c2.2 0 3.9 1.6 3.9 3.7v7.6c0 2.1-1.7 3.7-3.9 3.7h-1.6l1.8 3.9-5.3-3.9h-7.7c-2.2 0-3.9-1.6-3.9-3.7V8.9c0-2.1 1.7-3.7 3.9-3.7z' fill='url(%23yb)' stroke='%236e4200' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M6.4 10.6h13.4c2.2 0 4 1.6 4 3.7v7.6c0 2.1-1.8 3.7-4 3.7h-8.1L6 29.5l1.9-3.9H6.4c-2.2 0-4-1.6-4-3.7v-7.6c0-2.1 1.8-3.7 4-3.7z' fill='url(%23wb)' stroke='%23093275' stroke-width='1.7' stroke-linejoin='round'/%3E%3Ccircle cx='8.8' cy='18.1' r='1.6' fill='%230054e3'/%3E%3Ccircle cx='13.2' cy='18.1' r='1.6' fill='%230054e3'/%3E%3Ccircle cx='17.6' cy='18.1' r='1.6' fill='%230054e3'/%3E%3C/svg%3E"
@@ -449,6 +472,11 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
         if back_url
         else ""
     )
+    norm_base = base_path.rstrip("/") if base_path else ""
+    year_action = norm_base or "/"
+    select_action = f"{norm_base}/select"
+    cancel_action = f"{norm_base}/cancel"
+    year_token_input = "" if norm_base else f'<input type="hidden" name="token" value="{html.escape(token)}">'
 
     doc = f"""<!doctype html>
 <html lang="en">
@@ -558,14 +586,14 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
       <div class="note">
         <strong>Private local chooser:</strong> Chat names, counts, dates, and this session token stay in this local browser tab and are <strong>never</strong> printed to stdout or sent to your coding agent. Saving writes only into gitignored <code>{html.escape(state_label)}</code>.
       </div>
-      <form class="yearbar" method="get" action="/">
-        <input type="hidden" name="token" value="{html.escape(token)}">
+      <form class="yearbar" method="get" action="{html.escape(year_action)}">
+        {year_token_input}
         <label for="year-input"><strong>Calendar year:</strong></label>
         <input id="year-input" type="number" name="year" value="{year}" min="2008" max="2100" required>
         <button type="submit">Load Year</button>
         <input id="chat-filter" class="filter-input" type="search" placeholder="Filter chats by name..." aria-label="Filter chats by name">
       </form>
-      <form method="post" action="/select" id="select-form">
+      <form method="post" action="{html.escape(select_action)}" id="select-form">
         <input type="hidden" name="token" value="{html.escape(token)}">
         <input type="hidden" name="year" value="{year}">
         <div class="list" id="chat-list" role="radiogroup" aria-label="Local chats">
@@ -621,7 +649,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
 
         <div class="actions">
           {back_link_html}
-          <button type="submit" formaction="/cancel" formnovalidate>Cancel</button>
+          <button type="submit" formaction="{html.escape(cancel_action)}" formnovalidate>Cancel</button>
           <button type="submit" class="primary" id="build-btn"{submit_attr}>Build chatwrap →</button>
         </div>
       </form>
@@ -677,9 +705,12 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     anonChk.addEventListener('change', syncAnon);
     filterInput.addEventListener('input', syncFilter);
     document.getElementById('select-form').addEventListener('submit', (e) => {{
-      if (e.submitter && e.submitter.getAttribute('formaction') === '/cancel') return;
+      if (e.submitter && (e.submitter.getAttribute('formaction') || '').endsWith('/cancel')) return;
       buildBtn.textContent = 'Launching...';
       buildBtn.style.opacity = '0.82';
+    }});
+    window.addEventListener('pageshow', (e) => {{
+      if (e.persisted) window.location.reload();
     }});
     syncAnon();
     syncMode();
@@ -690,7 +721,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     return doc.encode("utf-8")
 
 
-def render_done_page(title: str, detail: str, redirect_url: str = "") -> bytes:
+def render_done_page(title: str, detail: str, redirect_url: str = "", back_url: str = "") -> bytes:
     redir_meta = f'<meta http-equiv="refresh" content="0;url={html.escape(redirect_url)}">' if redirect_url else ""
     redir_js = f'<script>window.location.replace({json.dumps(redirect_url)});</script>' if redirect_url else ""
     progress_html = (
@@ -698,6 +729,11 @@ def render_done_page(title: str, detail: str, redirect_url: str = "") -> bytes:
         <div class="bar-well"><div class="bar-fill"></div></div>
         """
         if redirect_url
+        else ""
+    )
+    back_html = (
+        f'<div style="margin-top:14px;"><a class="xp-link" href="{html.escape(back_url)}">← Back to chatwrap</a></div>'
+        if (back_url and not redirect_url)
         else ""
     )
     doc = f"""<!doctype html>
@@ -730,6 +766,11 @@ def render_done_page(title: str, detail: str, redirect_url: str = "") -> bytes:
       height: 100%; width: 35%;
       background: repeating-linear-gradient(90deg, #34d058 0px, #22b14c 8px, #8ef2a2 8px, #fff 10px);
     }}
+    .xp-link {{
+      display: inline-block; font: inherit; font-weight: 600; padding: 6px 12px; text-decoration: none;
+      background: linear-gradient(180deg, #fff 0%, #e4e0d0 100%);
+      border: 1px solid #003c74; border-radius: 3px; color: #162238;
+    }}
   </style>
 </head>
 <body>
@@ -739,6 +780,7 @@ def render_done_page(title: str, detail: str, redirect_url: str = "") -> bytes:
       <h1>{html.escape(title)}</h1>
       <p>{html.escape(detail)}</p>
       {progress_html}
+      {back_html}
     </div>
   </main>
   {redir_js}
@@ -783,11 +825,36 @@ def main(argv=None):
         default="",
         help="Optional local 0600 file path to write the chooser URL for serve.mjs same-tab redirect.",
     )
+    parser.add_argument(
+        "--base-path",
+        default="",
+        help="Optional URL base path prefix (e.g. /picker) when reverse-proxied by serve.mjs on the same origin.",
+    )
     args = parser.parse_args(argv)
 
-    if not os.path.exists(args.db):
+    try:
+        db_exists = os.path.exists(args.db)
+    except OSError:
+        print(json.dumps({"status": "error", "reason": "chat_db_permission_denied"}), flush=True)
+        sys.exit(1)
+    if not db_exists:
         print(json.dumps({"status": "error", "reason": "chat_db_not_found"}), flush=True)
         sys.exit(1)
+
+    try:
+        probe_uri = f"file:{urllib.parse.quote(os.path.abspath(args.db), safe='/')}?mode=ro"
+        probe_conn = sqlite3.connect(probe_uri, uri=True)
+        probe_conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        probe_conn.close()
+    except sqlite3.Error:
+        print(json.dumps({"status": "error", "reason": "chat_db_unreadable"}), flush=True)
+        sys.exit(1)
+
+    base_path = ""
+    if args.base_path:
+        cleaned_bp = "/" + args.base_path.strip().strip("/")
+        if cleaned_bp != "/" and re.match(r"^/[A-Za-z0-9/_-]+$", cleaned_bp):
+            base_path = cleaned_bp
 
     loading_url = ""
     if args.loading_url:
@@ -826,7 +893,8 @@ def main(argv=None):
         def send_html(self, status: int, body: bytes, extra_headers=None):
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Pragma", "no-cache")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Connection", "close")
             if extra_headers:
@@ -838,22 +906,29 @@ def main(argv=None):
             self.wfile.flush()
             self.close_connection = True
 
+        def normalize_req_path(self, raw_path: str) -> str:
+            if base_path and (raw_path == base_path or raw_path.startswith(base_path + "/")):
+                sub = raw_path[len(base_path):]
+                return sub or "/"
+            return raw_path
+
         def valid_host(self) -> bool:
             host = (self.headers.get("Host") or "").strip().lower()
             return host in expected_hosts
 
         def do_GET(self):
             if not self.valid_host():
-                self.send_html(403, render_done_page("Forbidden", "Invalid local host header."))
+                self.send_html(403, render_done_page("Forbidden", "Invalid local host header.", back_url=back_url))
                 return
             parsed = urllib.parse.urlparse(self.path)
-            if parsed.path != "/":
-                self.send_html(404, render_done_page("Not Found", "Unknown path."))
+            req_path = self.normalize_req_path(parsed.path)
+            if req_path != "/":
+                self.send_html(404, render_done_page("Not Found", "Unknown path.", back_url=back_url))
                 return
             qs = urllib.parse.parse_qs(parsed.query)
             req_token = (qs.get("token") or [""])[0]
             if not secrets.compare_digest(req_token, token):
-                self.send_html(403, render_done_page("Forbidden", "Invalid or missing local chooser token."))
+                self.send_html(403, render_done_page("Forbidden", "Invalid or missing local chooser token.", back_url=back_url))
                 return
             try:
                 yr = int((qs.get("year") or [str(args.year)])[0])
@@ -864,30 +939,31 @@ def main(argv=None):
             try:
                 chats = query_chats(args.db, yr, args.limit, contact_book=contact_book)
             except sqlite3.Error:
-                self.send_html(500, render_done_page("Database Error", "Could not read local Messages database. Check macOS Full Disk Access."))
+                self.send_html(500, render_done_page("Database Error", "Could not read local Messages database. Check macOS Full Disk Access.", back_url=back_url))
                 return
             valid_ids_by_year[yr] = {c["chat_id"] for c in chats}
             names_by_year[yr] = {c["chat_id"]: c["name"] for c in chats}
             is_dm_by_year[yr] = {c["chat_id"]: bool(c.get("is_dm")) for c in chats}
-            self.send_html(200, render_page(chats, yr, token, state_label, back_url=back_url))
+            self.send_html(200, render_page(chats, yr, token, state_label, back_url=back_url, base_path=base_path))
 
         def do_POST(self):
             if not self.valid_host():
-                self.send_html(403, render_done_page("Forbidden", "Invalid local host header."))
+                self.send_html(403, render_done_page("Forbidden", "Invalid local host header.", back_url=back_url))
                 return
             parsed = urllib.parse.urlparse(self.path)
+            req_path = self.normalize_req_path(parsed.path)
             length = int(self.headers.get("Content-Length", "0") or "0")
             if length > 16384:
-                self.send_html(413, render_done_page("Payload Too Large", "Request too large."))
+                self.send_html(413, render_done_page("Payload Too Large", "Request too large.", back_url=back_url))
                 return
             raw = self.rfile.read(length).decode("utf-8", errors="replace")
             form = urllib.parse.parse_qs(raw)
             req_token = (form.get("token") or [""])[0]
             if not secrets.compare_digest(req_token, token):
-                self.send_html(403, render_done_page("Forbidden", "Invalid or missing local chooser token."))
+                self.send_html(403, render_done_page("Forbidden", "Invalid or missing local chooser token.", back_url=back_url))
                 return
 
-            if parsed.path == "/cancel":
+            if req_path == "/cancel":
                 result["status"] = "cancelled"
                 if back_url:
                     self.send_html(
@@ -900,8 +976,8 @@ def main(argv=None):
                 done_event.set()
                 return
 
-            if parsed.path != "/select":
-                self.send_html(404, render_done_page("Not Found", "Unknown action."))
+            if req_path != "/select":
+                self.send_html(404, render_done_page("Not Found", "Unknown action.", back_url=back_url))
                 return
 
             try:

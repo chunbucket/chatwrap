@@ -1,1 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" width="640" height="420"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#233b6e"/><stop offset="62%" stop-color="#9ab9e0"/><stop offset="100%" stop-color="#eef4fc"/></linearGradient></defs><rect width="640" height="420" fill="url(#g)"/><circle cx="490" cy="115" r="54" fill="rgba(255,255,255,0.22)"/><path d="M0 300 Q160 220 320 275 T640 250 L640 420 L0 420 Z" fill="rgba(12,24,48,0.28)"/><path d="M0 340 Q200 285 400 325 T640 305 L640 420 L0 420 Z" fill="rgba(12,24,48,0.45)"/><rect x="28" y="28" width="240" height="58" rx="6" fill="rgba(12,24,48,0.58)" stroke="rgba(255,255,255,0.35)"/><text x="44" y="54" fill="#ffffff" font-family="Trebuchet MS, sans-serif" font-size="20" font-weight="700">Montreal</text><text x="44" y="75" fill="#dbeafe" font-family="Tahoma, sans-serif" font-size="13">Feb · Snow Studio (synthetic fixture)</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" width="640" height="420"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#16325b"/><stop offset="60%" stop-color="#3a6ea5"/><stop offset="100%" stop-color="#cfe8ff"/></linearGradient></defs><rect width="640" height="420" fill="url(#g)"/><circle cx="515" cy="95" r="36" fill="#eef6ff" opacity="0.9"/>
+        <path d="M0 315 Q170 250 360 295 T640 270 L640 420 L0 420 Z" fill="#d9ecff"/>
+        <path d="M0 350 Q220 310 430 340 T640 325 L640 420 L0 420 Z" fill="#ffffff"/>
+        <polygon points="110,335 155,210 200,335" fill="#1b5e4b"/>
+        <polygon points="175,345 215,235 255,345" fill="#144538"/>
+        <polygon points="455,340 500,205 545,340" fill="#1d6b55"/>
+        <rect x="285" y="255" width="120" height="80" rx="4" fill="#9c3d2d"/>
+        <polygon points="275,255 345,205 415,255" fill="#f1f7ff"/>
+        <rect x="308" y="278" width="24" height="24" fill="#ffd97d"/>
+        <rect x="358" y="278" width="24" height="24" fill="#ffd97d"/></svg>

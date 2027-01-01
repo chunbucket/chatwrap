@@ -11,12 +11,13 @@ import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.PORT || 4740);
+const PORT = Number(process.env.PORT ?? 4740);
 const HOST = '127.0.0.1';
 const SCRATCH_DIR = path.join(ROOT, 'scratch');
 const CHATS_DIR = path.join(SCRATCH_DIR, 'chats');
 const ACTIVE_CHAT_FILE = path.join(CHATS_DIR, 'active.json');
 const POSTER_CACHE_DIR = path.join(SCRATCH_DIR, 'video-posters');
+const ACTIVE_BUILD_PHASES = new Set(['starting', 'reading_db', 'extracting_media', 'redacting', 'validating', 'error']);
 const posterInFlight = new Map();
 const MAX_POSTER_JOBS = 3;
 let activePosterJobs = 0;
@@ -24,7 +25,11 @@ const posterQueue = [];
 let mediaMapCache = { key: '', data: null };
 let activeChatId = null;
 let lastRootFingerprint = '';
-let activePickerProc = null;
+let lastSnapshotCheckMs = 0;
+let pickerSession = null;
+let activeExtractProc = null;
+let extractRunSeq = 0;
+let boundPort = PORT;
 
 function slugifyId(raw) {
   return String(raw || '')
@@ -105,7 +110,8 @@ function snapshotRootChat(forceActivate = false) {
   const existingSlots = fs.existsSync(CHATS_DIR)
     ? fs.readdirSync(CHATS_DIR).filter(name => isValidSlotId(name) && fs.existsSync(path.join(CHATS_DIR, name, 'wrapped-data.json')))
     : [];
-  if (!sel && title === 'SUNSET CLUB' && existingSlots.length > 0) {
+  const isSyntheticDemo = title === 'SUNSET CLUB' || String(wd.meta.subtitle || '').includes('Synthetic Demo');
+  if (isSyntheticDemo && existingSlots.length > 0) {
     return null;
   }
 
@@ -159,18 +165,24 @@ function snapshotRootChat(forceActivate = false) {
   return slotId;
 }
 
-function syncRootSnapshotIfChanged() {
+function syncRootSnapshotIfChanged(force = false) {
+  const now = Date.now();
+  if (!force && now - lastSnapshotCheckMs < 500) return;
+  lastSnapshotCheckMs = now;
+  const status = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json'));
+  if (status && ACTIVE_BUILD_PHASES.has(status.phase)) {
+    return;
+  }
   const fp = rootDataFingerprint();
   if (fp === lastRootFingerprint) return;
   const prevFp = lastRootFingerprint;
   lastRootFingerprint = fp;
-  const status = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json'));
   const newlyFinished = Boolean(prevFp) && (!status || status.phase === 'ready' || status.phase === 'writing_narrative');
   snapshotRootChat(newlyFinished);
 }
 
 function listSavedChats() {
-  syncRootSnapshotIfChanged();
+  syncRootSnapshotIfChanged(true);
   if (!fs.existsSync(CHATS_DIR)) return { activeId: activeChatId, chats: [] };
   const chats = [];
   for (const name of fs.readdirSync(CHATS_DIR)) {
@@ -378,7 +390,7 @@ const MIME = {
   '.caf': 'audio/x-caf',
 };
 
-function readBodyJson(req, maxBytes = 8192) {
+function readBodyRaw(req, maxBytes = 16384) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -391,94 +403,493 @@ function readBodyJson(req, maxBytes = 8192) {
       }
       chunks.push(c);
     });
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
-      } catch {
-        resolve({});
-      }
-    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
 
-function launchLocalPickerRedirect(res) {
-  // Preserve current chat into scratch/chats before opening picker for another chat
-  snapshotRootChat(false);
-  if (activePickerProc && !activePickerProc.killed) {
-    try { activePickerProc.kill('SIGTERM'); } catch {}
-    activePickerProc = null;
+function readBodyJson(req, maxBytes = 8192) {
+  return readBodyRaw(req, maxBytes).then((buf) => {
+    try {
+      return JSON.parse(buf.toString('utf8') || '{}');
+    } catch {
+      return {};
+    }
+  });
+}
+
+function isAllowedHost(req) {
+  const hostHdr = String(req.headers.host || '').toLowerCase();
+  return hostHdr === `127.0.0.1:${boundPort}` || hostHdr === `localhost:${boundPort}`;
+}
+
+function escapeHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function writeBuildStatusSafe(payload) {
+  try {
+    fs.mkdirSync(SCRATCH_DIR, { recursive: true });
+    const statusPath = path.join(SCRATCH_DIR, 'build-status.json');
+    const tmpPath = `${statusPath}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify({
+      ...payload,
+      updatedAt: new Date().toISOString(),
+    }, null, 2) + '\n', { mode: 0o600 });
+    fs.renameSync(tmpPath, statusPath);
+  } catch {}
+}
+
+function startLocalExtraction() {
+  const extractScript = path.join(ROOT, 'scripts', 'extract-chat.py');
+  if (!fs.existsSync(extractScript)) return;
+
+  if (activeExtractProc && activeExtractProc.exitCode === null && !activeExtractProc.killed) {
+    try { activeExtractProc.kill('SIGTERM'); } catch {}
   }
-  const urlFile = path.join(SCRATCH_DIR, `picker-url-${process.pid}-${Date.now()}.txt`);
-  try { if (fs.existsSync(urlFile)) fs.unlinkSync(urlFile); } catch {}
+  const runId = ++extractRunSeq;
+  const args = [extractScript, '--from-selection'];
+  if (process.env.CHATWRAP_DB) {
+    args.push('--db', process.env.CHATWRAP_DB);
+  }
+  if (process.env.CHATWRAP_CONTACTS_DIR) {
+    args.push('--contacts-dir', process.env.CHATWRAP_CONTACTS_DIR);
+  }
+  const ex = spawn('python3', args, {
+    cwd: ROOT,
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+  activeExtractProc = ex;
+
+  ex.on('exit', (exCode) => {
+    if (runId !== extractRunSeq) return;
+    if (activeExtractProc === ex) activeExtractProc = null;
+    if (exCode === 0) {
+      lastRootFingerprint = '';
+      snapshotRootChat(true);
+      lastRootFingerprint = rootDataFingerprint();
+    } else {
+      const curStatus = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json'));
+      if (!curStatus || curStatus.phase !== 'error') {
+        writeBuildStatusSafe({
+          phase: 'error',
+          step: 1,
+          totalSteps: 5,
+          label: 'Local extraction hit a snag — check Messages Full Disk Access or retry from Terminal.',
+        });
+      }
+    }
+  });
+}
+
+function ensurePickerSession() {
+  if (pickerSession && !pickerSession.closed && pickerSession.proc && pickerSession.proc.exitCode === null) {
+    return pickerSession.readyPromise;
+  }
+
+  // Preserve current finished chat into scratch/chats before opening picker for another chat
+  const curStatus = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json'));
+  if (!curStatus || !ACTIVE_BUILD_PHASES.has(curStatus.phase)) {
+    snapshotRootChat(false);
+  }
 
   const selectScript = path.join(ROOT, 'scripts', 'select-chat.py');
-  const extractScript = path.join(ROOT, 'scripts', 'extract-chat.py');
-  const loadingUrl = `http://${HOST}:${PORT}/loading.html`;
-  const backUrl = `http://${HOST}:${PORT}/`;
+  if (!fs.existsSync(selectScript)) {
+    return Promise.reject(Object.assign(new Error('picker_script_missing'), { reason: 'picker_script_missing' }));
+  }
 
-  const proc = spawn(
-    'python3',
-    [
-      selectScript,
-      '--loading-url', loadingUrl,
-      '--back-url', backUrl,
-      '--no-open',
-      '--url-file', urlFile,
-      '--port', '0',
-      '--timeout', '600',
-    ],
-    { cwd: ROOT, stdio: ['ignore', 'ignore', 'ignore'] }
-  );
-  activePickerProc = proc;
+  const urlFile = path.join(SCRATCH_DIR, `picker-url-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.txt`);
+  try { if (fs.existsSync(urlFile)) fs.unlinkSync(urlFile); } catch {}
 
-  proc.on('exit', (code) => {
-    if (activePickerProc === proc) activePickerProc = null;
-    try { if (fs.existsSync(urlFile)) fs.unlinkSync(urlFile); } catch {}
-    if (code === 0 && fs.existsSync(extractScript)) {
-      // Newly selected chat becomes the live build; auto-run deterministic local extraction immediately
-      persistActiveChatId(null);
-      const ex = spawn('python3', [extractScript, '--from-selection'], {
-        cwd: ROOT,
-        stdio: ['ignore', 'ignore', 'ignore'],
-      });
-      ex.on('exit', () => {
-        lastRootFingerprint = '';
-        syncRootSnapshotIfChanged();
-      });
+  const loadingUrl = `http://${HOST}:${boundPort}/loading.html`;
+  const backUrl = `http://${HOST}:${boundPort}/`;
+  const spawnArgs = [
+    selectScript,
+    '--loading-url', loadingUrl,
+    '--back-url', backUrl,
+    '--base-path', '/picker',
+    '--no-open',
+    '--url-file', urlFile,
+    '--port', '0',
+    '--timeout', '600',
+  ];
+  if (process.env.CHATWRAP_DB) {
+    spawnArgs.push('--db', process.env.CHATWRAP_DB);
+  }
+  if (process.env.CHATWRAP_CONTACTS_DIR) {
+    spawnArgs.push('--contacts-dir', process.env.CHATWRAP_CONTACTS_DIR);
+  }
+
+  const proc = spawn('python3', spawnArgs, {
+    cwd: ROOT,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+
+  const session = {
+    proc,
+    port: 0,
+    token: '',
+    closed: false,
+    reason: '',
+    readyPromise: null,
+  };
+  pickerSession = session;
+
+  let stdoutBuf = '';
+  proc.stdout.on('data', (chunk) => {
+    stdoutBuf += chunk.toString('utf8');
+    if (stdoutBuf.length > 65536) stdoutBuf = stdoutBuf.slice(-16384);
+    const lines = stdoutBuf.split('\n');
+    stdoutBuf = lines.pop() || '';
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const msg = JSON.parse(trimmed);
+        if (msg && msg.status === 'error' && msg.reason) {
+          session.reason = String(msg.reason).slice(0, 64);
+        }
+      } catch {}
     }
   });
 
-  const startedAt = Date.now();
-  const waitForUrl = () => {
-    if (fs.existsSync(urlFile)) {
-      let targetUrl = '';
-      try {
-        targetUrl = fs.readFileSync(urlFile, 'utf8').trim();
-        fs.unlinkSync(urlFile);
-      } catch {}
-      if (targetUrl.startsWith('http://127.0.0.1:')) {
-        res.writeHead(302, { Location: targetUrl, 'Cache-Control': 'no-store' });
-        res.end();
+  session.readyPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const startedAt = Date.now();
+    const finishOk = (port, token) => {
+      if (settled) return;
+      settled = true;
+      session.port = port;
+      session.token = token;
+      resolve(session);
+    };
+    const finishErr = (reason) => {
+      if (settled) return;
+      settled = true;
+      session.closed = true;
+      if (pickerSession === session) pickerSession = null;
+      reject(Object.assign(new Error(reason), { reason }));
+    };
+
+    proc.on('error', () => finishErr('picker_spawn_failed'));
+    proc.on('exit', (code) => {
+      session.closed = true;
+      if (pickerSession === session) pickerSession = null;
+      try { if (fs.existsSync(urlFile)) fs.unlinkSync(urlFile); } catch {}
+      if (!settled) {
+        finishErr(session.reason || (code === 0 ? 'picker_exited_early' : 'picker_start_failed'));
+      }
+      if (code === 0) {
+        // Newly selected chat becomes the live build; auto-run deterministic local extraction immediately
+        startLocalExtraction();
+      }
+    });
+
+    const pollUrl = () => {
+      if (settled) return;
+      if (fs.existsSync(urlFile)) {
+        let targetUrl = '';
+        try {
+          targetUrl = fs.readFileSync(urlFile, 'utf8').trim();
+          fs.unlinkSync(urlFile);
+        } catch {}
+        if (targetUrl.startsWith('http://127.0.0.1:')) {
+          try {
+            const parsed = new URL(targetUrl);
+            const port = Number(parsed.port);
+            const token = parsed.searchParams.get('token') || '';
+            if (port > 0 && token) {
+              finishOk(port, token);
+              return;
+            }
+          } catch {}
+        }
+      }
+      if (Date.now() - startedAt > 8000 || proc.exitCode !== null) {
+        try { if (proc.exitCode === null) proc.kill('SIGTERM'); } catch {}
+        finishErr(session.reason || 'picker_start_timeout');
         return;
       }
-    }
-    if (Date.now() - startedAt > 5000 || proc.exitCode !== null) {
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Could not start local chat picker. Run python3 scripts/select-chat.py in Terminal.');
-      return;
-    }
-    setTimeout(waitForUrl, 60);
-  };
-  setTimeout(waitForUrl, 60);
+      setTimeout(pollUrl, 45);
+    };
+    setTimeout(pollUrl, 45);
+  });
+
+  return session.readyPromise;
 }
 
+function renderPickerErrorPage(reason) {
+  let heading = 'Could not open the local chat picker';
+  let detail = 'The local server could not start the read-only Messages picker.';
+  if (reason === 'chat_db_unreadable' || reason === 'chat_db_permission_denied') {
+    heading = 'macOS Messages permission needed';
+    detail = 'The local server does not have Full Disk Access to read ~/Library/Messages/chat.db. Grant Full Disk Access to your terminal (or start chatwrap outside a restricted sandbox) and try again.';
+  } else if (reason === 'chat_db_not_found') {
+    heading = 'Messages database not found';
+    detail = 'Could not find ~/Library/Messages/chat.db on this Mac.';
+  }
+  const cmd = `python3 scripts/select-chat.py --loading-url http://${HOST}:${boundPort}/loading.html`;
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>chatwrap — Picker Unavailable</title>
+  <link rel="icon" href="/assets/xp-chat.svg" type="image/svg+xml">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 36px 16px; min-height: 100vh;
+      font: 13px/1.5 Tahoma, "Segoe UI", -apple-system, sans-serif;
+      background: linear-gradient(180deg, #4b8fe2 0%, #86b7f0 55%, #5b9c39 100%);
+      color: #162238; display: flex; align-items: flex-start; justify-content: center;
+    }
+    .win {
+      max-width: 520px; width: 100%; background: #ece9d8;
+      border: 2px solid #0054e3; border-radius: 8px 8px 4px 4px; overflow: hidden;
+      box-shadow: 0 14px 36px rgba(0, 20, 60, 0.38);
+    }
+    .tb {
+      background: linear-gradient(180deg, #3a83f1 0%, #245edb 18%, #1d52c4 86%, #133c9e 100%);
+      color: #fff; font-weight: 700; padding: 8px 12px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .body { padding: 16px; }
+    h1 { font-size: 16px; margin: 0 0 8px; color: #0a246a; }
+    p { margin: 0 0 12px; color: #24324a; }
+    .cmd {
+      display: block; padding: 8px 10px; background: #fff;
+      border: 1px solid #7f9db9; border-radius: 2px;
+      font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #0a246a; overflow-x: auto; margin-bottom: 14px;
+    }
+    .actions { display: flex; gap: 8px; justify-content: flex-end; }
+    .xp-btn {
+      font: inherit; font-weight: 600; padding: 6px 14px; text-decoration: none;
+      background: linear-gradient(180deg, #fff 0%, #e4e0d0 100%);
+      border: 1px solid #003c74; border-radius: 3px; color: #162238;
+    }
+    .xp-btn.primary {
+      background: linear-gradient(180deg, #3c8df0 0%, #1d5bc4 100%);
+      color: #fff; border-color: #0e3885;
+    }
+  </style>
+</head>
+<body>
+  <main class="win">
+    <header class="tb"><span>chatwrap — Local Chat Picker</span></header>
+    <div class="body">
+      <h1>${escapeHtml(heading)}</h1>
+      <p>${escapeHtml(detail)}</p>
+      <p>You can also run the picker directly in macOS Terminal:</p>
+      <code class="cmd">${escapeHtml(cmd)}</code>
+      <div class="actions">
+        <a class="xp-btn" href="/">← Back to chatwrap</a>
+        <a class="xp-btn primary" href="/picker">Retry Picker</a>
+      </div>
+    </div>
+  </main>
+</body>
+</html>`;
+}
+
+function proxyToPicker(session, method, upstreamPath, reqHeaders, bodyBuf, clientReq = null) {
+  return new Promise((resolve, reject) => {
+    const headers = {
+      Host: `127.0.0.1:${session.port}`,
+      Connection: 'close',
+    };
+    if (reqHeaders['content-type']) headers['Content-Type'] = reqHeaders['content-type'];
+    if (bodyBuf && bodyBuf.length) headers['Content-Length'] = String(bodyBuf.length);
+
+    let done = false;
+    const onClientClose = () => {
+      if (!done) upReq.destroy();
+    };
+    const upReq = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: session.port,
+        method,
+        path: upstreamPath,
+        headers,
+        timeout: 10000,
+      },
+      (upRes) => {
+        const chunks = [];
+        upRes.on('data', (c) => chunks.push(c));
+        upRes.on('end', () => {
+          done = true;
+          if (clientReq) clientReq.off('close', onClientClose);
+          resolve({
+            status: upRes.statusCode || 200,
+            headers: upRes.headers,
+            body: Buffer.concat(chunks),
+          });
+        });
+      }
+    );
+    if (clientReq) clientReq.on('close', onClientClose);
+    upReq.on('timeout', () => {
+      upReq.destroy(new Error('picker_proxy_timeout'));
+    });
+    upReq.on('error', (err) => {
+      done = true;
+      if (clientReq) clientReq.off('close', onClientClose);
+      reject(err);
+    });
+    if (bodyBuf && bodyBuf.length) upReq.write(bodyBuf);
+    upReq.end();
+  });
+}
+
+async function handlePickerGet(req, res, url) {
+  if (!isAllowedHost(req)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return;
+  }
+  if (req.method === 'HEAD') {
+    const ok = fs.existsSync(path.join(ROOT, 'scripts', 'select-chat.py'));
+    res.writeHead(ok ? 200 : 503, { 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
+  const yearParam = url.searchParams.get('year');
+  const attempt = async () => {
+    const session = await ensurePickerSession();
+    const qs = new URLSearchParams({ token: session.token });
+    if (yearParam && /^\d{4}$/.test(yearParam)) qs.set('year', yearParam);
+    return proxyToPicker(session, 'GET', `/?${qs.toString()}`, req.headers, null, req);
+  };
+  try {
+    let upstream;
+    try {
+      upstream = await attempt();
+    } catch (firstErr) {
+      // If a stale picker session closed right as the user navigated Back/Forward, transparently respawn once
+      if (firstErr && (firstErr.code === 'ECONNREFUSED' || firstErr.code === 'ECONNRESET')) {
+        if (pickerSession) {
+          pickerSession.closed = true;
+          pickerSession = null;
+        }
+        upstream = await attempt();
+      } else {
+        throw firstErr;
+      }
+    }
+    const outHeaders = {
+      'Content-Type': upstream.headers['content-type'] || 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      Pragma: 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    };
+    if (upstream.headers.location) outHeaders.Location = upstream.headers.location;
+    res.writeHead(upstream.status, outHeaders);
+    res.end(req.method === 'HEAD' ? '' : upstream.body);
+  } catch (err) {
+    const htmlPage = renderPickerErrorPage(err?.reason || '');
+    res.writeHead(503, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+    });
+    res.end(req.method === 'HEAD' ? '' : htmlPage);
+  }
+}
+
+async function handlePickerPost(req, res, actionPath) {
+  if (!isAllowedHost(req)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return;
+  }
+  let rawBody;
+  try {
+    rawBody = await readBodyRaw(req, 16384);
+  } catch {
+    res.writeHead(413, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Payload Too Large');
+    return;
+  }
+
+  // Cancel never fails even if the temporary picker session already closed or timed out
+  if (actionPath === '/cancel' && (!pickerSession || pickerSession.closed || pickerSession.proc.exitCode !== null)) {
+    res.writeHead(303, { Location: '/', 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
+
+  const session = pickerSession;
+  if (!session || session.closed || !session.port || session.proc.exitCode !== null) {
+    // Handle double-click submit or expired picker cleanly without a broken error page
+    const st = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json'));
+    const justStarted = actionPath === '/select' && st && (st.phase === 'starting' || st.phase === 'reading_db' || st.phase === 'extracting_media');
+    res.writeHead(303, {
+      Location: justStarted ? '/loading.html' : '/picker',
+      'Cache-Control': 'no-store',
+    });
+    res.end();
+    return;
+  }
+
+  try {
+    const upstream = await proxyToPicker(session, 'POST', actionPath, req.headers, rawBody);
+    if (upstream.status === 303) {
+      session.closed = true;
+      if (pickerSession === session) pickerSession = null;
+    }
+    const outHeaders = {
+      'Content-Type': upstream.headers['content-type'] || 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      Pragma: 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    };
+    if (upstream.headers.location) outHeaders.Location = upstream.headers.location;
+    res.writeHead(upstream.status, outHeaders);
+    res.end(upstream.body);
+  } catch {
+    if (actionPath === '/cancel') {
+      res.writeHead(303, { Location: '/', 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    const st = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json'));
+    const justStarted = st && (st.phase === 'starting' || st.phase === 'reading_db' || st.phase === 'extracting_media');
+    res.writeHead(303, {
+      Location: justStarted ? '/loading.html' : '/picker',
+      'Cache-Control': 'no-store',
+    });
+    res.end();
+  }
+}
+
+function cleanupChildProcesses() {
+  if (pickerSession && pickerSession.proc && pickerSession.proc.exitCode === null) {
+    try { pickerSession.proc.kill('SIGTERM'); } catch {}
+  }
+  if (activeExtractProc && activeExtractProc.exitCode === null) {
+    try { activeExtractProc.kill('SIGTERM'); } catch {}
+  }
+}
+process.on('exit', cleanupChildProcesses);
+process.on('SIGINT', () => { cleanupChildProcesses(); process.exit(0); });
+process.on('SIGTERM', () => { cleanupChildProcesses(); process.exit(0); });
+
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
+  const url = new URL(req.url || '/', `http://${HOST}:${boundPort}`);
+
+  if (req.method === 'POST' && (url.pathname === '/picker/select' || url.pathname === '/picker/cancel')) {
+    const actionPath = url.pathname.slice('/picker'.length);
+    void handlePickerPost(req, res, actionPath);
+    return;
+  }
 
   if (req.method === 'POST' && url.pathname === '/api/chats/activate') {
-    const hostHdr = String(req.headers.host || '').toLowerCase();
-    if (hostHdr !== `127.0.0.1:${PORT}` && hostHdr !== `localhost:${PORT}`) {
+    if (!isAllowedHost(req)) {
       res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: false, error: 'forbidden_host' }));
       return;
@@ -508,14 +919,9 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Same-tab local Chat Picker redirect (never prints URL or token to stdout)
-  if (url.pathname === '/picker') {
-    if (req.method === 'HEAD') {
-      res.writeHead(200, { 'Cache-Control': 'no-store' });
-      res.end();
-      return;
-    }
-    launchLocalPickerRedirect(res);
+  // Same-origin local Chat Picker proxy (survives Back/Forward/Refresh; never prints URL or token to stdout)
+  if (url.pathname === '/picker' || url.pathname === '/picker/') {
+    void handlePickerGet(req, res, url);
     return;
   }
 
@@ -550,7 +956,7 @@ const server = http.createServer((req, res) => {
           ...(isDm ? { isDm: true } : {}),
         };
         if (payload.phase === 'ready') {
-          syncRootSnapshotIfChanged();
+          syncRootSnapshotIfChanged(true);
         }
       } catch {
         payload = { phase: 'working', step: 1, totalSteps: 5, label: 'Booting up chatwrap...' };
@@ -710,10 +1116,6 @@ const server = http.createServer((req, res) => {
   }
 
   const rel = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
-  if ((rel === '/index.html') && activePickerProc && !activePickerProc.killed) {
-    try { activePickerProc.kill('SIGTERM'); } catch {}
-    activePickerProc = null;
-  }
   const full = path.resolve(ROOT, '.' + rel);
 
   // Strict root containment check
@@ -725,7 +1127,10 @@ const server = http.createServer((req, res) => {
 
   // Transparently serve active multi-chat slot data & extracted photos when selected
   let target = full;
-  syncRootSnapshotIfChanged();
+  const isDynamicData = rel === '/index.html' || rel === '/data/wrapped-data.json' || rel === '/data/vault-data.json';
+  if (isDynamicData) {
+    syncRootSnapshotIfChanged();
+  }
   const slotDir = activeChatId ? getSlotDir(activeChatId) : null;
   if (slotDir) {
     if (rel === '/data/wrapped-data.json' || rel === '/data/vault-data.json') {
@@ -739,21 +1144,42 @@ const server = http.createServer((req, res) => {
       }
     }
   }
-  if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
-    target = path.join(target, 'index.html');
-  }
-  if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+  let targetStat;
+  try {
+    targetStat = fs.statSync(target);
+    if (targetStat.isDirectory()) {
+      target = path.join(target, 'index.html');
+      targetStat = fs.statSync(target);
+    }
+    if (!targetStat.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+  } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not Found');
     return;
   }
 
   const ext = path.extname(target).toLowerCase();
-  const isJsonData = ext === '.json' && rel.startsWith('/data/');
-  res.writeHead(200, {
+  const isNoStore = (ext === '.json' && rel.startsWith('/data/')) || ext === '.html';
+  const isCacheableStatic = !isNoStore && !rel.startsWith('/media/extracted/');
+  const headers = {
     'Content-Type': MIME[ext] || 'application/octet-stream',
-    'Cache-Control': isJsonData ? 'no-store' : 'no-cache',
-  });
+    'Cache-Control': isNoStore ? 'no-store' : 'no-cache',
+    'Content-Length': String(targetStat.size),
+  };
+  if (isCacheableStatic) {
+    const etag = `W/"${targetStat.size}-${Math.trunc(targetStat.mtimeMs)}"`;
+    headers.ETag = etag;
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+      res.end();
+      return;
+    }
+  }
+  res.writeHead(200, headers);
   if (req.method === 'HEAD') {
     res.end();
     return;
@@ -771,5 +1197,7 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`chatwrap preview running at http://${HOST}:${PORT}/`);
+  const addr = server.address();
+  boundPort = (addr && typeof addr === 'object' && addr.port) ? addr.port : PORT;
+  console.log(`chatwrap preview running at http://${HOST}:${boundPort}/`);
 });

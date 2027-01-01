@@ -3,6 +3,7 @@
 .env
 .env.*
 local-private/
+media/extracted/
 scratch/
 *.jsonl
 chat.db*

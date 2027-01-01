@@ -313,26 +313,82 @@ def export_stripped_jpeg(src_path: pathlib.Path, dst_path: pathlib.Path, max_dim
                 tp.unlink(missing_ok=True)
 
 
+def ensure_compiled_gps_bin(modcache_dir: pathlib.Path):
+    """Compile scripts/extract-gps.swift once into a cached binary for fast (~20ms) subsequent runs."""
+    swiftc_bin = shutil.which("swiftc")
+    if not swiftc_bin or not EXTRACT_GPS_SWIFT.is_file():
+        return None
+    cache_dir = REPO_ROOT / "scratch"
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        cache_dir = modcache_dir.parent
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    bin_path = cache_dir / "extract-gps-bin"
+    try:
+        src_mtime = EXTRACT_GPS_SWIFT.stat().st_mtime
+        if bin_path.is_file() and os.access(str(bin_path), os.X_OK) and bin_path.stat().st_mtime >= src_mtime:
+            return bin_path
+    except OSError:
+        pass
+
+    tmp_bin = cache_dir / f"extract-gps-bin.{os.getpid()}.tmp"
+    modcache_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        res = subprocess.run(
+            [
+                swiftc_bin,
+                "-O",
+                "-module-cache-path",
+                str(modcache_dir),
+                str(EXTRACT_GPS_SWIFT),
+                "-o",
+                str(tmp_bin),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=60,
+        )
+        if res.returncode == 0 and tmp_bin.is_file():
+            os.chmod(tmp_bin, 0o700)
+            os.replace(tmp_bin, bin_path)
+            return bin_path
+    except Exception:
+        pass
+    finally:
+        if tmp_bin.exists():
+            tmp_bin.unlink(missing_ok=True)
+    return None
+
+
 def run_coarse_gps(manifest_path: pathlib.Path, out_path: pathlib.Path, modcache_dir: pathlib.Path) -> tuple:
     """
-    Runs scripts/extract-gps.swift using a writable module cache directory.
+    Runs scripts/extract-gps.swift (preferring a cached compiled binary, falling back to swift)
+    using a writable module cache directory.
     Returns (records_dict_by_att_id, status_str). Never exposes fine GPS.
     """
     if not EXTRACT_GPS_SWIFT.is_file():
         return {}, "script_missing"
-    swift_bin = shutil.which("swift")
-    if not swift_bin:
-        return {}, "swift_unavailable"
-    modcache_dir.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(
-        [
+    cached_bin = ensure_compiled_gps_bin(modcache_dir)
+    if cached_bin is not None:
+        cmd = [str(cached_bin), str(manifest_path), str(out_path)]
+    else:
+        swift_bin = shutil.which("swift")
+        if not swift_bin:
+            return {}, "swift_unavailable"
+        modcache_dir.mkdir(parents=True, exist_ok=True)
+        cmd = [
             swift_bin,
             "-module-cache-path",
             str(modcache_dir),
             str(EXTRACT_GPS_SWIFT),
             str(manifest_path),
             str(out_path),
-        ],
+        ]
+    proc = subprocess.run(
+        cmd,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -819,21 +875,36 @@ def load_denylist(denylist_arg: str):
     return terms, True
 
 
-def redact_text(text: str, raw_handles: list, denylist_terms: list) -> str:
+def compile_handle_regex(raw_handles: list):
+    parts = sorted({h for h in (raw_handles or []) if h and len(h) >= 3}, key=len, reverse=True)
+    if not parts:
+        return None
+    return re.compile("|".join(re.escape(h) for h in parts), flags=re.IGNORECASE)
+
+
+def compile_denylist_regex(denylist_terms: list):
+    parts = sorted({t for t in (denylist_terms or []) if t}, key=len, reverse=True)
+    if not parts:
+        return None
+    return re.compile(r"\b(?:" + "|".join(re.escape(t) for t in parts) + r")\b", flags=re.IGNORECASE)
+
+
+def redact_text(text: str, raw_handles: list, denylist_terms: list, handle_re=None, denylist_re=None) -> str:
     s = (text or "").replace("\ufffc", " ")
-    for h in raw_handles:
-        if h and len(h) >= 3:
-            s = re.sub(re.escape(h), "████", s, flags=re.IGNORECASE)
+    h_re = handle_re if handle_re is not None else compile_handle_regex(raw_handles)
+    if h_re is not None:
+        s = h_re.sub("████", s)
     s = EMAIL_RE.sub("████", s)
     s = PHONE_RE.sub("████", s)
     s = LOCAL_PATH_RE.sub("████", s)
     s = SECRET_RE.sub("████", s)
-    for term in denylist_terms:
-        s = re.sub(r"\b" + re.escape(term) + r"\b", "████", s, flags=re.IGNORECASE)
+    d_re = denylist_re if denylist_re is not None else compile_denylist_regex(denylist_terms)
+    if d_re is not None:
+        s = d_re.sub("████", s)
     return s
 
 
-def is_safe_public_url(url: str, denylist_terms: list) -> bool:
+def is_safe_public_url(url: str, denylist_terms: list, denylist_re=None) -> bool:
     try:
         parsed = urllib.parse.urlparse(url)
     except Exception:
@@ -845,9 +916,9 @@ def is_safe_public_url(url: str, denylist_terms: list) -> bool:
         return False
     if SENSITIVE_QUERY_RE.search(url) or SECRET_RE.search(url) or EMAIL_RE.search(url) or PHONE_RE.search(url):
         return False
-    for term in denylist_terms:
-        if re.search(r"\b" + re.escape(term) + r"\b", url, flags=re.IGNORECASE):
-            return False
+    d_re = denylist_re if denylist_re is not None else compile_denylist_regex(denylist_terms)
+    if d_re is not None and d_re.search(url):
+        return False
     return True
 
 
@@ -878,14 +949,22 @@ def load_local_contact_names(contacts_dir: str = "", allow_system_me: bool = Tru
     me_info = None
     db_files = []
     if contacts_dir:
-        base = pathlib.Path(os.path.expanduser(contacts_dir))
-        if base.is_file():
-            db_files = [str(base)]
-        elif base.is_dir():
-            db_files = sorted(glob.glob(str(base / "**" / "AddressBook-v22.abcddb"), recursive=True))
-            direct = base / "AddressBook-v22.abcddb"
-            if direct.is_file() and str(direct) not in db_files:
-                db_files.insert(0, str(direct))
+        try:
+            base = pathlib.Path(os.path.expanduser(contacts_dir))
+            if base.is_file():
+                db_files = [str(base)]
+            elif base.is_dir():
+                cands = []
+                direct = base / "AddressBook-v22.abcddb"
+                if direct.is_file():
+                    cands.append(str(direct))
+                cands.extend(sorted(glob.glob(str(base / "Sources" / "*" / "AddressBook-v22.abcddb"))))
+                if not cands:
+                    cands.extend(sorted(glob.glob(str(base / "*" / "AddressBook-v22.abcddb"))))
+                seen_db = set()
+                db_files = [p for p in cands if not (p in seen_db or seen_db.add(p))]
+        except OSError:
+            db_files = []
 
     for db_file in db_files:
         try:
@@ -1205,7 +1284,11 @@ def main(argv=None):
         elif sel.get("mode") == "full_consented" and sel.get("consent") is not True:
             emit_error("redaction_opt_in_required")
 
-    if not os.path.exists(args.db):
+    try:
+        db_exists = os.path.exists(args.db)
+    except OSError:
+        emit_error("chat_db_unreadable")
+    if not db_exists:
         emit_error("chat_db_not_found")
 
     out_root = pathlib.Path(args.out_dir).resolve()
@@ -1326,15 +1409,27 @@ def main(argv=None):
             "m.attributedBody" if (args.include_redacted_text and has_attr_body) else "NULL",
             "m.payload_data" if (args.include_redacted_text and has_payload_data) else "NULL",
         ]
+        # Date-bounded query (padded +/-2 days, supporting both nanosecond & legacy second epochs + invalid/null dates)
+        pad_sec = 2 * 86400
+        start_sec = int(datetime.datetime(year, 1, 1, tzinfo=datetime.timezone.utc).timestamp() - APPLE_EPOCH_OFFSET) - pad_sec
+        end_sec = int(datetime.datetime(year + 1, 1, 1, tzinfo=datetime.timezone.utc).timestamp() - APPLE_EPOCH_OFFSET) + pad_sec
+        start_ns_pad = start_sec * 1_000_000_000
+        end_ns_pad = end_sec * 1_000_000_000
+        date_filter_sql = "(m.date IS NULL OR typeof(m.date) NOT IN ('integer', 'real') OR (m.date >= ? AND m.date < ?) OR (m.date >= ? AND m.date < ?))"
+        date_filter_params = (start_ns_pad, end_ns_pad, start_sec, end_sec)
+
+        handle_re = compile_handle_regex(raw_handle_strings)
+        denylist_re = compile_denylist_regex(denylist_terms)
+
         msg_rows = cur.execute(
             f"""
             SELECT {', '.join(select_parts)}
             FROM chat_message_join cmj
             JOIN message m ON m.ROWID = cmj.message_id
-            WHERE cmj.chat_id = ?
+            WHERE cmj.chat_id = ? AND {date_filter_sql}
             ORDER BY m.date ASC, m.ROWID ASC
             """,
-            (chat_id,),
+            (chat_id, *date_filter_params),
         ).fetchall()
 
         days_in_year = 366 if calendar.isleap(year) else 365
@@ -1418,13 +1513,13 @@ def main(argv=None):
                     else:
                         undecoded_attr_bodies += 1
                 if body_str:
-                    redacted = redact_text(body_str, raw_handle_strings, denylist_terms).strip()
+                    redacted = redact_text(body_str, raw_handle_strings, denylist_terms, handle_re=handle_re, denylist_re=denylist_re).strip()
                     note_no_url = re.sub(r"\s+", " ", URL_RE.sub("", redacted)).strip()[:180]
                     if note_no_url:
                         msg_note_by_id[int(msg_id)] = note_no_url
                     for raw_url in URL_RE.findall(body_str):
                         clean_url = raw_url.rstrip(".,;:!?)")
-                        if not is_safe_public_url(clean_url, denylist_terms):
+                        if not is_safe_public_url(clean_url, denylist_terms, denylist_re=denylist_re):
                             omitted_sensitive_links += 1
                             continue
                         if clean_url in seen_urls:
@@ -1451,8 +1546,8 @@ def main(argv=None):
                             target_url = pv["url"] if pv["url"] in seen_urls else (msg_urls_by_id.get(int(msg_id), [None])[0])
                             if target_url and target_url in seen_urls and target_url not in payload_previews:
                                 payload_previews[target_url] = {
-                                    "title": redact_text(pv["title"], raw_handle_strings, denylist_terms),
-                                    "summary": redact_text(pv["summary"], raw_handle_strings, denylist_terms),
+                                    "title": redact_text(pv["title"], raw_handle_strings, denylist_terms, handle_re=handle_re, denylist_re=denylist_re),
+                                    "summary": redact_text(pv["summary"], raw_handle_strings, denylist_terms, handle_re=handle_re, denylist_re=denylist_re),
                                     "siteName": pv["siteName"],
                                 }
                     if redacted:
@@ -1504,10 +1599,10 @@ def main(argv=None):
                 JOIN message m ON m.ROWID = cmj.message_id
                 JOIN message_attachment_join maj ON maj.message_id = m.ROWID
                 JOIN attachment a ON a.ROWID = maj.attachment_id
-                WHERE cmj.chat_id = ?
+                WHERE cmj.chat_id = ? AND {date_filter_sql}
                 ORDER BY m.date ASC, a.ROWID ASC
                 """,
-                (chat_id,),
+                (chat_id, *date_filter_params),
             ).fetchall()
 
             gps_manifest = []
@@ -1535,8 +1630,8 @@ def main(argv=None):
                                 target_url = pv["url"] if pv["url"] in seen_urls else (msg_urls_by_id.get(mid, [None])[0])
                                 if target_url and target_url in seen_urls and target_url not in local_link_previews:
                                     local_link_previews[target_url] = {
-                                        "title": redact_text(pv["title"], raw_handle_strings, denylist_terms),
-                                        "summary": redact_text(pv["summary"], raw_handle_strings, denylist_terms),
+                                        "title": redact_text(pv["title"], raw_handle_strings, denylist_terms, handle_re=handle_re, denylist_re=denylist_re),
+                                        "summary": redact_text(pv["summary"], raw_handle_strings, denylist_terms, handle_re=handle_re, denylist_re=denylist_re),
                                         "siteName": pv["siteName"],
                                     }
                             else:
@@ -1679,7 +1774,7 @@ def main(argv=None):
                         progress=prog_start,
                         year=year,
                     )
-                    max_workers = max(1, min(4, os.cpu_count() or 2))
+                    max_workers = max(1, min(6, os.cpu_count() or 2))
                     export_results = [False] * total_imgs
 
                     def _export_one(item):

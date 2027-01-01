@@ -1,1 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" width="640" height="420"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1a3868"/><stop offset="62%" stop-color="#4674b8"/><stop offset="100%" stop-color="#8de0ff"/></linearGradient></defs><rect width="640" height="420" fill="url(#g)"/><circle cx="490" cy="115" r="54" fill="rgba(255,255,255,0.22)"/><path d="M0 300 Q160 220 320 275 T640 250 L640 420 L0 420 Z" fill="rgba(12,24,48,0.28)"/><path d="M0 340 Q200 285 400 325 T640 305 L640 420 L0 420 Z" fill="rgba(12,24,48,0.45)"/><rect x="28" y="28" width="240" height="58" rx="6" fill="rgba(12,24,48,0.58)" stroke="rgba(255,255,255,0.35)"/><text x="44" y="54" fill="#ffffff" font-family="Trebuchet MS, sans-serif" font-size="20" font-weight="700">San Francisco</text><text x="44" y="75" fill="#dbeafe" font-family="Tahoma, sans-serif" font-size="13">Apr · Late Build (synthetic fixture)</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" width="640" height="420"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1f6fb2"/><stop offset="60%" stop-color="#6cc4ee"/><stop offset="100%" stop-color="#d8f3dc"/></linearGradient></defs><rect width="640" height="420" fill="url(#g)"/><circle cx="150" cy="110" r="42" fill="#fff3b0"/>
+        <path d="M0 285 Q180 215 340 265 T640 240 L640 420 L0 420 Z" fill="#4f9d69"/>
+        <rect x="0" y="310" width="640" height="110" fill="#1d6fa5"/>
+        <path d="M210 325 L430 325 L455 292 L195 292 Z" fill="#ffffff"/>
+        <rect x="245" y="262" width="150" height="30" rx="4" fill="#e63946"/>
+        <rect x="268" y="270" width="26" height="14" fill="#dbeafe"/>
+        <rect x="308" y="270" width="26" height="14" fill="#dbeafe"/>
+        <rect x="348" y="270" width="26" height="14" fill="#dbeafe"/></svg>

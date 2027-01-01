@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" width="640" height="420"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#153969"/><stop offset="62%" stop-color="#2e79c7"/><stop offset="100%" stop-color="#9de0ff"/></linearGradient></defs><rect width="640" height="420" fill="url(#g)"/><circle cx="490" cy="115" r="54" fill="rgba(255,255,255,0.22)"/><path d="M0 300 Q160 220 320 275 T640 250 L640 420 L0 420 Z" fill="rgba(12,24,48,0.28)"/><path d="M0 340 Q200 285 400 325 T640 305 L640 420 L0 420 Z" fill="rgba(12,24,48,0.45)"/><rect x="28" y="28" width="240" height="58" rx="6" fill="rgba(12,24,48,0.58)" stroke="rgba(255,255,255,0.35)"/><text x="44" y="54" fill="#ffffff" font-family="Trebuchet MS, sans-serif" font-size="20" font-weight="700">San Francisco</text><text x="44" y="75" fill="#dbeafe" font-family="Tahoma, sans-serif" font-size="13">Dec · Year End (synthetic fixture)</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" width="640" height="420"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0b1d3a"/><stop offset="60%" stop-color="#1e4b82"/><stop offset="100%" stop-color="#69b3e7"/></linearGradient></defs><rect width="640" height="420" fill="url(#g)"/><circle cx="515" cy="95" r="34" fill="#e6f2ff"/>
+        <rect x="60" y="185" width="70" height="185" fill="#16325b"/>
+        <rect x="145" y="135" width="85" height="235" fill="#1d4273"/>
+        <polygon points="315,95 275,370 355,370" fill="#285999"/>
+        <rect x="385" y="160" width="80" height="210" fill="#193b68"/>
+        <rect x="480" y="205" width="90" height="165" fill="#132d52"/>
+        <rect x="0" y="340" width="640" height="80" fill="#0a2540"/>
+        <circle cx="175" cy="175" r="5" fill="#ffd166"/>
+        <circle cx="198" cy="215" r="5" fill="#ffd166"/>
+        <circle cx="415" cy="195" r="5" fill="#ffd166"/>
+        <circle cx="435" cy="240" r="5" fill="#ffd166"/></svg>

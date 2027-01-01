@@ -2,7 +2,23 @@
 
 Turn any macOS iMessage group chat or DM into an interactive Windows XP / MapQuest / 2004 AIM year-in-review — **local-first extraction & preview, zero build step, zero npm install**.
 
-![chatwrap — MapQuest Atlas & 365-Day Timeline](docs/screenshots/01-map.png)
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/00-picker.png" alt="chatwrap private 127.0.0.1 Windows XP local chat selector" />
+      <br /><sub><strong>1. Private Local Chat Selector</strong> — read-only <code>127.0.0.1</code> chooser for group chats &amp; DMs.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/00-loading.png" alt="chatwrap Windows XP segmented green loading screen" />
+      <br /><sub><strong>2. Live Windows XP Loader</strong> — tracks extraction, EXIF stripping &amp; coarse <code>0.1°</code> pinning in real time.</sub>
+    </td>
+  </tr>
+</table>
+
+<p>
+  <img src="docs/screenshots/01-map.png" alt="chatwrap — MapQuest Atlas & 365-Day Timeline (SUNSET CLUB 2026 synthetic demo)" />
+  <br /><sub><strong>3. Interactive MapQuest Atlas &amp; 365-Day Timeline</strong> — <code>SUNSET CLUB 2026</code> synthetic demo (55k+ texts, 133 mapped Polaroids, 15 coarse <code>0.1°</code> cities, 24 flight arcs).</sub>
+</p>
 
 Ships with synthetic demo fixtures (`SUNSET CLUB 2026`) so you can preview the UI right away, plus a one-copy prompt below that opens a private `127.0.0.1` Windows XP chat picker, animates through a retro XP loading screen while running deterministic local extraction (`scripts/extract-chat.py`), and auto-opens your finished archive on `127.0.0.1`.
 
@@ -69,13 +85,9 @@ Write only into `data/wrapped-data.json`, `data/vault-data.json`, and EXIF-strip
 5. **`05 Principles`** — 5 group principles on one screen with zero-bounce in-place citation flipping (`◀` / `▶` and arrow keys) plus a closing summary card (renders a clean empty state in metadata-only Option A).
 6. **`06 Share`** — 60-second vertical `9:16` Windows XP / MapQuest / 2004 AIM animated recap film (local in-browser video export, zero uploads) alongside 3 matching `1080×1920` PNG share graphics (`Map & Stats`, `2004 AIM Log`, `Core Principles`) with one-click Copy, PNG download, and full-size preview.
 
-| 06 Share Studio (`9:16` Movie + 3 PNG Graphics) | 04 Highlights (2004 AOL Instant Messenger) |
-| :---: | :---: |
-| ![chatwrap 06 Share Studio](docs/screenshots/06-share.png) | ![chatwrap 04 Highlights](docs/screenshots/04-highlights.png) |
-
-| 05 Core Principles | Windows XP Loading Screen |
-| :---: | :---: |
-| ![chatwrap 05 Principles](docs/screenshots/05-principles.png) | ![chatwrap XP Loading Screen](docs/screenshots/00-loading.png) |
+| 04 Highlights (2004 AOL Instant Messenger) | 05 Core Principles | 06 Share Studio (`9:16` Movie + 3 PNGs) |
+| :---: | :---: | :---: |
+| ![chatwrap 04 Highlights](docs/screenshots/04-highlights.png) | ![chatwrap 05 Principles](docs/screenshots/05-principles.png) | ![chatwrap 06 Share Studio](docs/screenshots/06-share.png) |
 
 *(All screenshots above use the bundled synthetic `SUNSET CLUB 2026` fixtures — no real chats or private photos.)*
 
