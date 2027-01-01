@@ -140,9 +140,11 @@ async function boot() {
   let lastFittedMonthKey = '';
 
   // Hydrate dynamic chrome & member filter buttons from data.meta
-  const membersJoined = MEMBER_IDS.length > 1
-    ? `${MEMBER_IDS.slice(0, -1).join(', ')} & ${MEMBER_IDS[MEMBER_IDS.length - 1]}`
-    : (MEMBER_IDS[0] || '');
+  const membersJoined = MEMBER_IDS.length > 6
+    ? `${MEMBER_IDS.length} members`
+    : (MEMBER_IDS.length > 1
+      ? `${MEMBER_IDS.slice(0, -1).join(', ')} & ${MEMBER_IDS[MEMBER_IDS.length - 1]}`
+      : (MEMBER_IDS[0] || ''));
   document.title = `${CHAT_TITLE} ${WRAP_YEAR} — Interactive Wrapped`;
   const winTitleEl = document.getElementById('xp-window-title');
   if (winTitleEl) winTitleEl.textContent = `${CHAT_TITLE} ${WRAP_YEAR} — Interactive Wrapped (${membersJoined})`;
@@ -160,8 +162,12 @@ async function boot() {
   document.getElementById('tab-photos-lbl').textContent = `02 Photos (${photos.length})`;
   document.getElementById('tb-photos-pill').textContent = `02 Photos (${photos.length})`;
 
+  const photoSenders = new Set(photos.map(p => p.who).filter(Boolean));
+  const filterMembers = members.length > 8
+    ? members.filter(m => photoSenders.has(m.id))
+    : members;
   const memberFilterHtml = `<button type="button" class="xp-btn on" data-who="all">All</button>` +
-    members.map(m => `<button type="button" class="xp-btn" data-who="${esc(m.id)}"><span class="c-${memberCssKey(m.id)}">${esc(m.label)}</span></button>`).join('');
+    filterMembers.map(m => `<button type="button" class="xp-btn" data-who="${esc(m.id)}"><span class="c-${memberCssKey(m.id)}">${esc(m.label)}</span></button>`).join('');
   const photoWhoEl = document.getElementById('photo-who-filters');
   if (photoWhoEl) photoWhoEl.innerHTML = memberFilterHtml;
   const vaultWhoEl = document.getElementById('vault-who');
@@ -489,8 +495,9 @@ async function boot() {
     odoPace.textContent = `+${fmtNum(d.total)} ON ${d.date.slice(5)} · ${avg}/DAY`;
     mapDateBadge.textContent = dIdx === daily.length - 1 ? `${d.date.replace(/-/g, '.')} · Full Year` : d.date.replace(/-/g, '.');
 
-    const rows = MEMBER_IDS.map(w => ({ who: w, val: (cumBy[w] && cumBy[w][dIdx]) || 0 })).sort((a, b) => b.val - a.val);
-    const maxV = Math.max(1, rows[0].val);
+    const allRows = MEMBER_IDS.map(w => ({ who: w, val: (cumBy[w] && cumBy[w][dIdx]) || 0 })).sort((a, b) => b.val - a.val);
+    const rows = MEMBER_IDS.length > 8 ? allRows.filter(r => r.val > 0).slice(0, 12) : allRows;
+    const maxV = Math.max(1, (rows[0] && rows[0].val) || 1);
     lbBars.innerHTML = rows.map((r, i) => {
       const pct = Math.round((r.val / Math.max(1, tot)) * 100);
       const wPct = Math.max(3, (r.val / maxV) * 100).toFixed(1);
