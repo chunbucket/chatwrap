@@ -5,6 +5,42 @@
 /* Modes on <html data-crt="on" | "deep" | "off"> (persisted in localStorage)*/
 /* ========================================================================= */
 
+:root {
+  /* Calibrated CRT optical profile (fine shadow-mask grain, subtle scanlines, vivid phosphor punch) */
+  --crt-grain: 0.8;
+  --crt-grain-scale: 0.35;
+  --crt-grain-dur: 0.514s;
+  --crt-scan-dur: 0.495s;
+  --crt-scanlines: 0.45;
+  --crt-bloom: 1;
+  --crt-chroma: 0.55;
+  --crt-glare: 1;
+  --crt-vignette: 1;
+  --crt-dust: 0.6;
+  --crt-punch: 2;
+
+  /* Mode-calibrated baselines (CRT default; overridden in data-crt="deep") */
+  --crt-grain-base: 0.17;
+  --crt-dust-base: 0.065;
+  --crt-contrast-delta: 0.055;
+  --crt-bright-delta: 0.02;
+  --crt-sat-delta: 0.10;
+  --crt-canvas-contrast-delta: 0.04;
+  --crt-canvas-sat-delta: 0.08;
+  --crt-chroma-px: 0.45px;
+}
+
+html[data-crt="deep"] {
+  --crt-grain-base: 0.28;
+  --crt-dust-base: 0.11;
+  --crt-contrast-delta: 0.09;
+  --crt-bright-delta: 0.035;
+  --crt-sat-delta: 0.16;
+  --crt-canvas-contrast-delta: 0.07;
+  --crt-canvas-sat-delta: 0.13;
+  --crt-chroma-px: 0.8px;
+}
+
 .crt-optics {
   position: fixed;
   inset: 0;
@@ -30,12 +66,19 @@ html[data-crt="off"] .crt-optics {
 /* Layer 1: Luminous phosphor glow & authentic lifted CRT glass black floor */
 .crt-bloom {
   mix-blend-mode: screen;
+  opacity: calc(0.5 * var(--crt-bloom, 1));
+}
+
+.crt-bloom::before {
+  content: '';
+  position: absolute;
+  inset: 0;
   background:
     radial-gradient(
       ellipse 76% 68% at 50% 47%,
-      rgba(175, 222, 255, 0.085) 0%,
-      rgba(128, 188, 255, 0.032) 54%,
-      rgba(18, 36, 68, 0.045) 100%
+      rgba(175, 222, 255, 0.17) 0%,
+      rgba(128, 188, 255, 0.064) 54%,
+      rgba(18, 36, 68, 0.09) 100%
     );
   animation: crtPhosphorBreath 7.5s ease-in-out infinite;
 }
@@ -43,77 +86,120 @@ html[data-crt="off"] .crt-optics {
 /* Layer 2: Fine 1024x768 horizontal scanlines + vertical RGB Trinitron aperture grille + subtle raster hum */
 .crt-phosphor {
   inset: -4px 0;
+  opacity: calc(0.5 * var(--crt-scanlines, 1));
   background-image:
     repeating-linear-gradient(
       180deg,
-      rgba(220, 232, 255, 0.03) 0px,
-      rgba(220, 232, 255, 0.03) 1.5px,
-      rgba(0, 8, 24, 0.062) 1.5px,
-      rgba(0, 8, 24, 0.062) 3px
+      rgba(220, 232, 255, 0.06) 0px,
+      rgba(220, 232, 255, 0.06) 1.5px,
+      rgba(0, 8, 24, 0.124) 1.5px,
+      rgba(0, 8, 24, 0.124) 3px
     ),
     repeating-linear-gradient(
       90deg,
-      rgba(255, 52, 52, 0.032) 0px,
-      rgba(255, 52, 52, 0.032) 1px,
-      rgba(56, 255, 112, 0.025) 1px,
-      rgba(56, 255, 112, 0.025) 2px,
-      rgba(64, 152, 255, 0.036) 2px,
-      rgba(64, 152, 255, 0.036) 3px
+      rgba(255, 52, 52, 0.064) 0px,
+      rgba(255, 52, 52, 0.064) 1px,
+      rgba(56, 255, 112, 0.05) 1px,
+      rgba(56, 255, 112, 0.05) 2px,
+      rgba(64, 152, 255, 0.072) 2px,
+      rgba(64, 152, 255, 0.072) 3px
     );
   will-change: transform;
-  animation: crtScanHum 0.52s steps(1, end) infinite;
+  animation: crtScanHum var(--crt-scan-dur, 0.52s) steps(1, end) infinite;
 }
 
-/* Layer 2b: Fine GPU-composited VGA CRT phosphor motion grain (~15fps stepped boil) */
+/* Layer 2b: Fine GPU-composited VGA CRT shadow-mask motion grain (~15fps stepped boil) */
 .crt-grain {
   position: absolute;
   inset: -240px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.18'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.95'/%3E%3C/svg%3E");
-  background-size: 168px 168px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='turbulence' baseFrequency='1.12' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.34'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.9'/%3E%3C/svg%3E");
+  background-size: calc(168px * var(--crt-grain-scale, 0.35)) calc(168px * var(--crt-grain-scale, 0.35));
   background-repeat: repeat;
   mix-blend-mode: overlay;
-  opacity: 0.17;
+  opacity: calc(var(--crt-grain-base, 0.17) * var(--crt-grain, 0.8));
   will-change: transform;
-  animation: crtGrainBoil 0.54s steps(1, end) infinite;
+  animation: crtGrainBoil var(--crt-grain-dur, 0.514s) steps(1, end) infinite;
+}
+
+/* Alternate CRT grain shapes (available when tuning dials are enabled) */
+html[data-crt-grain="phosphor"] .crt-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.18'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.95'/%3E%3C/svg%3E");
+}
+
+html[data-crt-grain="aperture"] .crt-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.35 0.38' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.28'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.95'/%3E%3C/svg%3E");
+}
+
+html[data-crt-grain="mask"] .crt-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='turbulence' baseFrequency='1.12' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.34'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.9'/%3E%3C/svg%3E");
+}
+
+html[data-crt-grain="film"] .crt-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.68' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.05'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.95'/%3E%3C/svg%3E");
+}
+
+html[data-crt-motion="off"] .crt-grain,
+html[data-crt-motion="off"] .crt-phosphor {
+  animation-play-state: paused;
 }
 
 /* Layer 2c: Whisper-subtle ambient glass micro-dust (luminous in dark areas only via screen blend) */
 .crt-dust {
+  mix-blend-mode: screen;
+  opacity: calc(var(--crt-dust-base, 0.065) * var(--crt-dust, 1));
+}
+
+.crt-dust::before {
+  content: '';
+  position: absolute;
+  inset: 0;
   background-image: url('../assets/texture-grain.jpg');
   background-size: 620px 620px;
   background-repeat: repeat;
-  mix-blend-mode: screen;
-  opacity: 0.065;
   animation: crtDustBreathe 17s ease-in-out infinite;
 }
 
-/* Layer 3: Curved lead-glass ambient specular sheen + electron-beam corner vignette */
-.crt-glass {
+/* Layer 3: Curved lead-glass ambient specular sheen (::before) + electron-beam corner vignette (::after) */
+.crt-glass::before,
+.crt-glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.crt-glass::before {
+  opacity: calc(0.5 * var(--crt-glare, 1));
   background:
     /* Upper-left curved glass room reflection */
     radial-gradient(
       ellipse 64% 30% at 24% 3%,
-      rgba(255, 255, 255, 0.145) 0%,
-      rgba(220, 242, 255, 0.048) 44%,
+      rgba(255, 255, 255, 0.29) 0%,
+      rgba(220, 242, 255, 0.096) 44%,
       rgba(255, 255, 255, 0) 72%
     ),
     /* Subtle lower-right glass curve ambient bounce */
     radial-gradient(
       ellipse 44% 22% at 85% 93%,
-      rgba(195, 228, 255, 0.055) 0%,
+      rgba(195, 228, 255, 0.11) 0%,
       rgba(195, 228, 255, 0) 68%
-    ),
+    );
+}
+
+.crt-glass::after {
+  opacity: calc(0.5 * var(--crt-vignette, 1));
+  background:
     /* Natural tube edge & corner luminance falloff */
     radial-gradient(
       ellipse 84% 82% at 50% 49%,
       rgba(0, 0, 0, 0) 56%,
-      rgba(4, 14, 34, 0.13) 80%,
-      rgba(2, 8, 22, 0.34) 100%
+      rgba(4, 14, 34, 0.26) 80%,
+      rgba(2, 8, 22, 0.68) 100%
     );
   box-shadow:
-    inset 0 0 32px rgba(0, 10, 28, 0.34),
-    inset 0 0 6px rgba(0, 6, 18, 0.44),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    inset 0 0 32px rgba(0, 10, 28, 0.68),
+    inset 0 0 6px rgba(0, 6, 18, 0.88),
+    inset 0 1px 0 rgba(255, 255, 255, 0.44);
 }
 
 /* Phosphor color & gamma response (applied to content containers so fixed layers stay viewport-pinned) */
@@ -121,8 +207,16 @@ html[data-crt="on"] .xp-desktop-wrap,
 html[data-crt="on"] .xp-taskbar,
 html[data-crt="on"] .viewer-backdrop,
 html[data-crt="on"] .xp-dialog,
-html[data-crt="on"] .win {
-  filter: contrast(1.055) brightness(1.02) saturate(1.10);
+html[data-crt="on"] .win,
+html[data-crt="deep"] .xp-desktop-wrap,
+html[data-crt="deep"] .xp-taskbar,
+html[data-crt="deep"] .viewer-backdrop,
+html[data-crt="deep"] .xp-dialog,
+html[data-crt="deep"] .win {
+  filter:
+    contrast(calc(1 + var(--crt-contrast-delta, 0.055) * var(--crt-punch, 1)))
+    brightness(calc(1 + var(--crt-bright-delta, 0.02) * var(--crt-punch, 1)))
+    saturate(calc(1 + var(--crt-sat-delta, 0.10) * var(--crt-punch, 1)));
 }
 
 /* Subtle phosphor halation on luminous Luna windows & white chrome */
@@ -131,7 +225,7 @@ html[data-crt="on"] .xp-dialog,
 html[data-crt="on"] .win,
 html[data-crt="on"] .viewer-win {
   box-shadow:
-    0 0 26px rgba(138, 202, 255, 0.22),
+    0 0 calc(26px * var(--crt-bloom, 1)) rgba(138, 202, 255, calc(0.22 * var(--crt-bloom, 1))),
     0 18px 46px rgba(0, 16, 54, 0.48),
     inset 0 0 0 1px rgba(145, 206, 255, 0.58);
 }
@@ -143,28 +237,33 @@ html[data-crt="on"] .tb,
 html[data-crt="on"] .viewer-bar,
 html[data-crt="on"] .aim-win-bar {
   text-shadow:
-    -0.45px 0 rgba(255, 84, 84, 0.34),
-    0.45px 0 rgba(72, 214, 255, 0.36),
-    0 0 6px rgba(215, 240, 255, 0.42),
+    calc(var(--crt-chroma-px, 0.45px) * var(--crt-chroma, 1) * -1) 0 rgba(255, 84, 84, calc(0.34 * var(--crt-chroma, 1))),
+    calc(var(--crt-chroma-px, 0.45px) * var(--crt-chroma, 1)) 0 rgba(72, 214, 255, calc(0.36 * var(--crt-chroma, 1))),
+    0 0 calc(6px * var(--crt-bloom, 1)) rgba(215, 240, 255, calc(0.42 * var(--crt-bloom, 1))),
     1px 1px 1px rgba(0, 18, 68, 0.85);
 }
 
 html[data-crt="on"] #map-canvas,
 html[data-crt="on"] #wave-canvas,
-html[data-crt="on"] #share-film-canvas {
-  filter: contrast(1.04) saturate(1.08);
+html[data-crt="on"] #share-film-canvas,
+html[data-crt="deep"] #map-canvas,
+html[data-crt="deep"] #wave-canvas,
+html[data-crt="deep"] #share-film-canvas {
+  filter:
+    contrast(calc(1 + var(--crt-canvas-contrast-delta, 0.04) * var(--crt-punch, 1)))
+    saturate(calc(1 + var(--crt-canvas-sat-delta, 0.08) * var(--crt-punch, 1)));
 }
 
 /* ========================================================================= */
 /* CRT+ DEEP MODE (Dim-Room Late-Night Curved Tube Glow)                     */
 /* ========================================================================= */
-html[data-crt="deep"] .crt-bloom {
+html[data-crt="deep"] .crt-bloom::before {
   background:
     radial-gradient(
       ellipse 78% 70% at 50% 47%,
-      rgba(170, 224, 255, 0.13) 0%,
-      rgba(116, 182, 255, 0.048) 54%,
-      rgba(16, 36, 74, 0.075) 100%
+      rgba(170, 224, 255, 0.26) 0%,
+      rgba(116, 182, 255, 0.096) 54%,
+      rgba(16, 36, 74, 0.15) 100%
     );
 }
 
@@ -174,59 +273,47 @@ html[data-crt="deep"] .crt-phosphor {
       180deg,
       rgba(0, 8, 24, 0) 0px,
       rgba(0, 8, 24, 0) 1.5px,
-      rgba(0, 8, 24, 0.115) 1.5px,
-      rgba(0, 8, 24, 0.115) 3px
+      rgba(0, 8, 24, 0.23) 1.5px,
+      rgba(0, 8, 24, 0.23) 3px
     ),
     repeating-linear-gradient(
       90deg,
-      rgba(255, 48, 48, 0.055) 0px,
-      rgba(255, 48, 48, 0.055) 1px,
-      rgba(56, 255, 112, 0.042) 1px,
-      rgba(56, 255, 112, 0.042) 2px,
-      rgba(64, 156, 255, 0.062) 2px,
-      rgba(64, 156, 255, 0.062) 3px
+      rgba(255, 48, 48, 0.11) 0px,
+      rgba(255, 48, 48, 0.11) 1px,
+      rgba(56, 255, 112, 0.084) 1px,
+      rgba(56, 255, 112, 0.084) 2px,
+      rgba(64, 156, 255, 0.124) 2px,
+      rgba(64, 156, 255, 0.124) 3px
     );
 }
 
-html[data-crt="deep"] .crt-grain {
-  opacity: 0.28;
-}
-
-html[data-crt="deep"] .crt-dust {
-  opacity: 0.11;
-}
-
-html[data-crt="deep"] .crt-glass {
+html[data-crt="deep"] .crt-glass::before {
   background:
     radial-gradient(
       ellipse 66% 32% at 23% 3%,
-      rgba(255, 255, 255, 0.19) 0%,
-      rgba(220, 242, 255, 0.065) 44%,
+      rgba(255, 255, 255, 0.38) 0%,
+      rgba(220, 242, 255, 0.13) 44%,
       rgba(255, 255, 255, 0) 74%
     ),
     radial-gradient(
       ellipse 46% 24% at 86% 93%,
-      rgba(195, 228, 255, 0.08) 0%,
+      rgba(195, 228, 255, 0.16) 0%,
       rgba(195, 228, 255, 0) 68%
-    ),
+    );
+}
+
+html[data-crt="deep"] .crt-glass::after {
+  background:
     radial-gradient(
       ellipse 80% 78% at 50% 49%,
       rgba(0, 0, 0, 0) 48%,
-      rgba(4, 14, 34, 0.22) 76%,
-      rgba(1, 6, 18, 0.52) 100%
+      rgba(4, 14, 34, 0.44) 76%,
+      rgba(1, 6, 18, 0.92) 100%
     );
   box-shadow:
-    inset 0 0 60px rgba(0, 8, 24, 0.56),
-    inset 0 0 12px rgba(0, 5, 16, 0.65),
-    inset 0 1px 0 rgba(255, 255, 255, 0.26);
-}
-
-html[data-crt="deep"] .xp-desktop-wrap,
-html[data-crt="deep"] .xp-taskbar,
-html[data-crt="deep"] .viewer-backdrop,
-html[data-crt="deep"] .xp-dialog,
-html[data-crt="deep"] .win {
-  filter: contrast(1.09) brightness(1.035) saturate(1.16);
+    inset 0 0 60px rgba(0, 8, 24, 0.85),
+    inset 0 0 12px rgba(0, 5, 16, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.52);
 }
 
 html[data-crt="deep"] .xp-window,
@@ -234,7 +321,7 @@ html[data-crt="deep"] .xp-dialog,
 html[data-crt="deep"] .win,
 html[data-crt="deep"] .viewer-win {
   box-shadow:
-    0 0 42px rgba(120, 198, 255, 0.34),
+    0 0 calc(42px * var(--crt-bloom, 1)) rgba(120, 198, 255, calc(0.34 * var(--crt-bloom, 1))),
     0 20px 52px rgba(0, 12, 42, 0.58),
     inset 0 0 0 1px rgba(165, 220, 255, 0.72);
 }
@@ -245,9 +332,9 @@ html[data-crt="deep"] .tb,
 html[data-crt="deep"] .viewer-bar,
 html[data-crt="deep"] .aim-win-bar {
   text-shadow:
-    -0.8px 0 rgba(255, 76, 76, 0.48),
-    0.8px 0 rgba(68, 218, 255, 0.52),
-    0 0 9px rgba(215, 242, 255, 0.58),
+    calc(var(--crt-chroma-px, 0.8px) * var(--crt-chroma, 1) * -1) 0 rgba(255, 76, 76, calc(0.48 * var(--crt-chroma, 1))),
+    calc(var(--crt-chroma-px, 0.8px) * var(--crt-chroma, 1)) 0 rgba(68, 218, 255, calc(0.52 * var(--crt-chroma, 1))),
+    0 0 calc(9px * var(--crt-bloom, 1)) rgba(215, 242, 255, calc(0.58 * var(--crt-bloom, 1))),
     1px 1px 1px rgba(0, 16, 62, 0.9);
 }
 
@@ -255,15 +342,9 @@ html[data-crt="deep"] .odo-big,
 html[data-crt="deep"] .aim-log-title,
 html[data-crt="deep"] .lm-slide-title {
   text-shadow:
-    -0.5px 0 rgba(255, 80, 80, 0.22),
-    0.5px 0 rgba(40, 190, 255, 0.24),
-    0 0 8px rgba(120, 190, 255, 0.22);
-}
-
-html[data-crt="deep"] #map-canvas,
-html[data-crt="deep"] #wave-canvas,
-html[data-crt="deep"] #share-film-canvas {
-  filter: contrast(1.07) saturate(1.13);
+    calc(-0.5px * var(--crt-chroma, 1)) 0 rgba(255, 80, 80, calc(0.22 * var(--crt-chroma, 1))),
+    calc(0.5px * var(--crt-chroma, 1)) 0 rgba(40, 190, 255, calc(0.24 * var(--crt-chroma, 1))),
+    0 0 calc(8px * var(--crt-bloom, 1)) rgba(120, 190, 255, calc(0.22 * var(--crt-bloom, 1)));
 }
 
 /* Native Windows XP System Tray CRT Toggle Button */
@@ -329,18 +410,18 @@ html[data-crt="deep"] #share-film-canvas {
 }
 
 @keyframes crtDustBreathe {
-  0%, 100% { opacity: 0.05; }
-  48%      { opacity: 0.095; }
+  0%, 100% { opacity: 0.78; }
+  48%      { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .crt-bloom,
+  .crt-bloom::before,
   .crt-phosphor,
   .crt-grain,
-  .crt-dust {
+  .crt-dust::before {
     animation: none;
   }
-  .crt-bloom {
+  .crt-bloom::before {
     opacity: 0.97;
   }
 }
