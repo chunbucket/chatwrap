@@ -310,10 +310,16 @@ test('extract-chat.py requires explicit opt-in for redacted text, strips EXIF & 
     assert.equal(vd.links[0].cat, 'web');
     assert.equal(vd.links[0].month, '2026-03');
 
-    // Verify pre-redacted excerpts file is 0600, decoded attributedBody, and redacted all sensitive patterns
+    // Verify pre-redacted excerpts file is 0600, decoded attributedBody, photoContext, and redacted all sensitive patterns
     const excerptsPath = path.join(outDir, 'scratch/redacted-excerpts.json');
     assert.equal(fs.statSync(excerptsPath).mode & 0o777, 0o600);
     const excerptsRaw = fs.readFileSync(excerptsPath, 'utf8');
+    const excerptsObj = JSON.parse(excerptsRaw);
+    assert.ok(Array.isArray(excerptsObj.photoContext), 'photoContext should be exported in Option B');
+    assert.equal(excerptsObj.photoContext.length, 1);
+    assert.equal(excerptsObj.photoContext[0].src, 'media/extracted/p-0001.jpg');
+    assert.equal('_ts' in wd.photos[0], false, 'wrapped-data photos must not leak _ts');
+    assert.equal('_mid' in wd.photos[0], false, 'wrapped-data photos must not leak _mid');
     assert.ok(excerptsRaw.includes('Decoded blob mentioning ████'), 'attributedBody should be decoded and denylist-redacted');
     for (const secret of ['+15550109999', 'mock.member@example.org', 'SYNTHETIC_CODENAME_OMEGA', 'secretvalue9999', '/Users/example']) {
       assert.equal(excerptsRaw.includes(secret), false, `redacted-excerpts.json leaked: ${secret}`);
@@ -607,6 +613,95 @@ c.commit(); c.close()
     assert.deepEqual(wdFull.meta.members.map(m => m.id), ['Elena Park', 'Jordan Kim', 'Kai Rivera']);
     const val = validateWrappedBundle(outDir);
     assert.equal(val.ok, true, `Validation failed on full names: ${val.errors.join('; ')}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('search-photos.py ranks topically matched photos above unrelated high-react photos', () => {
+  const tmpDir = fs.mkdtempSync(path.join('/tmp', 'chatwrap-search-photos-'));
+  const SEARCH_SCRIPT = path.join(ROOT, 'scripts/search-photos.py');
+  try {
+    fs.mkdirSync(path.join(tmpDir, 'data'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'scratch'), { recursive: true });
+
+    const wd = {
+      photos: [
+        { src: 'media/extracted/p-0001.jpg', date: '2026-04-03', month: '2026-04', who: 'A', city: 'New York City', reacts: 9 },
+        { src: 'media/extracted/p-0002.jpg', date: '2026-04-12', month: '2026-04', who: 'B', city: 'Tokyo', reacts: 1 },
+        { src: 'media/extracted/p-0003.jpg', date: '2026-04-20', month: '2026-04', who: 'C', city: 'Tokyo', reacts: 3 },
+      ],
+      landmarks: [
+        {
+          month: '2026-04',
+          date: '2026-04-12',
+          city: 'Tokyo',
+          title: 'Late Night Ramen Run',
+          subtitle: 'B waited 40 minutes for spicy miso broth in Shibuya',
+          quote: 'worth every second in the rain',
+          quoteWho: 'B',
+          quoteDate: '2026-04-12',
+          photo: 'media/extracted/p-0001.jpg',
+        },
+      ],
+      peakMoments: [],
+    };
+    const excerpts = {
+      photoContext: [
+        {
+          src: 'media/extracted/p-0001.jpg',
+          date: '2026-04-03',
+          month: '2026-04',
+          time: '14:05',
+          who: 'A',
+          city: 'New York City',
+          reacts: 9,
+          sameMsgText: 'new desk lamp setup finally arrived',
+          nearby: ['14:06 C: clean cable management'],
+        },
+        {
+          src: 'media/extracted/p-0002.jpg',
+          date: '2026-04-12',
+          month: '2026-04',
+          time: '23:18',
+          who: 'B',
+          city: 'Tokyo',
+          reacts: 1,
+          sameMsgText: 'spicy miso ramen broth worth every second',
+          nearby: ['23:15 B: 40 minute line in shibuya rain', '23:20 A: save me a bowl'],
+        },
+        {
+          src: 'media/extracted/p-0003.jpg',
+          date: '2026-04-20',
+          month: '2026-04',
+          time: '09:10',
+          who: 'C',
+          city: 'Tokyo',
+          reacts: 3,
+          sameMsgText: 'morning matcha before the train',
+          nearby: ['09:12 A: shinkansen window seat'],
+        },
+      ],
+      excerpts: [],
+    };
+    fs.writeFileSync(path.join(tmpDir, 'data/wrapped-data.json'), JSON.stringify(wd));
+    fs.writeFileSync(path.join(tmpDir, 'scratch/redacted-excerpts.json'), JSON.stringify(excerpts));
+
+    const r1 = spawnSync('python3', [
+      SEARCH_SCRIPT, '--root', tmpDir, '--month', '2026-04', '--query', 'spicy ramen shibuya broth', '--top', '3',
+    ], { encoding: 'utf8' });
+    assert.equal(r1.status, 0, `stderr=${r1.stderr} stdout=${r1.stdout}`);
+    const j1 = JSON.parse(r1.stdout);
+    assert.equal(j1.ok, true);
+    assert.equal(j1.candidates[0].src, 'media/extracted/p-0002.jpg', 'Topical ramen photo must outrank higher-react desk lamp photo');
+
+    const r2 = spawnSync('python3', [
+      SEARCH_SCRIPT, '--root', tmpDir, '--from-wrapped', '--top', '3',
+    ], { encoding: 'utf8' });
+    assert.equal(r2.status, 0, `stderr=${r2.stderr} stdout=${r2.stdout}`);
+    const j2 = JSON.parse(r2.stdout);
+    assert.equal(j2.ok, true);
+    assert.equal(j2.results[0].candidates[0].src, 'media/extracted/p-0002.jpg');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

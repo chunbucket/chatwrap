@@ -27,6 +27,7 @@ Privacy & safety contract:
   `scratch/extraction-report.json` (0600) so partial coverage is never hidden.
 """
 import argparse
+import bisect
 import calendar
 import concurrent.futures
 import datetime
@@ -1454,6 +1455,8 @@ def main(argv=None):
         omitted_sensitive_links = 0
         msg_sender_by_id = {}
         msg_date_by_id = {}
+        msg_time_by_id = {}
+        msg_ts_by_id = {}
         msg_guid_by_id = {}
         msg_note_by_id = {}
         msg_urls_by_id = {}
@@ -1478,6 +1481,8 @@ def main(argv=None):
             who = me_label if is_from_me else handle_map.get(int(hid or 0), member_ids[1])
             msg_sender_by_id[int(msg_id)] = who
             msg_date_by_id[int(msg_id)] = ds
+            msg_time_by_id[int(msg_id)] = hhmm
+            msg_ts_by_id[int(msg_id)] = ts_sec
             if msg_guid:
                 msg_guid_by_id[int(msg_id)] = str(msg_guid)
 
@@ -1835,6 +1840,9 @@ def main(argv=None):
                             "lon": lon,
                             "caption": "",
                             "reacts": ph_reacts,
+                            "_mid": mid,
+                            "_ts": msg_ts_by_id.get(mid, 0),
+                            "_time": msg_time_by_id.get(mid, ""),
                             "_bytes": abs_dst.stat().st_size if abs_dst.is_file() else 0,
                         })
 
@@ -1898,8 +1906,50 @@ def main(argv=None):
             })
             monthly_summaries.append(f"{m:02d}/{year} — {mo_name}: {month_counts[m - 1]} messages (placeholder summary).")
 
+        photo_context = []
+        if args.include_redacted_text and exported_photos:
+            ex_ts = [int(x.get("_ts", 0)) for x in redacted_excerpts]
+            window_sec = 1200  # +/- 20 minutes around each photo
+            for ph in exported_photos:
+                p_ts = int(ph.get("_ts", 0))
+                p_mid = int(ph.get("_mid", -1))
+                same_txt = (msg_note_by_id.get(p_mid) or "").strip()[:180]
+                nearby = []
+                if p_ts > 0 and ex_ts:
+                    lo = bisect.bisect_left(ex_ts, p_ts - window_sec)
+                    hi = bisect.bisect_right(ex_ts, p_ts + window_sec)
+                    before = []
+                    after = []
+                    for idx_ex in range(lo, hi):
+                        ex = redacted_excerpts[idx_ex]
+                        txt = (ex.get("text") or "").strip()
+                        if not txt:
+                            continue
+                        if same_txt and txt == same_txt and ex.get("date") == ph["date"] and ex.get("who") == ph["who"]:
+                            continue
+                        line = f"{ex.get('time', '')} {ex.get('who', '')}: {txt[:140]}".strip()
+                        if int(ex.get("_ts", 0)) <= p_ts:
+                            before.append(line)
+                        else:
+                            after.append(line)
+                    nearby = before[-3:] + after[:4]
+                photo_context.append({
+                    "src": ph["src"],
+                    "date": ph["date"],
+                    "month": ph["month"],
+                    "time": ph.get("_time", ""),
+                    "who": ph["who"],
+                    "city": ph["city"],
+                    "reacts": int(ph.get("reacts", 0)),
+                    "sameMsgText": same_txt,
+                    "nearby": nearby,
+                })
+
         for ph in exported_photos:
             ph.pop("_bytes", None)
+            ph.pop("_mid", None)
+            ph.pop("_ts", None)
+            ph.pop("_time", None)
 
         raw_title = re.sub(r"[\r\n\t]+", " ", args.title.strip())[:48]
         if raw_title and raw_title != "GROUP CHAT":
@@ -1997,6 +2047,7 @@ def main(argv=None):
                     "topReactedQuotes": top_reacted_quotes,
                     "peakBursts": peak_bursts,
                     "monthlyTopQuotes": monthly_top_quotes,
+                    "photoContext": photo_context,
                     "excerpts": clean_excerpts,
                 },
                 mode=0o600,
