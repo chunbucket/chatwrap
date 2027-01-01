@@ -392,9 +392,9 @@
       }
       if (!nextReady && !nextError) {
         if (lastChatName && lastIsDm) {
-          titleEl.textContent = `Booting up your chat with "${lastChatName}"...`;
+          titleEl.textContent = `Booting up your chat with ${lastChatName}...`;
         } else if (lastChatName) {
-          titleEl.textContent = `Booting up "${lastChatName}"...`;
+          titleEl.textContent = `Booting up ${lastChatName}...`;
         } else {
           titleEl.textContent = 'Booting up chatwrap...';
         }
@@ -451,9 +451,9 @@
         floorPct = 100;
         ceilingPct = 100;
         if (lastChatName && lastIsDm) {
-          titleEl.textContent = `Your chat with "${lastChatName}" is ready!`;
+          titleEl.textContent = `Your chat with ${lastChatName} is ready!`;
         } else if (lastChatName) {
-          titleEl.textContent = `"${lastChatName}" is ready!`;
+          titleEl.textContent = `${lastChatName} is ready!`;
         } else {
           titleEl.textContent = 'chatwrap is ready!';
         }
