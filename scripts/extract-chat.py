@@ -29,6 +29,7 @@ Privacy & safety contract:
 import argparse
 import calendar
 import datetime
+import hashlib
 import json
 import os
 import pathlib
@@ -36,6 +37,7 @@ import plistlib
 import re
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import urllib.parse
@@ -362,18 +364,25 @@ COARSE_METROS = [
     ("Las Vegas", 36.2, -115.1), ("Phoenix", 33.4, -112.1), ("Minneapolis", 45.0, -93.3),
     ("Detroit", 42.3, -83.0), ("Honolulu", 21.3, -157.9), ("Anchorage", 61.2, -149.9),
     ("Toronto", 43.7, -79.4), ("Montreal", 45.5, -73.6), ("Vancouver", 49.3, -123.1),
-    ("Mexico City", 19.4, -99.1), ("Cancun", 21.2, -86.8), ("Oaxaca", 17.1, -96.7),
-    ("Guadalajara", 20.7, -103.3), ("Bogota", 4.7, -74.1), ("Medellin", 6.2, -75.6),
+    ("Mexico City", 19.4, -99.1), ("Cancun", 21.2, -86.8), ("Tulum", 20.2, -87.5),
+    ("Cabo San Lucas", 22.9, -109.9), ("San Jose del Cabo", 23.1, -109.7),
+    ("Puerto Vallarta", 20.7, -105.2), ("Oaxaca", 17.1, -96.7),
+    ("Guadalajara", 20.7, -103.3), ("Palm Springs", 33.8, -116.5), ("Lake Tahoe", 39.1, -120.0),
+    ("Aspen", 39.2, -106.8), ("Park City", 40.6, -111.5), ("Charleston", 32.8, -79.9),
+    ("Key West", 24.6, -81.8), ("Nassau", 25.1, -77.3), ("Punta Cana", 18.6, -68.4),
+    ("Quito", -0.2, -78.5), ("Bogota", 4.7, -74.1), ("Medellin", 6.2, -75.6),
     ("Lima", -12.0, -77.0), ("Sao Paulo", -23.6, -46.6), ("Rio de Janeiro", -22.9, -43.2),
     ("Buenos Aires", -34.6, -58.4), ("Santiago", -33.4, -70.7), ("San Juan", 18.5, -66.1),
-    ("London", 51.5, -0.1), ("Paris", 48.9, 2.4), ("Amsterdam", 52.4, 4.9),
+    ("London", 51.5, -0.1), ("Paris", 48.9, 2.4), ("Nice", 43.7, 7.3), ("Amsterdam", 52.4, 4.9),
     ("Berlin", 52.5, 13.4), ("Munich", 48.1, 11.6), ("Barcelona", 41.4, 2.2),
-    ("Madrid", 40.4, -3.7), ("Lisbon", 38.7, -9.1), ("Porto", 41.2, -8.6),
+    ("Madrid", 40.4, -3.7), ("Ibiza", 38.9, 1.4), ("Mallorca", 39.6, 2.6),
+    ("Lisbon", 38.7, -9.1), ("Porto", 41.2, -8.6),
     ("Rome", 41.9, 12.5), ("Milan", 45.5, 9.2), ("Florence", 43.8, 11.3),
-    ("Venice", 45.4, 12.3), ("Zurich", 47.4, 8.5), ("Vienna", 48.2, 16.4),
-    ("Prague", 50.1, 14.4), ("Copenhagen", 55.7, 12.6), ("Stockholm", 59.3, 18.1),
-    ("Oslo", 59.9, 10.8), ("Dublin", 53.3, -6.3), ("Edinburgh", 56.0, -3.2),
-    ("Athens", 38.0, 23.7), ("Istanbul", 41.0, 29.0), ("Brussels", 50.8, 4.4),
+    ("Venice", 45.4, 12.3), ("Amalfi", 40.6, 14.6), ("Zurich", 47.4, 8.5), ("Geneva", 46.2, 6.1),
+    ("Vienna", 48.2, 16.4), ("Prague", 50.1, 14.4), ("Copenhagen", 55.7, 12.6),
+    ("Stockholm", 59.3, 18.1), ("Oslo", 59.9, 10.8), ("Dublin", 53.3, -6.3), ("Edinburgh", 56.0, -3.2),
+    ("Athens", 38.0, 23.7), ("Santorini", 36.4, 25.4), ("Mykonos", 37.4, 25.3),
+    ("Istanbul", 41.0, 29.0), ("Brussels", 50.8, 4.4),
     ("Warsaw", 52.2, 21.0), ("Budapest", 47.5, 19.0), ("Reykjavik", 64.1, -21.9),
     ("Tokyo", 35.7, 139.7), ("Kyoto", 35.0, 135.8), ("Osaka", 34.7, 135.5), ("Sapporo", 43.1, 141.4),
     ("Fukuoka", 33.6, 130.4), ("Okinawa", 26.2, 127.7), ("Seoul", 37.6, 127.0), ("Busan", 35.2, 129.1),
@@ -541,18 +550,147 @@ def extract_lplink_preview(file_path: pathlib.Path):
 
 def sniff_image_mime(file_path: pathlib.Path):
     """Detect raw raster image bytes inside Apple .pluginPayloadAttachment preview thumbnails."""
+    info = inspect_preview_image(file_path)
+    return info["mime"] if info else None
+
+
+def inspect_preview_image(file_path: pathlib.Path):
+    """Inspect a cached rich-link image attachment for MIME, pixel dimensions, byte size, and SHA-256."""
     try:
-        with open(file_path, "rb") as fh:
-            head = fh.read(16)
-        if head.startswith(b"\xff\xd8\xff"):
-            return "image/jpeg"
-        if head.startswith(b"\x89PNG\r\n\x1a\n"):
-            return "image/png"
-        if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-            return "image/webp"
+        size = file_path.stat().st_size
+        if size < 128 or size > 25 * 1024 * 1024:
+            return None
+        raw = file_path.read_bytes()
+        mime = None
+        w = 0
+        h = 0
+        if raw.startswith(b"\x89PNG\r\n\x1a\n") and len(raw) >= 24:
+            mime = "image/png"
+            w, h = struct.unpack(">II", raw[16:24])
+        elif raw.startswith(b"\xff\xd8\xff"):
+            mime = "image/jpeg"
+            i = 2
+            n = len(raw)
+            while i + 9 < n:
+                if raw[i] != 0xFF:
+                    break
+                while i < n and raw[i] == 0xFF:
+                    i += 1
+                if i >= n:
+                    break
+                mk = raw[i]
+                i += 1
+                if mk in (0xD8, 0xD9) or (0xD0 <= mk <= 0xD7):
+                    continue
+                if i + 2 > n:
+                    break
+                seg_len = struct.unpack(">H", raw[i:i + 2])[0]
+                if seg_len < 2 or i + seg_len > n:
+                    break
+                if mk in (0xC0, 0xC1, 0xC2, 0xC3) and seg_len >= 7:
+                    h, w = struct.unpack(">HH", raw[i + 3:i + 7])
+                    break
+                i += seg_len
+        elif len(raw) >= 30 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            mime = "image/webp"
+            chunk = raw[12:16]
+            if chunk == b"VP8X" and len(raw) >= 30:
+                w = 1 + int.from_bytes(raw[24:27], "little")
+                h = 1 + int.from_bytes(raw[27:30], "little")
+            elif chunk == b"VP8 " and len(raw) >= 30 and raw[23:26] == b"\x9d\x01\x2a":
+                w = struct.unpack("<H", raw[26:28])[0] & 0x3FFF
+                h = struct.unpack("<H", raw[28:30])[0] & 0x3FFF
+            elif chunk == b"VP8L" and len(raw) >= 25 and raw[20] == 0x2F:
+                bits = struct.unpack("<I", raw[21:25])[0]
+                w = 1 + (bits & 0x3FFF)
+                h = 1 + ((bits >> 14) & 0x3FFF)
+        if not mime:
+            return None
+        return {
+            "path": file_path,
+            "mime": mime,
+            "w": int(w),
+            "h": int(h),
+            "size": int(size),
+            "sha": hashlib.sha256(raw).hexdigest()[:16],
+        }
     except Exception:
         return None
-    return None
+
+
+def resolve_link_preview_images(link_img_candidates: dict, local_link_previews: dict, local_media_map: dict, media_seq: int):
+    """
+    Pick genuine hero preview images vs compact site icons for rich-link previews.
+    - Apple iMessage stores multiple .pluginPayloadAttachment images per link, often putting
+      the site favicon/logo (e.g. 180x180 apple-touch-icon or 1024x1024 X logo) FIRST and
+      the real tweet/article photo SECOND.
+    - Any image whose exact bytes repeat across >=2 distinct URLs is a generic site logo/icon,
+      never a hero banner. Small square icons (<=256px) and ultra-low-entropy large square
+      vector logos (e.g. flat monochrome X logo) are also demoted to compact `icon`.
+    """
+    hash_url_counts = {}
+    for t_url, cands in link_img_candidates.items():
+        for sh in {c["sha"] for c in cands}:
+            hash_url_counts[sh] = hash_url_counts.get(sh, 0) + 1
+
+    def is_generic_or_icon(c, t_url: str, site_name: str):
+        if hash_url_counts.get(c["sha"], 0) >= 2:
+            return True
+        w, h, sz = c["w"], c["h"], c["size"]
+        if w > 0 and h > 0 and w == h:
+            if w <= 256:
+                return True
+            # X/Twitter caches 400x400 profile avatars on text-only tweets; render those as compact header icons, not cropped banners
+            is_x = ("x.com/" in t_url.lower() or "twitter.com/" in t_url.lower() or "formerly twitter" in (site_name or "").lower())
+            if is_x and w <= 400:
+                return True
+            # Flat monochrome/vector site logos (e.g. 1024x1024 X mark at 13-46 KB)
+            if w >= 512 and (sz / float(w * h)) < 0.06:
+                return True
+        return False
+
+    for t_url, cands in link_img_candidates.items():
+        if not cands:
+            continue
+        entry_pv = local_link_previews.setdefault(t_url, {"title": "", "summary": "", "siteName": ""})
+        site_name = entry_pv.get("siteName") or ""
+        heroes = [c for c in cands if not is_generic_or_icon(c, t_url, site_name) and c["size"] >= 4096]
+        if heroes:
+            best = max(
+                heroes,
+                key=lambda c: (
+                    1 if (c["w"] > 0 and c["h"] > 0 and c["w"] != c["h"]) else 0,
+                    c["w"] * c["h"],
+                    c["size"],
+                ),
+            )
+            media_seq += 1
+            media_id = f"m-{media_seq:04d}"
+            local_media_map[media_id] = {
+                "path": str(best["path"]),
+                "mime": best["mime"],
+                "kind": "image",
+            }
+            entry_pv["image"] = f"/api/local-media/{media_id}"
+        else:
+            # Compact text card with a small header favicon instead of a giant logo banner
+            icon_cand = min(
+                cands,
+                key=lambda c: (
+                    0 if (c["w"] > 0 and c["w"] == c["h"]) else 1,
+                    abs((c["w"] or 180) - 180),
+                    c["size"],
+                ),
+            )
+            media_seq += 1
+            media_id = f"m-{media_seq:04d}"
+            local_media_map[media_id] = {
+                "path": str(icon_cand["path"]),
+                "mime": icon_cand["mime"],
+                "kind": "image",
+            }
+            entry_pv["icon"] = f"/api/local-media/{media_id}"
+    return media_seq
 
 
 TAPBACK_EMOJI = {
@@ -631,18 +769,19 @@ def detect_peak_bursts(excerpts: list, max_bursts: int = 20):
     return chosen
 
 
-def write_build_status(scratch_dir: pathlib.Path, phase: str, step: int, total_steps: int, label: str):
-    write_json_atomic(
-        scratch_dir / "build-status.json",
-        {
-            "phase": phase,
-            "step": int(step),
-            "totalSteps": int(total_steps),
-            "label": str(label),
-            "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
-        },
-        mode=0o600,
-    )
+def write_build_status(scratch_dir: pathlib.Path, phase: str, step: int, total_steps: int, label: str, progress=None, year=None):
+    payload = {
+        "phase": phase,
+        "step": int(step),
+        "totalSteps": int(total_steps),
+        "label": str(label),
+        "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+    if progress is not None:
+        payload["progress"] = max(0, min(100, int(round(progress))))
+    if year is not None:
+        payload["year"] = int(year)
+    write_json_atomic(scratch_dir / "build-status.json", payload, mode=0o600)
 
 
 def load_denylist(denylist_arg: str):
@@ -814,6 +953,24 @@ def main(argv=None):
     scratch_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
 
+    # Purge stale media/caches from previous runs so switching chats never leaks old photos or posters
+    if media_dir.is_dir():
+        for old_f in media_dir.iterdir():
+            if old_f.is_file():
+                old_f.unlink(missing_ok=True)
+    poster_cache = scratch_dir / "video-posters"
+    if poster_cache.is_dir():
+        shutil.rmtree(poster_cache, ignore_errors=True)
+    for stale_name in (
+        "local-vault-manifest.json",
+        "local-media-map.json",
+        "local-link-previews.json",
+        "redacted-excerpts.json",
+    ):
+        stale_p = scratch_dir / stale_name
+        if stale_p.exists():
+            stale_p.unlink(missing_ok=True)
+
     denylist_arg = args.denylist
     if not denylist_arg and args.from_selection and sel.get("has_denylist"):
         local_deny = scratch_dir / "denylist.txt"
@@ -822,12 +979,13 @@ def main(argv=None):
     denylist_terms, denylist_used = load_denylist(denylist_arg)
 
     total_steps = 5 if args.include_redacted_text else 3
-    write_build_status(scratch_dir, "reading_db", 1, total_steps, "Reading local Messages database (read-only)...")
+    write_build_status(scratch_dir, "reading_db", 1, total_steps, "Reading local Messages database (read-only)...", progress=8, year=year)
 
     uri = f"file:{urllib.parse.quote(os.path.abspath(args.db), safe='/')}?mode=ro"
     try:
         conn = sqlite3.connect(uri, uri=True)
     except sqlite3.Error:
+        write_build_status(scratch_dir, "error", 1, total_steps, "Could not open local Messages database (check macOS Full Disk Access).")
         emit_error("chat_db_unreadable")
 
     try:
@@ -836,6 +994,7 @@ def main(argv=None):
 
         exists_row = cur.execute("SELECT 1 FROM chat WHERE ROWID = ?", (chat_id,)).fetchone()
         if not exists_row:
+            write_build_status(scratch_dir, "error", 1, total_steps, "Selected chat was not found in the local Messages database.")
             emit_error("chat_not_found")
 
         # Build anonymized participant mapping strictly in memory (never emitted or saved)
@@ -1072,6 +1231,7 @@ def main(argv=None):
 
             gps_manifest = []
             image_candidates = []
+            link_img_candidates = {}
             file_seq = 0
             media_seq = 0
             for msg_id, att_id, raw_fname, mime, total_bytes in att_rows:
@@ -1099,20 +1259,12 @@ def main(argv=None):
                                         "siteName": pv["siteName"],
                                     }
                             else:
-                                img_mime = sniff_image_mime(src_p)
+                                img_info = inspect_preview_image(src_p)
                                 target_urls = msg_urls_by_id.get(mid) or []
-                                if img_mime and target_urls and src_p.stat().st_size >= 4096:
+                                if img_info and target_urls:
                                     t_url = target_urls[0]
-                                    entry_pv = local_link_previews.setdefault(t_url, {"title": "", "summary": "", "siteName": ""})
-                                    if not entry_pv.get("image"):
-                                        media_seq += 1
-                                        media_id = f"m-{media_seq:04d}"
-                                        local_media_map[media_id] = {
-                                            "path": str(src_p),
-                                            "mime": img_mime,
-                                            "kind": "image",
-                                        }
-                                        entry_pv["image"] = f"/api/local-media/{media_id}"
+                                    if t_url in seen_urls:
+                                        link_img_candidates.setdefault(t_url, []).append(img_info)
                     continue
 
                 is_image = (mime_l in SUPPORTED_IMAGE_MIMES) or (ext in SUPPORTED_IMAGE_EXTS)
@@ -1169,6 +1321,9 @@ def main(argv=None):
                         continue
                     image_candidates.append((mid, int(att_id), src_p, mime_l or "image/jpeg", who, ds, mo))
 
+            if link_img_candidates:
+                media_seq = resolve_link_preview_images(link_img_candidates, local_link_previews, local_media_map, media_seq)
+
             # Balance photo selection across all 12 months when attachments exceed --max-photos
             max_photos = max(1, args.max_photos)
             if args.export_media and len(image_candidates) > max_photos:
@@ -1215,14 +1370,36 @@ def main(argv=None):
 
             gps_by_att = {}
             if args.export_media and gps_manifest:
-                write_build_status(scratch_dir, "extracting_media", 2, total_steps, "Stripping photo EXIF & mapping coarse 0.1° locations...")
+                write_build_status(
+                    scratch_dir,
+                    "extracting_media",
+                    2,
+                    total_steps,
+                    f"Mapping coarse 0.1° locations for {len(gps_manifest)} photos...",
+                    progress=20 if args.include_redacted_text else 30,
+                    year=year,
+                )
                 manifest_path = scratch_dir / "attachments-manifest.json"
                 gps_out_path = scratch_dir / "coarse-gps.json"
                 write_json_atomic(manifest_path, gps_manifest, mode=0o600)
                 gps_by_att, gps_status = run_coarse_gps(manifest_path, gps_out_path, scratch_dir / "swift-modcache")
 
             if args.export_media:
+                total_imgs = len(image_candidates)
+                prog_start = 24 if args.include_redacted_text else 36
+                prog_end = 58 if args.include_redacted_text else 78
                 for idx_img, (mid, aid, src_p, mime_l, who, ds, mo) in enumerate(image_candidates, start=1):
+                    if total_imgs > 0 and (idx_img == 1 or idx_img % 4 == 0 or idx_img == total_imgs):
+                        pct_now = prog_start + (prog_end - prog_start) * (idx_img / float(total_imgs))
+                        write_build_status(
+                            scratch_dir,
+                            "extracting_media",
+                            2,
+                            total_steps,
+                            f"Stripping photo EXIF & resizing ({idx_img} / {total_imgs})...",
+                            progress=pct_now,
+                            year=year,
+                        )
                     rel_dst = f"media/extracted/p-{idx_img:04d}.jpg"
                     abs_dst = out_root / rel_dst
                     if not export_stripped_jpeg(src_p, abs_dst):
@@ -1398,8 +1575,9 @@ def main(argv=None):
 
         if local_vault_manifest:
             write_json_atomic(scratch_dir / "local-vault-manifest.json", local_vault_manifest, mode=0o600)
-            write_json_atomic(scratch_dir / "local-media-map.json", local_media_map, mode=0o600)
             files_written.append("scratch/local-vault-manifest.json")
+        if local_media_map:
+            write_json_atomic(scratch_dir / "local-media-map.json", local_media_map, mode=0o600)
         if local_link_previews:
             write_json_atomic(scratch_dir / "local-link-previews.json", local_link_previews, mode=0o600)
             files_written.append("scratch/local-link-previews.json")
@@ -1453,13 +1631,32 @@ def main(argv=None):
         if args.include_redacted_text:
             write_build_status(
                 scratch_dir,
+                "redacting",
+                3,
+                total_steps,
+                "Pre-redacting handles, links & excerpts locally...",
+                progress=64,
+                year=year,
+            )
+            write_build_status(
+                scratch_dir,
                 "writing_narrative",
                 4,
                 total_steps,
                 "Pre-redaction complete — drafting monthly stories, 2004 AIM highlights & Core Principles...",
+                progress=72,
+                year=year,
             )
         else:
-            write_build_status(scratch_dir, "ready", total_steps, total_steps, "Your Wrapped is ready — opening now!")
+            write_build_status(
+                scratch_dir,
+                "ready",
+                total_steps,
+                total_steps,
+                "Your Wrapped is ready — opening now!",
+                progress=100,
+                year=year,
+            )
 
         # Emit strictly opaque status to stdout (zero IDs, names, counts, dates, paths, or text)
         print(

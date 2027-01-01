@@ -633,6 +633,7 @@ body {
 
 .aim-side-pane { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .aim-attach { flex: 1; min-height: 0; display: flex; }
+.aim-attach[hidden] { display: none; }
 .aim-attach-card {
   width: 100%; display: flex; flex-direction: column; gap: 8px;
   background: #ffffff; border: 1px solid #9bb6d9; padding: 8px; cursor: pointer;

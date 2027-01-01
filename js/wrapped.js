@@ -13,7 +13,7 @@ import {
   stepCameraAnimation,
 } from './map-gestures.js';
 
-const DEFAULT_PALETTE = ['#c84900', '#004eb8', '#6a24d6', '#137a46', '#b8254b', '#0e7488'];
+const DEFAULT_PALETTE = ['#c84900', '#004eb8', '#6a24d6', '#137a46', '#b8254b', '#0e7488', '#8a4b08', '#2f5d9f', '#7c2d73', '#1f7a68'];
 let COLORS = {};
 let MEMBER_IDS = [];
 let CHAT_TITLE = 'Group Chat';
@@ -35,11 +35,22 @@ function escapeRegExp(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function escRedact(s) {
+  return esc(s).replace(/█+/g, m => `<span class="redacted-bar" aria-label="redacted">${m}</span>`);
+}
+
 function colorize(s) {
-  let out = esc(s).replace(/█+/g, m => `<span class="redacted-bar" aria-label="redacted">${m}</span>`);
+  const out = escRedact(s);
   if (!MEMBER_IDS.length) return out;
   const pat = new RegExp(`(?<!-)\\b(${MEMBER_IDS.map(escapeRegExp).join('|')})(['’]s)?\\b(?!-factor)`, 'g');
-  return out.replace(pat, (m, ch, poss) => `<strong class="c-${esc(ch)}">${esc(ch)}${poss || ''}</strong>`);
+  return out.replace(pat, (m, ch, poss, offset, str) => {
+    // Avoid highlighting ordinary English words "A" or "I" when followed by a lowercase word (e.g. "A quick...", "I wish...")
+    if ((ch === 'A' || ch === 'I') && !poss) {
+      const after = str.slice(offset + m.length);
+      if (/^\s+[a-z]/.test(after)) return m;
+    }
+    return `<strong class="c-${esc(ch)}">${esc(ch)}${poss || ''}</strong>`;
+  });
 }
 
 function fmtNum(n) {
@@ -88,7 +99,7 @@ function startClock() {
 async function boot() {
   startClock();
   const [data, landGeo] = await Promise.all([
-    fetch('data/wrapped-data.json').then(r => r.json()),
+    fetch('data/wrapped-data.json', { cache: 'no-store' }).then(r => r.json()),
     fetch('data/land.geojson').then(r => r.json()),
   ]);
 
@@ -198,8 +209,9 @@ async function boot() {
 
   // App state (starts on January 2026 in sync across map, timeline & breakdown — zero autoplay!)
   let activeView = 'map';
-  let activeLmIdx = 0;
-  let currentDay = landmarks[0] ? landmarks[0].dayIdx : 0;
+  const firstActiveLm = landmarks.findIndex(lm => Number(lm.msgCount || 0) > 0 || Boolean(lm.photo));
+  let activeLmIdx = firstActiveLm >= 0 ? firstActiveLm : 0;
+  let currentDay = landmarks[activeLmIdx] ? landmarks[activeLmIdx].dayIdx : 0;
   let tourPlaying = false;
   let photoFilterWho = 'all';
   let photoDensity = 'medium';
@@ -1399,6 +1411,7 @@ async function boot() {
         <div class="aim-sys">*** Edit <code>data/wrapped-data.json</code> locally on disk (or run Option B after explicit consent) to populate <code>peakMoments[]</code>.</div>
       `;
       aimAttachEl.innerHTML = '';
+      aimAttachEl.hidden = true;
       if (aimNextBtn) aimNextBtn.disabled = true;
       return;
     }
@@ -1434,6 +1447,7 @@ async function boot() {
     `;
 
     if (m.photo) {
+      aimAttachEl.hidden = false;
       aimAttachEl.innerHTML = `
         <div class="aim-attach-card" id="aim-inline-pic" role="button" tabindex="0">
           <div class="aim-attach-tag">AIM Direct Image (click to enlarge)</div>
@@ -1442,14 +1456,23 @@ async function boot() {
           <div class="aim-attach-cap">Attached from ${WRAP_YEAR} camera roll · ${esc(m.date)}</div>
         </div>
       `;
-      aimAttachEl.querySelector('#aim-inline-pic').addEventListener('click', () => {
+      const openAimPhoto = () => {
         openViewer({
           src: m.photo, date: m.date, city: m.title, who: m.lines[0]?.who || MEMBER_IDS[0] || 'A',
           caption: `${m.photoLabel || ''} · ${m.stat}`,
         });
+      };
+      const picEl = aimAttachEl.querySelector('#aim-inline-pic');
+      picEl.addEventListener('click', openAimPhoto);
+      picEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openAimPhoto();
+        }
       });
     } else {
       aimAttachEl.innerHTML = '';
+      aimAttachEl.hidden = true;
     }
   }
   if (aimNextBtn) aimNextBtn.addEventListener('click', () => { if (peakMoments.length) renderAimLog(activeAimIdx + 1); });
@@ -2672,13 +2695,13 @@ async function boot() {
       return `
         <article class="vg-card vg-link vg-link-rich" data-vid="${it._vid}">
           <a class="vg-stage link-stage" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" style="display:block;text-decoration:none;">
-            <img src="${esc(pv.image)}" alt="" loading="lazy" decoding="async">
+            <img src="${esc(pv.image)}" alt="" loading="lazy" decoding="async" onerror="this.closest('.vg-stage').style.display='none'">
             <span class="vg-corner-tag">${esc(pv.siteName || it.dom)}</span>
             <div class="vg-corner-right">${reactPill}</div>
           </a>
           <div class="vg-link-body">
-            ${pv.title ? `<a class="vg-link-title" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${colorize(pv.title)}</a>` : ''}
-            ${pv.summary && !it.note ? `<div class="vg-link-summary">${colorize(pv.summary)}</div>` : ''}
+            ${pv.title ? `<a class="vg-link-title" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${escRedact(pv.title)}</a>` : ''}
+            ${pv.summary && !it.note ? `<div class="vg-link-summary">${escRedact(pv.summary)}</div>` : ''}
             ${it.note ? `<div class="vg-link-quote">${colorize(it.note)}</div>` : ''}
           </div>
           <div class="vg-meta">${footHtml}</div>
@@ -2690,7 +2713,7 @@ async function boot() {
       <article class="vg-card vg-link ${it.isPrivateLocal ? 'is-private' : ''}" data-vid="${it._vid}">
         <div class="vg-link-head">
           <div class="vg-link-head-left">
-            ${pv && pv.icon ? `<img class="vg-link-icon" src="${esc(pv.icon)}" alt="" loading="lazy">` : ''}
+            ${pv && pv.icon ? `<img class="vg-link-icon" src="${esc(pv.icon)}" alt="" loading="lazy" onerror="this.style.display='none'">` : ''}
             <span class="vg-link-dom">${esc(isFile ? it.ftype : (pv?.siteName || it.dom))}</span>
           </div>
           ${it.isPrivateLocal
@@ -2700,11 +2723,11 @@ async function boot() {
               : `<span class="vault-badge ${b.cls}" style="width:auto;padding:2px 6px;">${esc(b.lbl)}</span>`}
         </div>
         <div class="vg-link-body">
-          ${pv && pv.title ? `<a class="vg-link-title" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${colorize(pv.title)}</a>` : ''}
-          ${pv && pv.summary ? `<div class="vg-link-summary">${colorize(pv.summary)}</div>` : ''}
+          ${pv && pv.title ? `<a class="vg-link-title" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${escRedact(pv.title)}</a>` : ''}
+          ${pv && pv.summary ? `<div class="vg-link-summary">${escRedact(pv.summary)}</div>` : ''}
           ${it.note ? `<div class="vg-link-quote">${it.isPrivateLocal ? esc(it.note) : colorize(it.note)}</div>` : ''}
           ${isFile
-            ? `<div class="vg-title" style="white-space:normal;">${colorize(it.name)}</div>`
+            ? `<div class="vg-title" style="white-space:normal;">${escRedact(it.name)}</div>`
             : `<a class="vg-link-url" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 74))}${it.url.length > 84 ? '…' : ''}</a>`}
         </div>
         <div class="vg-meta">${footHtml}</div>
@@ -2994,10 +3017,10 @@ async function boot() {
       try {
         const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
         const [vd, manifest, extData, linkPreviews] = await Promise.all([
-          fetch('data/vault-data.json').then(r => r.json()),
-          isLocal ? fetch('/api/local-vault-manifest').then(r => (r.ok ? r.json() : {})).catch(() => ({})) : Promise.resolve({}),
-          isLocal ? fetch('/api/local-vault-extended').then(r => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null),
-          isLocal ? fetch('/api/local-link-previews').then(r => (r.ok ? r.json() : {})).catch(() => ({})) : Promise.resolve({}),
+          fetch('data/vault-data.json', { cache: 'no-store' }).then(r => r.json()),
+          isLocal ? fetch('/api/local-vault-manifest', { cache: 'no-store' }).then(r => (r.ok ? r.json() : {})).catch(() => ({})) : Promise.resolve({}),
+          isLocal ? fetch('/api/local-vault-extended', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null),
+          isLocal ? fetch('/api/local-link-previews', { cache: 'no-store' }).then(r => (r.ok ? r.json() : {})).catch(() => ({})) : Promise.resolve({}),
         ]);
         vaultData = vd;
         localVaultManifest = manifest || {};

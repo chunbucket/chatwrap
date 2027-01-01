@@ -17,6 +17,7 @@ Privacy contract:
 """
 import argparse
 import datetime
+import errno
 import html
 import json
 import os
@@ -62,7 +63,11 @@ def query_chats(db_path: str, year: int, limit: int):
             """
             SELECT
                 c.ROWID AS chat_id,
-                COALESCE(NULLIF(TRIM(c.display_name), ''), '(unnamed group)') AS name,
+                CASE
+                    WHEN NULLIF(TRIM(c.display_name), '') IS NOT NULL THEN TRIM(c.display_name)
+                    WHEN (COUNT(DISTINCT chj.handle_id) + 1) <= 2 THEN '(Direct message)'
+                    ELSE '(Unnamed group · ' || (COUNT(DISTINCT chj.handle_id) + 1) || ' members)'
+                END AS name,
                 COUNT(DISTINCT chj.handle_id) + 1 AS member_count,
                 COUNT(DISTINCT cmj.message_id) AS total_msgs,
                 SUM(CASE WHEN strftime('%Y', datetime(m.date/1000000000 + 978307200, 'unixepoch', 'localtime')) = ? THEN 1 ELSE 0 END) AS year_msgs,
@@ -167,6 +172,8 @@ def write_selection(
                 "phase": "starting",
                 "step": 1,
                 "totalSteps": 5 if payload["mode"] == "full_consented" else 3,
+                "progress": 4,
+                "year": payload["year"],
                 "label": "Selection saved locally — starting extraction...",
                 "updatedAt": payload["selected_at"],
             },
@@ -185,7 +192,7 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
         span = f"{c['first_day']} .. {c['last_day']}"
         rows_html.append(
             f"""
-            <label class="row">
+            <label class="row" data-search="{html.escape((c['name'] + ' ' + str(c['members']) + ' members ' + span).lower())}">
               <input type="radio" name="chat_id" value="{c['chat_id']}"{checked} required>
               <span class="row-main">
                 <span class="row-name">{html.escape(c['name'])}</span>
@@ -234,11 +241,14 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
       background: #ffffe1; border: 1px solid #b8ab72; padding: 8px 10px;
       border-radius: 3px; margin-bottom: 12px; font-size: 12px;
     }}
-    .yearbar {{ display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }}
-    .yearbar input[type="number"], .field input[type="text"], .field textarea {{
+    .yearbar {{ display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }}
+    .yearbar input[type="number"], .yearbar input[type="search"], .field input[type="text"], .field textarea {{
       padding: 5px 7px; border: 1px solid #7f9db9; background: #fff; font: inherit; border-radius: 2px;
     }}
     .yearbar input[type="number"] {{ width: 88px; }}
+    .filter-input {{ flex: 1; min-width: 180px; }}
+    .row[hidden] {{ display: none; }}
+    .custom-labels-box[hidden] {{ display: none; }}
     .list {{
       max-height: 240px; overflow: auto; background: #fff;
       border: 1px solid #7f9db9; border-radius: 2px; margin-bottom: 12px;
@@ -304,12 +314,14 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
         <label for="year-input"><strong>Calendar year:</strong></label>
         <input id="year-input" type="number" name="year" value="{year}" min="2008" max="2100" required>
         <button type="submit">Load Year</button>
+        <input id="chat-filter" class="filter-input" type="search" placeholder="Filter chats by name..." aria-label="Filter chats by name">
       </form>
       <form method="post" action="/select" id="select-form">
         <input type="hidden" name="token" value="{html.escape(token)}">
         <input type="hidden" name="year" value="{year}">
-        <div class="list" role="radiogroup" aria-label="Local group chats">
+        <div class="list" id="chat-list" role="radiogroup" aria-label="Local group chats">
           {list_body}
+          <div class="empty" id="filter-empty" hidden>No chats match your filter.</div>
         </div>
 
         <div class="panel">
@@ -319,9 +331,16 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
           </label>
 
           <label class="chk-row">
-            <input type="checkbox" name="anonymize_initials" value="yes" checked>
+            <input type="hidden" name="anonymize_initials_present" value="1">
+            <input type="checkbox" name="anonymize_initials" id="anon-chk" value="yes" checked>
             <span>Anonymize participants to initials (A, B, C…)</span>
           </label>
+
+          <div class="field custom-labels-box" id="custom-labels-box" hidden>
+            <label for="labels-input">Custom participant labels (optional, comma-separated)</label>
+            <input id="labels-input" type="text" name="labels" placeholder="e.g. Alex, Sam, Jo (never reads raw phone numbers or emails)">
+            <small>Blank still uses clean initials so raw handles never leave your database.</small>
+          </div>
 
           <label class="mode-card">
             <input type="radio" name="mode" value="full_consented" checked>
@@ -357,6 +376,12 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
     const modeRadios = [...document.querySelectorAll('input[name="mode"]')];
     const consentBox = document.getElementById('consent-box');
     const consentChk = document.getElementById('consent-chk');
+    const anonChk = document.getElementById('anon-chk');
+    const customLabelsBox = document.getElementById('custom-labels-box');
+    const customLabelsInput = document.getElementById('labels-input');
+    const filterInput = document.getElementById('chat-filter');
+    const filterEmpty = document.getElementById('filter-empty');
+    const chatRows = [...document.querySelectorAll('#chat-list label.row')];
     const buildBtn = document.getElementById('build-btn');
     const initiallyDisabled = buildBtn.disabled;
     function syncMode() {{
@@ -364,10 +389,38 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
       consentBox.hidden = !isFull;
       consentChk.required = isFull;
       if (!isFull) consentChk.checked = false;
-      buildBtn.disabled = initiallyDisabled || (isFull && !consentChk.checked);
+      const anyVisible = !chatRows.length || chatRows.some(r => !r.hidden);
+      buildBtn.disabled = initiallyDisabled || !anyVisible || (isFull && !consentChk.checked);
+    }}
+    function syncAnon() {{
+      const useInitials = anonChk.checked;
+      customLabelsBox.hidden = useInitials;
+      if (useInitials) customLabelsInput.value = '';
+    }}
+    function syncFilter() {{
+      const q = (filterInput.value || '').trim().toLowerCase();
+      let visibleCount = 0;
+      let checkedVisible = false;
+      for (const row of chatRows) {{
+        const match = !q || (row.dataset.search || '').includes(q);
+        row.hidden = !match;
+        if (match) {{
+          visibleCount++;
+          if (row.querySelector('input[type="radio"]')?.checked) checkedVisible = true;
+        }}
+      }}
+      if (visibleCount > 0 && !checkedVisible) {{
+        const firstVis = chatRows.find(r => !r.hidden)?.querySelector('input[type="radio"]');
+        if (firstVis) firstVis.checked = true;
+      }}
+      if (filterEmpty) filterEmpty.hidden = !chatRows.length || visibleCount > 0;
+      syncMode();
     }}
     modeRadios.forEach(r => r.addEventListener('change', syncMode));
     consentChk.addEventListener('change', syncMode);
+    anonChk.addEventListener('change', syncAnon);
+    filterInput.addEventListener('input', syncFilter);
+    syncAnon();
     syncMode();
   </script>
 </body>
@@ -554,9 +607,12 @@ def main(argv=None):
                 return
 
             export_media = (form.get("export_media") or [""])[0] == "yes"
-            anonymize_initials = (form.get("anonymize_initials") or ["yes"])[0] == "yes"
+            if (form.get("anonymize_initials_present") or [""])[0] == "1":
+                anonymize_initials = (form.get("anonymize_initials") or [""])[0] == "yes"
+            else:
+                anonymize_initials = (form.get("anonymize_initials") or ["yes"])[0] == "yes"
             title = (form.get("title") or [""])[0]
-            labels = (form.get("labels") or [""])[0]
+            labels = "" if anonymize_initials else (form.get("labels") or [""])[0]
             raw_deny = (form.get("denylist") or [""])[0]
             deny_lines = [part.strip() for part in re.split(r"[,\r\n]+", raw_deny) if part.strip()]
 
@@ -597,7 +653,14 @@ def main(argv=None):
             )
             done_event.set()
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), ChooserHandler)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), ChooserHandler)
+    except OSError as exc:
+        if args.port != 0 and exc.errno == errno.EADDRINUSE:
+            server = ThreadingHTTPServer(("127.0.0.1", 0), ChooserHandler)
+        else:
+            print(json.dumps({"status": "error", "reason": "server_bind_failed"}), flush=True)
+            sys.exit(4)
     actual_port = server.server_address[1]
     expected_hosts.update({f"127.0.0.1:{actual_port}", f"localhost:{actual_port}"})
     url = f"http://127.0.0.1:{actual_port}/?token={token}"

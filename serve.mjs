@@ -4,6 +4,7 @@
  * Binds strictly to 127.0.0.1 (never exposes your local archive to LAN/WAN).
  */
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -24,7 +25,13 @@ function findFfmpeg() {
 
 function generateVideoPoster(srcPath, mediaId) {
   fs.mkdirSync(POSTER_CACHE_DIR, { recursive: true });
-  const dstPath = path.join(POSTER_CACHE_DIR, `${mediaId}.jpg`);
+  const srcStat = fs.statSync(srcPath);
+  const srcKey = crypto
+    .createHash('sha1')
+    .update(`${srcPath}|${srcStat.size}|${Math.trunc(srcStat.mtimeMs)}`)
+    .digest('hex')
+    .slice(0, 12);
+  const dstPath = path.join(POSTER_CACHE_DIR, `${mediaId}-${srcKey}.jpg`);
   if (fs.existsSync(dstPath) && fs.statSync(dstPath).size > 200) {
     return Promise.resolve(dstPath);
   }
@@ -135,11 +142,15 @@ const server = http.createServer((req, res) => {
     if (fs.existsSync(statusFile)) {
       try {
         const raw = JSON.parse(fs.readFileSync(statusFile, 'utf8'));
+        const prog = Number(raw.progress);
+        const yr = Number(raw.year);
         payload = {
           phase: String(raw.phase || 'working').slice(0, 40),
           step: Number.isFinite(Number(raw.step)) ? Number(raw.step) : 1,
           totalSteps: Number.isFinite(Number(raw.totalSteps)) ? Number(raw.totalSteps) : 5,
           label: String(raw.label || 'Building your Wrapped...').slice(0, 160),
+          ...(Number.isFinite(prog) && prog >= 0 && prog <= 100 ? { progress: Math.round(prog) } : {}),
+          ...(Number.isFinite(yr) && yr >= 2008 && yr <= 2100 ? { year: Math.trunc(yr) } : {}),
         };
       } catch {
         payload = { phase: 'working', step: 1, totalSteps: 5, label: 'Building your Wrapped...' };
@@ -155,6 +166,12 @@ const server = http.createServer((req, res) => {
   }
 
   // Optional localhost-only Vault preview manifests (127.0.0.1 only; gracefully empty on static demo)
+  if (url.pathname === '/api/local-vault-extended') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(req.method === 'HEAD' ? '' : 'null');
+    return;
+  }
+
   if (url.pathname === '/api/local-vault-manifest' || url.pathname === '/api/local-link-previews') {
     const fname = url.pathname === '/api/local-vault-manifest' ? 'local-vault-manifest.json' : 'local-link-previews.json';
     const fp = path.join(ROOT, 'scratch', fname);
@@ -258,9 +275,10 @@ const server = http.createServer((req, res) => {
   }
 
   const ext = path.extname(target).toLowerCase();
+  const isJsonData = ext === '.json' && rel.startsWith('/data/');
   res.writeHead(200, {
     'Content-Type': MIME[ext] || 'application/octet-stream',
-    'Cache-Control': 'no-cache',
+    'Cache-Control': isJsonData ? 'no-store' : 'no-cache',
   });
   if (req.method === 'HEAD') {
     res.end();

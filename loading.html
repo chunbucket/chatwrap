@@ -20,7 +20,7 @@
     }
     .xp-dialog {
       width: 100%;
-      max-width: 520px;
+      max-width: 536px;
       background: #ece9d8;
       border: 2px solid #0054e3;
       border-radius: 8px 8px 4px 4px;
@@ -50,7 +50,7 @@
       display: flex;
       align-items: center;
       gap: 12px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }
     .xp-icon {
       width: 40px;
@@ -63,45 +63,92 @@
       flex: none;
     }
     h1 { font-size: 16px; margin: 0 0 2px; color: #0a246a; }
-    .sub { margin: 0; font-size: 12px; color: #4d5970; }
+    .sub {
+      margin: 0;
+      font-size: 12px;
+      color: #4d5970;
+      min-height: 18px;
+    }
+    .bar-meta {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 5px;
+      font-size: 11.5px;
+      color: #36455d;
+    }
+    .bar-pct {
+      font-weight: 700;
+      color: #0a246a;
+      font-variant-numeric: tabular-nums;
+    }
+    .bar-timer {
+      font-size: 11px;
+      color: #5b6980;
+      font-variant-numeric: tabular-nums;
+    }
     .xp-progress-well {
       height: 22px;
-      background: #fff;
+      background: linear-gradient(180deg, #e5e5e5 0%, #ffffff 34%, #f7f7f7 100%);
       border: 1px solid #686868;
       border-radius: 3px;
-      box-shadow: inset 1px 1px 2px rgba(0, 0, 0, 0.18);
-      padding: 3px;
-      overflow: hidden;
-      position: relative;
+      box-shadow: inset 1px 1px 2px rgba(0, 0, 0, 0.16), 0 1px 0 rgba(255, 255, 255, 0.75);
+      padding: 3px 4px;
       margin-bottom: 14px;
-    }
-    .xp-progress-fill {
-      height: 100%;
-      width: 24%;
-      transition: width 0.45s ease;
-      background: repeating-linear-gradient(
-        90deg,
-        #34d058 0px,
-        #22b14c 8px,
-        #8ef2a2 8px,
-        #ffffff 10px
-      );
-      border-radius: 1px;
       position: relative;
+      overflow: hidden;
     }
-    .xp-progress-fill.pulsing::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.45) 50%, transparent 100%);
-      animation: xpSweep 1.3s linear infinite;
+    .xp-blocks {
+      display: grid;
+      grid-template-columns: repeat(40, minmax(0, 1fr));
+      gap: 2px;
+      height: 100%;
+      width: 100%;
+      position: relative;
+      z-index: 1;
     }
-    @keyframes xpSweep {
-      from { transform: translateX(-100%); }
-      to { transform: translateX(100%); }
+    .xp-seg {
+      border-radius: 1.5px;
+      background: linear-gradient(
+        180deg,
+        #a8f4ab 0%,
+        #52d85b 24%,
+        #22bc2f 56%,
+        #1ba526 84%,
+        #58df61 100%
+      );
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.62),
+        inset 0 -1px 0 rgba(10, 96, 18, 0.34);
+      opacity: 0;
+      transform: scaleY(0.86);
+      transition: opacity 170ms cubic-bezier(0.22, 1, 0.36, 1), transform 170ms cubic-bezier(0.22, 1, 0.36, 1), filter 220ms ease;
+      will-change: opacity, transform, filter;
     }
-    @media (prefers-reduced-motion: reduce) {
-      .xp-progress-fill.pulsing::after { animation: none; }
+    .xp-seg.lit {
+      opacity: 1;
+      transform: scaleY(1);
+    }
+    .xp-seg.head {
+      opacity: 0.62;
+      transform: scaleY(0.95);
+    }
+    .xp-seg.glow {
+      filter: brightness(1.16) saturate(1.06);
+    }
+    .xp-progress-well.is-error .xp-seg {
+      background: linear-gradient(
+        180deg,
+        #f7a3a3 0%,
+        #e04a4a 24%,
+        #c82323 56%,
+        #a51919 84%,
+        #dd5555 100%
+      );
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.5),
+        inset 0 -1px 0 rgba(105, 12, 12, 0.38);
     }
     .steps {
       list-style: none;
@@ -114,21 +161,45 @@
       gap: 7px;
       font-size: 12px;
     }
-    .steps li { display: flex; align-items: center; gap: 8px; color: #5c687c; }
+    .steps li {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #5c687c;
+      transition: color 180ms ease;
+    }
     .steps li.done { color: #196b2e; font-weight: 600; }
     .steps li.active { color: #0a246a; font-weight: 700; }
+    .steps li.err { color: #9c1a1a; font-weight: 700; }
+    .steps li[hidden] { display: none; }
     .dot {
-      width: 14px;
-      height: 14px;
+      width: 15px;
+      height: 15px;
       border-radius: 50%;
       border: 1px solid #8a99ad;
       display: inline-grid;
       place-items: center;
       font-size: 10px;
+      line-height: 1;
       flex: none;
+      transition: background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
     }
     .steps li.done .dot { background: #26b84e; border-color: #167a32; color: #fff; }
-    .steps li.active .dot { background: #245edb; border-color: #0e3885; color: #fff; }
+    .steps li.active .dot {
+      background: #245edb;
+      border-color: #0e3885;
+      color: #fff;
+      animation: dotPulse 1.6s ease-in-out infinite;
+    }
+    .steps li.err .dot { background: #d62828; border-color: #8f1414; color: #fff; animation: none; }
+    @keyframes dotPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(36, 94, 219, 0.38); }
+      50% { box-shadow: 0 0 0 4px rgba(36, 94, 219, 0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .xp-seg { transition: none; }
+      .steps li.active .dot { animation: none; }
+    }
     .foot {
       display: flex;
       align-items: center;
@@ -168,13 +239,18 @@
       <div class="xp-lead">
         <div class="xp-icon"><img src="assets/xp-flag.svg" alt="" width="24" height="24"></div>
         <div>
-          <h1 id="status-title">Preparing your 2026 Wrapped...</h1>
+          <h1 id="status-title">Preparing your Wrapped...</h1>
           <p class="sub" id="status-label">Reading local Messages database (read-only)...</p>
         </div>
       </div>
 
-      <div class="xp-progress-well" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="20" id="xp-bar-wrap">
-        <div class="xp-progress-fill pulsing" id="xp-bar-fill"></div>
+      <div class="bar-meta">
+        <span class="bar-pct" id="bar-pct">4%</span>
+        <span class="bar-timer" id="bar-timer">Elapsed 0:00</span>
+      </div>
+
+      <div class="xp-progress-well" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="4" id="xp-bar-wrap">
+        <div class="xp-blocks" id="xp-blocks" aria-hidden="true"></div>
       </div>
 
       <ul class="steps" id="step-list">
@@ -193,29 +269,80 @@
   </main>
 
   <script>
-    const fillEl = document.getElementById('xp-bar-fill');
+    const SEG_COUNT = 40;
+    const blocksWrap = document.getElementById('xp-blocks');
     const barWrap = document.getElementById('xp-bar-wrap');
+    const pctEl = document.getElementById('bar-pct');
+    const timerEl = document.getElementById('bar-timer');
     const titleEl = document.getElementById('status-title');
     const labelEl = document.getElementById('status-label');
     const footEl = document.getElementById('status-foot');
     const openBtn = document.getElementById('open-now-btn');
     const stepItems = [...document.querySelectorAll('#step-list li')];
-    let redirected = false;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    function renderState(st) {
+    const segs = [];
+    for (let i = 0; i < SEG_COUNT; i++) {
+      const seg = document.createElement('span');
+      seg.className = 'xp-seg';
+      blocksWrap.appendChild(seg);
+      segs.push(seg);
+    }
+
+    const startedAt = performance.now();
+    let displayedPct = 4;
+    let floorPct = 4;
+    let ceilingPct = 15;
+    let stepStartedAt = performance.now();
+    let lastStepKey = '';
+    let isReady = false;
+    let isError = false;
+    let redirected = false;
+    let lastTitleYear = '';
+
+    // Honest percentage bands per step so gentle drift never overshoots into a future step
+    function stepBand(step, total) {
+      if (total <= 3) {
+        const bands = [
+          [4, 24],
+          [26, 76],
+          [78, 95],
+        ];
+        return bands[Math.max(0, Math.min(bands.length - 1, step - 1))];
+      }
+      const bands = [
+        [4, 17],   // Step 1: read SQLite DB
+        [18, 58],  // Step 2: GPS + EXIF-strip photos
+        [60, 69],  // Step 3: pre-redact locally
+        [70, 93],  // Step 4: draft stories, highlights & principles
+        [94, 98],  // Step 5: validate & finalize
+      ];
+      return bands[Math.max(0, Math.min(bands.length - 1, step - 1))];
+    }
+
+    function applyState(st) {
       const total = Math.max(1, Number(st.totalSteps) || 5);
       const step = Math.max(1, Math.min(total, Number(st.step) || 1));
-      const isReady = st.phase === 'ready';
-      const pct = isReady ? 100 : Math.min(92, Math.max(14, Math.round((step / total) * 86)));
+      const nextReady = st.phase === 'ready';
+      const nextError = st.phase === 'error';
 
-      fillEl.style.width = pct + '%';
-      barWrap.setAttribute('aria-valuenow', String(pct));
+      if (st.year && Number.isFinite(Number(st.year))) {
+        lastTitleYear = String(Math.trunc(Number(st.year)));
+      }
+      if (!nextReady && !nextError) {
+        titleEl.textContent = lastTitleYear ? `Preparing your ${lastTitleYear} Wrapped...` : 'Preparing your Wrapped...';
+      }
+
       if (st.label) labelEl.textContent = st.label;
 
       stepItems.forEach((li, idx) => {
         const sNum = idx + 1;
         const dot = li.querySelector('.dot');
-        if (isReady || sNum < step) {
+        li.hidden = sNum > total;
+        if (nextError && sNum === step) {
+          li.className = 'err';
+          dot.textContent = '!';
+        } else if (nextReady || sNum < step) {
           li.className = 'done';
           dot.textContent = '✓';
         } else if (sNum === step) {
@@ -227,14 +354,94 @@
         }
       });
 
-      if (isReady && !redirected) {
-        redirected = true;
-        fillEl.classList.remove('pulsing');
-        titleEl.textContent = 'Your Wrapped is ready!';
+      barWrap.classList.toggle('is-error', nextError);
+
+      if (nextError) {
+        isError = true;
+        titleEl.textContent = 'Build paused with an error';
+        footEl.textContent = 'Check your terminal or agent output, then re-run the chooser.';
+        openBtn.hidden = true;
+        return;
+      }
+
+      isError = false;
+      if (nextReady) {
+        isReady = true;
+        floorPct = 100;
+        ceilingPct = 100;
+        titleEl.textContent = lastTitleYear ? `Your ${lastTitleYear} Wrapped is ready!` : 'Your Wrapped is ready!';
         footEl.textContent = 'Opening your 5-view Wrapped...';
         openBtn.hidden = false;
-        setTimeout(() => { window.location.replace('/'); }, 700);
+        return;
       }
+
+      const [bandLo, bandHi] = stepBand(step, total);
+      const explicitPct = Number(st.progress);
+      const hasExplicit = Number.isFinite(explicitPct) && explicitPct >= 0 && explicitPct <= 100;
+      const stepKey = `${total}:${step}:${st.phase || ''}`;
+      if (stepKey !== lastStepKey) {
+        lastStepKey = stepKey;
+        stepStartedAt = performance.now();
+      }
+      const nextFloor = hasExplicit ? Math.max(bandLo, Math.min(98, explicitPct)) : bandLo;
+      floorPct = Math.max(floorPct, nextFloor);
+      ceilingPct = Math.max(floorPct, Math.min(98, bandHi));
+    }
+
+    function fmtElapsed(ms) {
+      const totalSec = Math.max(0, Math.floor(ms / 1000));
+      const m = Math.floor(totalSec / 60);
+      const s = String(totalSec % 60).padStart(2, '0');
+      return `Elapsed ${m}:${s}`;
+    }
+
+    function tick(now) {
+      if (!isReady && !isError) {
+        timerEl.textContent = fmtElapsed(now - startedAt);
+      }
+
+      let targetPct = floorPct;
+      if (isReady) {
+        targetPct = 100;
+      } else if (!isError && ceilingPct > floorPct) {
+        // Gentle asymptotic drift inside the active step's honest range (tau = 16s)
+        const elapsedStepSec = Math.max(0, (now - stepStartedAt) / 1000);
+        const span = ceilingPct - floorPct;
+        targetPct = floorPct + span * (1 - Math.exp(-elapsedStepSec / 16));
+      }
+
+      const speed = isReady ? 0.16 : 0.085;
+      displayedPct = reducedMotion ? targetPct : (displayedPct + (targetPct - displayedPct) * speed);
+      if (Math.abs(targetPct - displayedPct) < 0.08) displayedPct = targetPct;
+
+      const shownInt = Math.round(displayedPct);
+      pctEl.textContent = `${shownInt}%`;
+      barWrap.setAttribute('aria-valuenow', String(shownInt));
+
+      const exactLit = (displayedPct / 100) * SEG_COUNT;
+      const fullCount = Math.floor(exactLit);
+      const hasHead = !isReady && !isError && (exactLit - fullCount) > 0.22 && fullCount < SEG_COUNT;
+      // Subtle glossy shimmer gliding across only the already-lit XP blocks
+      const shimmerCenter = (!reducedMotion && !isReady && !isError && fullCount > 3)
+        ? ((now * 0.022) % (fullCount + 12)) - 6
+        : -99;
+
+      for (let i = 0; i < SEG_COUNT; i++) {
+        const seg = segs[i];
+        const lit = i < fullCount || (isReady && shownInt >= 100);
+        const head = !lit && hasHead && i === fullCount;
+        const glow = lit && Math.abs(i - shimmerCenter) < 2.2;
+        seg.classList.toggle('lit', lit);
+        seg.classList.toggle('head', head);
+        seg.classList.toggle('glow', glow);
+      }
+
+      if (isReady && displayedPct >= 99.6 && !redirected) {
+        redirected = true;
+        setTimeout(() => { window.location.replace('/'); }, 320);
+      }
+
+      requestAnimationFrame(tick);
     }
 
     async function poll() {
@@ -242,15 +449,16 @@
         const res = await fetch('/api/build-status', { cache: 'no-store' });
         if (res.ok) {
           const st = await res.json();
-          if (st.phase && st.phase !== 'idle') renderState(st);
+          if (st.phase && st.phase !== 'idle') applyState(st);
         }
       } catch {
         // Retry silently while local server starts/restarts
       }
     }
 
+    requestAnimationFrame(tick);
     poll();
-    setInterval(poll, 850);
+    setInterval(poll, 450);
   </script>
 </body>
 </html>
