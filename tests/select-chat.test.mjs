@@ -407,3 +407,122 @@ finally:
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('select-chat.py resolves local Contact names for DMs and unnamed groups and records chatName in build-status.json without stdout leakage', async () => {
+  const tmpDir = fs.mkdtempSync(path.join('/tmp', 'chatwrap-select-contacts-'));
+  try {
+    const dbPath = path.join(tmpDir, 'synthetic-chat.db');
+    const abPath = path.join(tmpDir, 'AddressBook-v22.abcddb');
+    const statePath = path.join(tmpDir, 'scratch', 'chat-selection.json');
+    const statusPath = path.join(tmpDir, 'scratch', 'build-status.json');
+    const reportPath = path.join(tmpDir, 'report.json');
+
+    const setupPy = `
+import sqlite3, sys
+db_path, ab_path = sys.argv[1:3]
+conn = sqlite3.connect(db_path)
+conn.executescript("""
+CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, display_name TEXT, chat_identifier TEXT);
+CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
+CREATE TABLE message (ROWID INTEGER PRIMARY KEY, date INTEGER, text TEXT);
+CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
+CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+
+INSERT INTO chat VALUES (10, '', '+15550101111');
+INSERT INTO chat VALUES (20, '', 'chat123456');
+INSERT INTO handle VALUES (1, '+15550101111');
+INSERT INTO handle VALUES (2, 'sam.park@example.org');
+INSERT INTO chat_handle_join VALUES (10, 1);
+INSERT INTO chat_handle_join VALUES (20, 1), (20, 2);
+
+INSERT INTO message VALUES (101, (strftime('%s','2026-04-10 12:00:00') - 978307200) * 1000000000, 'DM_MSG');
+INSERT INTO message VALUES (102, (strftime('%s','2026-05-10 12:00:00') - 978307200) * 1000000000, 'GRP_MSG');
+INSERT INTO chat_message_join VALUES (10, 101), (20, 102);
+""")
+conn.commit()
+conn.close()
+
+ab = sqlite3.connect(ab_path)
+ab.executescript("""
+CREATE TABLE ZABCDRECORD (Z_PK INTEGER PRIMARY KEY, ZFIRSTNAME TEXT, ZLASTNAME TEXT, ZNICKNAME TEXT);
+CREATE TABLE ZABCDPHONENUMBER (ZOWNER INTEGER, ZFULLNUMBER TEXT);
+CREATE TABLE ZABCDEMAILADDRESS (ZOWNER INTEGER, ZADDRESSNORMALIZED TEXT);
+INSERT INTO ZABCDRECORD VALUES (1, 'Alex', 'Rivera', NULL);
+INSERT INTO ZABCDRECORD VALUES (2, 'Sam', 'Park', NULL);
+INSERT INTO ZABCDPHONENUMBER VALUES (1, '(555) 010-1111');
+INSERT INTO ZABCDEMAILADDRESS VALUES (2, 'sam.park@example.org');
+""")
+ab.commit()
+ab.close()
+`;
+    execFileSync('python3', ['-c', setupPy, dbPath, abPath], { stdio: 'pipe' });
+
+    const driver = `
+import importlib.util, json, pathlib, sys, threading, urllib.parse, urllib.request
+script_path, db_path, ab_path, state_path, report_path = sys.argv[1:6]
+spec = importlib.util.spec_from_file_location("select_chat", script_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+report = {}
+
+def mock_launch_browser(url):
+    parsed = urllib.parse.urlparse(url)
+    token = urllib.parse.parse_qs(parsed.query).get("token", [""])[0]
+    report["captured_token"] = token
+    report["captured_port"] = parsed.port
+    def act():
+        try:
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                html_body = resp.read().decode("utf-8")
+                report["has_dm_name"] = "Alex Rivera" in html_body
+                report["has_dm_pill"] = 'class="dm-pill">DM<' in html_body
+                report["has_group_names"] = "Alex &amp; Sam" in html_body
+                report["has_raw_phone"] = "5550101111" in html_body
+                report["has_raw_email"] = "sam.park@example.org" in html_body
+            data = urllib.parse.urlencode({"token": token, "year": "2026", "chat_id": "10"}).encode("utf-8")
+            req = urllib.request.Request(f"http://127.0.0.1:{parsed.port}/select", data=data, method="POST")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                report["post_status"] = resp.status
+        except Exception as exc:
+            report["act_error"] = repr(exc)
+    threading.Thread(target=act, daemon=True).start()
+    return True
+
+mod.launch_browser = mock_launch_browser
+try:
+    mod.main(["--db", db_path, "--contacts-dir", ab_path, "--year", "2026", "--state", state_path, "--port", "0", "--timeout", "5"])
+finally:
+    pathlib.Path(report_path).write_text(json.dumps(report), encoding="utf-8")
+`;
+
+    const res = await new Promise((resolve, reject) => {
+      const child = spawn('python3', ['-c', driver, SELECT_SCRIPT, dbPath, abPath, statePath, reportPath], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
+      child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+      child.on('error', reject);
+      child.on('exit', (code) => {
+        const report = fs.existsSync(reportPath) ? JSON.parse(fs.readFileSync(reportPath, 'utf8')) : {};
+        resolve({ code, stdout, stderr, report });
+      });
+    });
+
+    assert.equal(res.code, 0, `Expected exit 0, got ${res.code}. stderr=${res.stderr}`);
+    assert.equal(res.report.act_error, undefined);
+    assert.equal(res.report.has_dm_name, true, 'DM should resolve local Contact full name');
+    assert.equal(res.report.has_dm_pill, true, 'DM should display DM badge');
+    assert.equal(res.report.has_group_names, true, 'Unnamed group should display resolved first names');
+    assert.equal(res.report.has_raw_phone, false, 'Raw phone must not appear in HTML');
+    assert.equal(res.report.has_raw_email, false, 'Raw email must not appear in HTML');
+    assert.equal(res.report.post_status, 200);
+
+    const status = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
+    assert.equal(status.chatName, 'Alex Rivera', 'build-status.json should record chatName for Booting up "<chat name>"');
+    assertNoLeakage(res.stdout + '\n' + res.stderr, [res.report.captured_token, String(res.report.captured_port), 'Alex Rivera', 'Sam Park', '5550101111']);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

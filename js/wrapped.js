@@ -146,9 +146,9 @@ async function boot() {
     : (MEMBER_IDS.length > 1
       ? `${MEMBER_IDS.slice(0, -1).join(', ')} & ${MEMBER_IDS[MEMBER_IDS.length - 1]}`
       : (MEMBER_IDS[0] || ''));
-  document.title = `${CHAT_TITLE} ${WRAP_YEAR} — Interactive Wrapped`;
+  document.title = `chatwrap — ${CHAT_TITLE} ${WRAP_YEAR}`;
   const winTitleEl = document.getElementById('xp-window-title');
-  if (winTitleEl) winTitleEl.textContent = `${CHAT_TITLE} ${WRAP_YEAR} — Interactive Wrapped (${membersJoined})`;
+  if (winTitleEl) winTitleEl.textContent = 'chatwrap';
   const msgTapTotal = Number(data.totals?.messages || 0) + Number(data.totals?.tapbacks || 0);
   const tbMsgEl = document.getElementById('tb-msg-count');
   if (tbMsgEl) tbMsgEl.textContent = `${fmtNum(msgTapTotal)} msgs & tapbacks`;
@@ -158,6 +158,51 @@ async function boot() {
   if (trayMemEl) trayMemEl.textContent = MEMBER_IDS.join(' · ');
   const addrInit = document.getElementById('xp-addr-text');
   if (addrInit) addrInit.textContent = `${CHAT_TITLE} ${WRAP_YEAR} \\ 01 Map & Timeline`;
+
+  // Hydrate local multi-chat tabs & Back-to-Picker controls when running on local serve.mjs
+  if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+    fetch('/api/chats', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(info => {
+        if (!info || !Array.isArray(info.chats)) return;
+        const stripEl = document.getElementById('xp-chat-strip');
+        const tabsEl = document.getElementById('xp-chat-tabs');
+        const backBtn = document.getElementById('btn-pick-chat');
+        const addBtn = document.getElementById('btn-add-chat');
+        if (!stripEl || !tabsEl) return;
+        if (backBtn) backBtn.hidden = !info.canPick;
+        if (addBtn) addBtn.hidden = !info.canPick;
+        tabsEl.innerHTML = info.chats.map(c => {
+          const isOn = c.id === info.activeId;
+          const sub = c.messages ? `${fmtNum(c.messages)} msgs` : '';
+          return `<button type="button" class="xp-chat-tab${isOn ? ' on' : ''}" data-chat-id="${esc(c.id)}" role="tab" aria-selected="${isOn ? 'true' : 'false'}" title="${esc(c.title)} ${esc(c.year)}${sub ? ' · ' + sub : ''}">
+            <span class="xp-chat-tab-name">${esc(c.title)}</span>
+            <span class="xp-chat-tab-yr">${esc(c.year)}</span>
+          </button>`;
+        }).join('');
+        tabsEl.querySelectorAll('.xp-chat-tab').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const targetId = btn.dataset.chatId;
+            if (!targetId || targetId === info.activeId) return;
+            btn.disabled = true;
+            try {
+              const resp = await fetch('/api/chats/activate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: targetId }),
+              });
+              if (resp.ok) {
+                location.reload();
+                return;
+              }
+            } catch {}
+            btn.disabled = false;
+          });
+        });
+        stripEl.hidden = !info.canPick && info.chats.length <= 1;
+      })
+      .catch(() => {});
+  }
 
   document.getElementById('tb-photo-count').textContent = `${photos.length} photos`;
   document.getElementById('tab-photos-lbl').textContent = `02 Photos (${photos.length})`;

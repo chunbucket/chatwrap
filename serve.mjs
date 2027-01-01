@@ -7,18 +7,200 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4740);
 const HOST = '127.0.0.1';
-const POSTER_CACHE_DIR = path.join(ROOT, 'scratch', 'video-posters');
+const SCRATCH_DIR = path.join(ROOT, 'scratch');
+const CHATS_DIR = path.join(SCRATCH_DIR, 'chats');
+const ACTIVE_CHAT_FILE = path.join(CHATS_DIR, 'active.json');
+const POSTER_CACHE_DIR = path.join(SCRATCH_DIR, 'video-posters');
 const posterInFlight = new Map();
 const MAX_POSTER_JOBS = 3;
 let activePosterJobs = 0;
 const posterQueue = [];
 let mediaMapCache = { key: '', data: null };
+let activeChatId = null;
+let lastRootFingerprint = '';
+let activePickerProc = null;
+
+function slugifyId(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48) || 'chat';
+}
+
+function isValidSlotId(id) {
+  return typeof id === 'string' && /^[a-z0-9_-]{1,64}$/.test(id);
+}
+
+function readJsonSafe(fp) {
+  if (!fs.existsSync(fp)) return null;
+  try { return JSON.parse(fs.readFileSync(fp, 'utf8')); } catch { return null; }
+}
+
+function copyOrLinkFile(src, dst) {
+  if (!fs.existsSync(src) || !fs.statSync(src).isFile()) return;
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  try {
+    if (fs.existsSync(dst)) fs.unlinkSync(dst);
+    fs.linkSync(src, dst);
+  } catch {
+    fs.copyFileSync(src, dst);
+  }
+}
+
+function getSlotDir(slotId) {
+  if (!isValidSlotId(slotId)) return null;
+  const d = path.join(CHATS_DIR, slotId);
+  return fs.existsSync(path.join(d, 'wrapped-data.json')) ? d : null;
+}
+
+function loadActiveChatId() {
+  const saved = readJsonSafe(ACTIVE_CHAT_FILE);
+  if (saved && isValidSlotId(saved.activeId) && getSlotDir(saved.activeId)) {
+    activeChatId = saved.activeId;
+  } else {
+    activeChatId = null;
+  }
+}
+
+function persistActiveChatId(id) {
+  activeChatId = id;
+  mediaMapCache = { key: '', data: null };
+  try {
+    fs.mkdirSync(CHATS_DIR, { recursive: true });
+    fs.writeFileSync(ACTIVE_CHAT_FILE, JSON.stringify({ activeId: id || null }, null, 2) + '\n', { mode: 0o600 });
+  } catch {}
+}
+
+function rootDataFingerprint() {
+  const wdFile = path.join(ROOT, 'data', 'wrapped-data.json');
+  const selFile = path.join(SCRATCH_DIR, 'chat-selection.json');
+  const stFile = path.join(SCRATCH_DIR, 'build-status.json');
+  const sig = (fp) => {
+    try {
+      const s = fs.statSync(fp);
+      return `${s.size}:${Math.trunc(s.mtimeMs)}`;
+    } catch {
+      return '0';
+    }
+  };
+  return `${sig(wdFile)}|${sig(selFile)}|${sig(stFile)}`;
+}
+
+function snapshotRootChat(forceActivate = false) {
+  const wdFile = path.join(ROOT, 'data', 'wrapped-data.json');
+  const wd = readJsonSafe(wdFile);
+  if (!wd || !wd.meta) return null;
+
+  const sel = readJsonSafe(path.join(SCRATCH_DIR, 'chat-selection.json'));
+  const title = String(wd.meta.title || 'Chat').trim() || 'Chat';
+  const year = Number(wd.meta.year || 2026);
+  // Avoid creating a synthetic placeholder slot once real local chats exist
+  const existingSlots = fs.existsSync(CHATS_DIR)
+    ? fs.readdirSync(CHATS_DIR).filter(name => isValidSlotId(name) && fs.existsSync(path.join(CHATS_DIR, name, 'wrapped-data.json')))
+    : [];
+  if (!sel && title === 'SUNSET CLUB' && existingSlots.length > 0) {
+    return null;
+  }
+
+  const slotId = sel && Number.isFinite(Number(sel.chat_id))
+    ? `chat-${Math.trunc(Number(sel.chat_id))}-${year}`
+    : `${slugifyId(title)}-${year}`;
+  if (!isValidSlotId(slotId)) return null;
+
+  const slotDir = path.join(CHATS_DIR, slotId);
+  fs.mkdirSync(slotDir, { recursive: true });
+  fs.copyFileSync(wdFile, path.join(slotDir, 'wrapped-data.json'));
+  const vdFile = path.join(ROOT, 'data', 'vault-data.json');
+  if (fs.existsSync(vdFile)) fs.copyFileSync(vdFile, path.join(slotDir, 'vault-data.json'));
+
+  for (const extra of ['local-vault-manifest.json', 'local-link-previews.json', 'local-media-map.json']) {
+    const src = path.join(SCRATCH_DIR, extra);
+    const dst = path.join(slotDir, extra);
+    if (fs.existsSync(src)) fs.copyFileSync(src, dst);
+  }
+
+  // Hard-link extracted photos into the slot so wrapping another chat never breaks prior photos
+  const rootMediaDir = path.join(ROOT, 'media', 'extracted');
+  const slotMediaDir = path.join(slotDir, 'media', 'extracted');
+  if (fs.existsSync(rootMediaDir)) {
+    fs.mkdirSync(slotMediaDir, { recursive: true });
+    for (const fname of fs.readdirSync(rootMediaDir)) {
+      if (fname.startsWith('.')) continue;
+      copyOrLinkFile(path.join(rootMediaDir, fname), path.join(slotMediaDir, fname));
+    }
+  }
+
+  const metaSummary = {
+    id: slotId,
+    title,
+    year,
+    members: Array.isArray(wd.meta.members) ? wd.meta.members.map(m => String(m.label || m.id || '')).filter(Boolean) : [],
+    messages: Number(wd.totals?.messages || 0),
+    photos: Array.isArray(wd.photos) ? wd.photos.length : Number(wd.totals?.photos || 0),
+    updatedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(path.join(slotDir, 'slot-meta.json'), JSON.stringify(metaSummary, null, 2) + '\n', { mode: 0o600 });
+  if (forceActivate || !activeChatId) {
+    persistActiveChatId(slotId);
+  }
+  return slotId;
+}
+
+function syncRootSnapshotIfChanged() {
+  const fp = rootDataFingerprint();
+  if (fp === lastRootFingerprint) return;
+  const prevFp = lastRootFingerprint;
+  lastRootFingerprint = fp;
+  const status = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json'));
+  const newlyFinished = Boolean(prevFp) && (!status || status.phase === 'ready' || status.phase === 'writing_narrative');
+  snapshotRootChat(newlyFinished);
+}
+
+function listSavedChats() {
+  syncRootSnapshotIfChanged();
+  if (!fs.existsSync(CHATS_DIR)) return { activeId: activeChatId, chats: [] };
+  const chats = [];
+  for (const name of fs.readdirSync(CHATS_DIR)) {
+    if (!isValidSlotId(name)) continue;
+    const slotDir = path.join(CHATS_DIR, name);
+    const meta = readJsonSafe(path.join(slotDir, 'slot-meta.json'));
+    if (meta && meta.id) {
+      chats.push(meta);
+    } else if (fs.existsSync(path.join(slotDir, 'wrapped-data.json'))) {
+      const wd = readJsonSafe(path.join(slotDir, 'wrapped-data.json'));
+      if (wd && wd.meta) {
+        chats.push({
+          id: name,
+          title: String(wd.meta.title || name),
+          year: Number(wd.meta.year || 2026),
+          members: Array.isArray(wd.meta.members) ? wd.meta.members.map(m => String(m.label || m.id || '')).filter(Boolean) : [],
+          messages: Number(wd.totals?.messages || 0),
+          photos: Array.isArray(wd.photos) ? wd.photos.length : 0,
+          updatedAt: '',
+        });
+      }
+    }
+  }
+  const hasRealChats = chats.some(c => /^chat-\d+-/.test(c.id));
+  const filtered = hasRealChats ? chats.filter(c => c.id !== 'sunset-club-2026') : chats;
+  filtered.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  if (activeChatId && !filtered.some(c => c.id === activeChatId)) {
+    persistActiveChatId(filtered[0]?.id || null);
+  } else if (!activeChatId && filtered.length) {
+    persistActiveChatId(filtered[0].id);
+  }
+  return { activeId: activeChatId, chats: filtered };
+}
+
+loadActiveChatId();
+syncRootSnapshotIfChanged();
 
 function withPosterSlot(fn) {
   return new Promise((resolve, reject) => {
@@ -39,14 +221,18 @@ function withPosterSlot(fn) {
 }
 
 function getLocalMediaMap() {
-  const mapFile = path.join(ROOT, 'scratch', 'local-media-map.json');
+  const slotDir = activeChatId ? getSlotDir(activeChatId) : null;
+  const slotMapFile = slotDir ? path.join(slotDir, 'local-media-map.json') : '';
+  const mapFile = (slotMapFile && fs.existsSync(slotMapFile))
+    ? slotMapFile
+    : path.join(SCRATCH_DIR, 'local-media-map.json');
   if (!fs.existsSync(mapFile)) {
     mediaMapCache = { key: '', data: null };
     return null;
   }
   try {
     const st = fs.statSync(mapFile);
-    const key = `${st.size}:${Math.trunc(st.mtimeMs)}`;
+    const key = `${mapFile}:${st.size}:${Math.trunc(st.mtimeMs)}`;
     if (mediaMapCache.key === key && mediaMapCache.data) return mediaMapCache.data;
     const parsed = JSON.parse(fs.readFileSync(mapFile, 'utf8'));
     mediaMapCache = { key, data: parsed };
@@ -186,33 +372,180 @@ const MIME = {
   '.caf': 'audio/x-caf',
 };
 
+function readBodyJson(req, maxBytes = 8192) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > maxBytes) {
+        reject(new Error('too_large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+      } catch {
+        resolve({});
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function launchLocalPickerRedirect(res) {
+  // Preserve current chat into scratch/chats before opening picker for another chat
+  snapshotRootChat(false);
+  if (activePickerProc && !activePickerProc.killed) {
+    try { activePickerProc.kill('SIGTERM'); } catch {}
+    activePickerProc = null;
+  }
+  const urlFile = path.join(SCRATCH_DIR, `picker-url-${process.pid}-${Date.now()}.txt`);
+  try { if (fs.existsSync(urlFile)) fs.unlinkSync(urlFile); } catch {}
+
+  const selectScript = path.join(ROOT, 'scripts', 'select-chat.py');
+  const extractScript = path.join(ROOT, 'scripts', 'extract-chat.py');
+  const loadingUrl = `http://${HOST}:${PORT}/loading.html`;
+  const backUrl = `http://${HOST}:${PORT}/`;
+
+  const proc = spawn(
+    'python3',
+    [
+      selectScript,
+      '--loading-url', loadingUrl,
+      '--back-url', backUrl,
+      '--no-open',
+      '--url-file', urlFile,
+      '--port', '0',
+      '--timeout', '600',
+    ],
+    { cwd: ROOT, stdio: ['ignore', 'ignore', 'ignore'] }
+  );
+  activePickerProc = proc;
+
+  proc.on('exit', (code) => {
+    if (activePickerProc === proc) activePickerProc = null;
+    try { if (fs.existsSync(urlFile)) fs.unlinkSync(urlFile); } catch {}
+    if (code === 0 && fs.existsSync(extractScript)) {
+      // Newly selected chat becomes the live build; auto-run deterministic local extraction immediately
+      persistActiveChatId(null);
+      const ex = spawn('python3', [extractScript, '--from-selection'], {
+        cwd: ROOT,
+        stdio: ['ignore', 'ignore', 'ignore'],
+      });
+      ex.on('exit', () => {
+        lastRootFingerprint = '';
+        syncRootSnapshotIfChanged();
+      });
+    }
+  });
+
+  const startedAt = Date.now();
+  const waitForUrl = () => {
+    if (fs.existsSync(urlFile)) {
+      let targetUrl = '';
+      try {
+        targetUrl = fs.readFileSync(urlFile, 'utf8').trim();
+        fs.unlinkSync(urlFile);
+      } catch {}
+      if (targetUrl.startsWith('http://127.0.0.1:')) {
+        res.writeHead(302, { Location: targetUrl, 'Cache-Control': 'no-store' });
+        res.end();
+        return;
+      }
+    }
+    if (Date.now() - startedAt > 5000 || proc.exitCode !== null) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Could not start local chat picker. Run python3 scripts/select-chat.py in Terminal.');
+      return;
+    }
+    setTimeout(waitForUrl, 60);
+  };
+  setTimeout(waitForUrl, 60);
+}
+
 const server = http.createServer((req, res) => {
+  const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
+
+  if (req.method === 'POST' && url.pathname === '/api/chats/activate') {
+    const hostHdr = String(req.headers.host || '').toLowerCase();
+    if (hostHdr !== `127.0.0.1:${PORT}` && hostHdr !== `localhost:${PORT}`) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_host' }));
+      return;
+    }
+    readBodyJson(req)
+      .then((body) => {
+        const id = String(body.id || '').trim();
+        if (!isValidSlotId(id) || !getSlotDir(id)) {
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'chat_not_found' }));
+          return;
+        }
+        persistActiveChatId(id);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, activeId: id }));
+      })
+      .catch(() => {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false }));
+      });
+    return;
+  }
+
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Method Not Allowed');
     return;
   }
-  const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
 
-  // Opaque build-progress endpoint for the retro XP loading screen (never exposes chat data/paths)
+  // Same-tab local Chat Picker redirect (never prints URL or token to stdout)
+  if (url.pathname === '/picker') {
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    launchLocalPickerRedirect(res);
+    return;
+  }
+
+  // Local multi-chat switcher listing (127.0.0.1 only)
+  if (url.pathname === '/api/chats') {
+    const payload = { ...listSavedChats(), canPick: fs.existsSync(path.join(ROOT, 'scripts', 'select-chat.py')) };
+    const body = JSON.stringify(payload);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(req.method === 'HEAD' ? '' : body);
+    return;
+  }
+
+  // Opaque build-progress endpoint for the retro XP loading screen (never exposes raw paths/tokens)
   if (url.pathname === '/api/build-status') {
     let payload = { phase: 'idle', step: 0, totalSteps: 5, label: 'Waiting for selection...' };
-    const statusFile = path.join(ROOT, 'scratch', 'build-status.json');
+    const statusFile = path.join(SCRATCH_DIR, 'build-status.json');
     if (fs.existsSync(statusFile)) {
       try {
         const raw = JSON.parse(fs.readFileSync(statusFile, 'utf8'));
         const prog = Number(raw.progress);
         const yr = Number(raw.year);
+        const chatName = String(raw.chatName || '').trim().slice(0, 64);
         payload = {
           phase: String(raw.phase || 'working').slice(0, 40),
           step: Number.isFinite(Number(raw.step)) ? Number(raw.step) : 1,
           totalSteps: Number.isFinite(Number(raw.totalSteps)) ? Number(raw.totalSteps) : 5,
-          label: String(raw.label || 'Building your Wrapped...').slice(0, 160),
+          label: String(raw.label || 'Booting up chatwrap...').slice(0, 160),
           ...(Number.isFinite(prog) && prog >= 0 && prog <= 100 ? { progress: Math.round(prog) } : {}),
           ...(Number.isFinite(yr) && yr >= 2008 && yr <= 2100 ? { year: Math.trunc(yr) } : {}),
+          ...(chatName ? { chatName } : {}),
         };
+        if (payload.phase === 'ready') {
+          syncRootSnapshotIfChanged();
+        }
       } catch {
-        payload = { phase: 'working', step: 1, totalSteps: 5, label: 'Building your Wrapped...' };
+        payload = { phase: 'working', step: 1, totalSteps: 5, label: 'Booting up chatwrap...' };
       }
     }
     const body = JSON.stringify(payload);
@@ -292,7 +625,9 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname === '/api/local-vault-manifest' || url.pathname === '/api/local-link-previews') {
     const fname = url.pathname === '/api/local-vault-manifest' ? 'local-vault-manifest.json' : 'local-link-previews.json';
-    const fp = path.join(ROOT, 'scratch', fname);
+    const slotDir = activeChatId ? getSlotDir(activeChatId) : null;
+    const slotFp = slotDir ? path.join(slotDir, fname) : '';
+    const fp = (slotFp && fs.existsSync(slotFp)) ? slotFp : path.join(SCRATCH_DIR, fname);
     let body = '{}';
     if (fs.existsSync(fp)) {
       try { body = fs.readFileSync(fp, 'utf8'); } catch {}
@@ -376,7 +711,22 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Transparently serve active multi-chat slot data & extracted photos when selected
   let target = full;
+  syncRootSnapshotIfChanged();
+  const slotDir = activeChatId ? getSlotDir(activeChatId) : null;
+  if (slotDir) {
+    if (rel === '/data/wrapped-data.json' || rel === '/data/vault-data.json') {
+      const cand = path.join(slotDir, path.basename(rel));
+      if (fs.existsSync(cand)) target = cand;
+    } else if (rel.startsWith('/media/extracted/')) {
+      const sub = rel.slice('/media/extracted/'.length);
+      const cand = path.resolve(slotDir, 'media', 'extracted', sub);
+      if (cand.startsWith(path.join(slotDir, 'media', 'extracted') + path.sep) && fs.existsSync(cand)) {
+        target = cand;
+      }
+    }
+  }
   if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
     target = path.join(target, 'index.html');
   }

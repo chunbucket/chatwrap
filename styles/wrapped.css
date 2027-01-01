@@ -92,6 +92,100 @@ body {
 .xp-cls { background-image: url('../assets/xp-close.svg'); cursor: pointer; }
 .xp-cls:hover { background-image: url('../assets/xp-close-hover.svg'); }
 
+/* Local Multi-Chat Switcher & Back-to-Picker Strip */
+.xp-chat-strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 4px 10px 0;
+  background: linear-gradient(180deg, #dde6f5 0%, #cfdcf0 100%);
+  border-bottom: 1px solid #96aecf;
+  min-height: 29px;
+}
+.xp-chat-strip[hidden] { display: none; }
+.xp-chat-action,
+.xp-chat-add {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  margin-bottom: 3px;
+  padding: 0 8px;
+  border-radius: 3px;
+  border: 1px solid #6e8cb8;
+  background: linear-gradient(180deg, #ffffff 0%, #e4e9f2 100%);
+  color: #0a246a;
+  font: 700 11px/1 var(--font-ui);
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.xp-chat-action:hover,
+.xp-chat-add:hover {
+  background: linear-gradient(180deg, #ffffff 0%, #d4e3fc 100%);
+  border-color: #0054e3;
+}
+.xp-chat-add {
+  width: 24px;
+  padding: 0;
+  font-size: 14px;
+}
+.xp-chat-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.xp-chat-tabs::-webkit-scrollbar { display: none; }
+.xp-chat-tab {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid #8fa7c8;
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  background: linear-gradient(180deg, #f3f1e5 0%, #e3decb 100%);
+  color: #2f4260;
+  font: 600 11.5px/1 var(--font-ui);
+  cursor: pointer;
+  max-width: 190px;
+}
+.xp-chat-tab:hover:not(.on) {
+  background: linear-gradient(180deg, #fbfaf3 0%, #ede8d6 100%);
+  color: #0a246a;
+}
+.xp-chat-tab.on {
+  position: relative;
+  top: 1px;
+  height: 25px;
+  background: linear-gradient(180deg, #ffffff 0%, #faf8ef 100%);
+  border-color: #7f9db9;
+  border-top: 2px solid #e68b2c;
+  color: #0a246a;
+  font-weight: 700;
+  box-shadow: inset 0 2px 0 #ffc73c;
+}
+.xp-chat-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xp-chat-tab-yr {
+  font-size: 10px;
+  font-weight: 700;
+  color: #5b6d89;
+  flex-shrink: 0;
+}
+.xp-chat-tab.on .xp-chat-tab-yr { color: #1d52c4; }
+
 /* Explorer Toolbar */
 .xp-toolbar {
   flex-shrink: 0;

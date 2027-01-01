@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Group Chat Wrapped — Interactive Archive</title>
-  <meta name="description" content="Retro Windows XP interactive group chat wrapped — MapQuest atlas with progressive city drill-down, photo timeline, vault gallery, 2004 AIM highlights, and core principles.">
+  <title>chatwrap</title>
+  <meta name="description" content="Retro Windows XP interactive group chat archive — MapQuest atlas with progressive city drill-down, photo timeline, vault gallery, 2004 AIM highlights, core principles, and 9:16 share studio.">
   <link rel="icon" href="assets/aim-runner.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles/wrapped.css">
 </head>
@@ -15,7 +15,7 @@
       <header class="xp-titlebar">
         <div class="xp-title-left">
           <img src="assets/aim-runner.svg" alt="" width="16" height="16">
-          <span id="xp-window-title">Group Chat Wrapped</span>
+          <span id="xp-window-title">chatwrap</span>
         </div>
         <div class="xp-title-stats" aria-hidden="true">
           <span id="tb-msg-count">0 msgs &amp; tapbacks</span>
@@ -31,15 +31,22 @@
         </div>
       </header>
 
+      <!-- Local Multi-Chat Switcher & Back-to-Picker Strip (shown automatically on localhost server) -->
+      <nav class="xp-chat-strip" id="xp-chat-strip" aria-label="Wrapped chats" hidden>
+        <a href="/picker" class="xp-chat-action" id="btn-pick-chat" title="Go back and select another iMessage chat">← Pick Chat</a>
+        <div class="xp-chat-tabs" id="xp-chat-tabs" role="tablist" aria-label="Saved chats"></div>
+        <a href="/picker" class="xp-chat-add" id="btn-add-chat" title="Wrap another chat">+</a>
+      </nav>
+
       <!-- Authentic XP Explorer Toolbar + Instant View Switcher -->
-      <nav class="xp-toolbar" aria-label="Wrapped views">
+      <nav class="xp-toolbar" aria-label="chatwrap views">
         <div class="xp-nav-arrows">
           <button type="button" class="xp-green-dot" id="btn-view-prev" title="Previous view">◀</button>
           <button type="button" class="xp-green-dot" id="btn-view-next" title="Next view">▶</button>
         </div>
         <div class="xp-address-bar">
           <span class="xp-addr-lbl">Address</span>
-          <div class="xp-addr-input" id="xp-addr-text">Wrapped \ 01 Map &amp; Timeline</div>
+          <div class="xp-addr-input" id="xp-addr-text">chatwrap \ 01 Map &amp; Timeline</div>
         </div>
         <div class="xp-jump-tabs" role="tablist">
           <button type="button" class="xp-tab on" data-view="map" role="tab" aria-selected="true">01 Map</button>

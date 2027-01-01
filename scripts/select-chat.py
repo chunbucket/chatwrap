@@ -18,6 +18,7 @@ Privacy contract:
 import argparse
 import datetime
 import errno
+import glob
 import html
 import json
 import os
@@ -64,17 +65,140 @@ def year_apple_ns_bounds(year: int):
     return start_ns, end_ns
 
 
-def query_chats(db_path: str, year: int, limit: int):
+def _norm_phone(raw: str) -> str:
+    digits = re.sub(r"\D", "", raw or "")
+    if len(digits) >= 10:
+        return digits[-10:]
+    return digits
+
+
+def _clean_display_name(first: str = "", last: str = "", nick: str = ""):
+    f = re.sub(r"\s+", " ", (first or "").strip())
+    l = re.sub(r"\s+", " ", (last or "").strip())
+    n = re.sub(r"\s+", " ", (nick or "").strip())
+    if f and l:
+        full = f"{f} {l}"
+    elif f:
+        full = f
+    elif n:
+        full = n
+        f = n
+    elif l:
+        full = l
+        f = l
+    else:
+        full = ""
+    return (f, l, full)
+
+
+def load_local_contact_names(contacts_dir: str = "") -> dict:
+    """
+    Read-only local lookup of macOS Contacts (AddressBook-v22.abcddb) strictly in memory.
+    Never prints or writes raw phone numbers, emails, or contact rows.
+    """
+    phones = {}
+    emails = {}
+    db_files = []
+    if contacts_dir:
+        base = pathlib.Path(os.path.expanduser(contacts_dir))
+        if base.is_file():
+            db_files = [str(base)]
+        elif base.is_dir():
+            db_files = sorted(glob.glob(str(base / "**" / "AddressBook-v22.abcddb"), recursive=True))
+            direct = base / "AddressBook-v22.abcddb"
+            if direct.is_file() and str(direct) not in db_files:
+                db_files.insert(0, str(direct))
+
+    for db_file in db_files:
+        try:
+            uri = f"file:{urllib.parse.quote(os.path.abspath(db_file), safe='/')}?mode=ro"
+            cconn = sqlite3.connect(uri, uri=True)
+        except sqlite3.Error:
+            continue
+        try:
+            ccur = cconn.cursor()
+            ctables = {r[0] for r in ccur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if "ZABCDRECORD" not in ctables:
+                continue
+            rcols = {r[1] for r in ccur.execute("PRAGMA table_info(ZABCDRECORD)").fetchall()}
+            has_first = "ZFIRSTNAME" in rcols
+            has_last = "ZLASTNAME" in rcols
+            has_nick = "ZNICKNAME" in rcols
+            if not (has_first or has_last or has_nick):
+                continue
+
+            rec_sel = [
+                "Z_PK",
+                "ZFIRSTNAME" if has_first else "NULL",
+                "ZLASTNAME" if has_last else "NULL",
+                "ZNICKNAME" if has_nick else "NULL",
+            ]
+            by_pk = {}
+            for pk, fn, ln, nk in ccur.execute(f"SELECT {', '.join(rec_sel)} FROM ZABCDRECORD").fetchall():
+                info = _clean_display_name(fn, ln, nk)
+                if info[2]:
+                    by_pk[int(pk)] = info
+
+            if "ZABCDPHONENUMBER" in ctables:
+                pcols = {r[1] for r in ccur.execute("PRAGMA table_info(ZABCDPHONENUMBER)").fetchall()}
+                if {"ZOWNER", "ZFULLNUMBER"}.issubset(pcols):
+                    for owner, num in ccur.execute(
+                        "SELECT ZOWNER, ZFULLNUMBER FROM ZABCDPHONENUMBER WHERE ZOWNER IS NOT NULL AND ZFULLNUMBER IS NOT NULL"
+                    ).fetchall():
+                        info = by_pk.get(int(owner))
+                        key = _norm_phone(str(num))
+                        if info and len(key) >= 7 and key not in phones:
+                            phones[key] = info
+
+            if "ZABCDEMAILADDRESS" in ctables:
+                ecols = {r[1] for r in ccur.execute("PRAGMA table_info(ZABCDEMAILADDRESS)").fetchall()}
+                addr_col = "ZADDRESSNORMALIZED" if "ZADDRESSNORMALIZED" in ecols else ("ZADDRESS" if "ZADDRESS" in ecols else None)
+                if addr_col and "ZOWNER" in ecols:
+                    for owner, addr in ccur.execute(
+                        f"SELECT ZOWNER, {addr_col} FROM ZABCDEMAILADDRESS WHERE ZOWNER IS NOT NULL AND {addr_col} IS NOT NULL"
+                    ).fetchall():
+                        info = by_pk.get(int(owner))
+                        key = str(addr).strip().lower()
+                        if info and key and key not in emails:
+                            emails[key] = info
+        except sqlite3.Error:
+            pass
+        finally:
+            cconn.close()
+
+    return {"phones": phones, "emails": emails}
+
+
+def lookup_handle_name(raw_handle: str, contact_book: dict):
+    h = (raw_handle or "").strip()
+    if not h or not contact_book:
+        return None
+    if "@" in h:
+        hit = contact_book["emails"].get(h.lower())
+        if hit:
+            return hit
+    p = _norm_phone(h)
+    if len(p) >= 7:
+        hit = contact_book["phones"].get(p)
+        if hit:
+            return hit
+    return None
+
+
+def query_chats(db_path: str, year: int, limit: int, contact_book=None):
     start_ns, end_ns = year_apple_ns_bounds(year)
     uri = f"file:{urllib.parse.quote(db_path, safe='/')}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
     try:
         cur = conn.cursor()
+        chat_cols = {r[1] for r in cur.execute("PRAGMA table_info(chat)").fetchall()}
+        ident_expr = "c.chat_identifier" if "chat_identifier" in chat_cols else "NULL"
         cur.execute(
-            """
+            f"""
             SELECT
                 c.ROWID AS chat_id,
                 c.display_name,
+                {ident_expr} AS chat_identifier,
                 (SELECT COUNT(DISTINCT chj.handle_id) + 1 FROM chat_handle_join chj WHERE chj.chat_id = c.ROWID) AS member_count,
                 COUNT(cmj.message_id) AS total_msgs,
                 SUM(CASE WHEN m.date >= ? AND m.date < ? THEN 1 ELSE 0 END) AS year_msgs,
@@ -91,21 +215,64 @@ def query_chats(db_path: str, year: int, limit: int):
             (start_ns, end_ns, limit),
         )
         rows = cur.fetchall()
+        handles_by_chat = {}
+        if rows and contact_book and (contact_book.get("phones") or contact_book.get("emails")):
+            cids = [int(r[0]) for r in rows]
+            placeholders = ",".join("?" for _ in cids)
+            for cid, hid in cur.execute(
+                f"""
+                SELECT DISTINCT chj.chat_id, h.id
+                FROM chat_handle_join chj
+                JOIN handle h ON h.ROWID = chj.handle_id
+                WHERE chj.chat_id IN ({placeholders})
+                """,
+                cids,
+            ).fetchall():
+                handles_by_chat.setdefault(int(cid), []).append(str(hid or ""))
+
         out = []
         for r in rows:
-            cid, disp, mem_cnt, tot, ymsgs, fday, lday = r
+            cid, disp, chat_ident, mem_cnt, tot, ymsgs, fday, lday = r
+            cid = int(cid)
             mem_cnt = int(mem_cnt or 1)
             clean_disp = (disp or "").strip()
+            raw_handles = list(handles_by_chat.get(cid, []))
+            if not raw_handles and chat_ident:
+                raw_handles = [str(chat_ident)]
+            resolved = []
+            seen_names = set()
+            for rh in raw_handles:
+                info = lookup_handle_name(rh, contact_book)
+                if info and info[2] and info[2].lower() not in seen_names:
+                    seen_names.add(info[2].lower())
+                    resolved.append(info)
+
+            is_dm = mem_cnt <= 2 and not clean_disp
             if clean_disp:
                 name = clean_disp
-            elif mem_cnt <= 2:
-                name = "(Direct message)"
+            elif is_dm:
+                if resolved:
+                    name = resolved[0][2]
+                else:
+                    name = "(Direct message)"
             else:
-                name = f"(Unnamed group · {mem_cnt} members)"
+                if resolved:
+                    firsts = [info[0] or info[2] for info in resolved]
+                    if len(firsts) == 1:
+                        name = f"{firsts[0]} + {max(1, mem_cnt - 2)} others"
+                    elif len(firsts) <= 3 and mem_cnt - 1 <= len(firsts):
+                        name = ", ".join(firsts[:-1]) + " & " + firsts[-1]
+                    else:
+                        shown = firsts[:3]
+                        extra = max(0, (mem_cnt - 1) - len(shown))
+                        name = ", ".join(shown) + (f" +{extra} more" if extra > 0 else "")
+                else:
+                    name = f"(Unnamed group · {mem_cnt} members)"
             out.append(
                 {
-                    "chat_id": int(cid),
+                    "chat_id": cid,
                     "name": name,
+                    "is_dm": is_dm,
                     "members": mem_cnt,
                     "total_msgs": int(tot or 0),
                     "year_msgs": int(ymsgs or 0),
@@ -175,8 +342,10 @@ def write_selection(
     labels: str = "",
     denylist_lines=None,
     anonymize_initials: bool = True,
+    chat_name: str = "",
 ):
     clean_title = re.sub(r"[\r\n\t]+", " ", (title or "").strip())[:48]
+    clean_chat_name = re.sub(r"[\r\n\t]+", " ", (chat_name or clean_title).strip())[:64]
     if anonymize_initials:
         clean_labels = ",".join(
             re.sub(r"[^A-Za-z0-9_-]", "", part.strip())[:12]
@@ -211,37 +380,37 @@ def write_selection(
         write_text_atomic(deny_path, "\n".join(denylist_terms) + "\n", mode=0o600)
 
     status_path = state_path.parent / "build-status.json"
+    status_payload = {
+        "phase": "starting",
+        "step": 1,
+        "totalSteps": 5 if payload["mode"] == "full_consented" else 3,
+        "progress": 4,
+        "year": payload["year"],
+        "label": "Dialing into your local Messages archive...",
+        "updatedAt": payload["selected_at"],
+    }
+    if clean_chat_name:
+        status_payload["chatName"] = clean_chat_name
     write_text_atomic(
         status_path,
-        json.dumps(
-            {
-                "phase": "starting",
-                "step": 1,
-                "totalSteps": 5 if payload["mode"] == "full_consented" else 3,
-                "progress": 4,
-                "year": payload["year"],
-                "label": "Dialing into your local Messages archive...",
-                "updatedAt": payload["selected_at"],
-            },
-            indent=2,
-        )
-        + "\n",
+        json.dumps(status_payload, indent=2) + "\n",
         mode=0o600,
     )
     return payload
 
 
-def render_page(chats, year: int, token: str, state_label: str) -> bytes:
+def render_page(chats, year: int, token: str, state_label: str, back_url: str = "") -> bytes:
     rows_html = []
     for idx, c in enumerate(chats):
         checked = " checked" if idx == 0 else ""
         span = f"{c['first_day']} .. {c['last_day']}"
+        dm_pill = '<span class="dm-pill">DM</span>' if c.get("is_dm") else ""
         rows_html.append(
             f"""
-            <label class="row" data-search="{html.escape((c['name'] + ' ' + str(c['members']) + ' members ' + span).lower())}">
+            <label class="row" data-search="{html.escape((c['name'] + (' dm direct message' if c.get('is_dm') else '') + ' ' + str(c['members']) + ' members ' + span).lower())}">
               <input type="radio" name="chat_id" value="{c['chat_id']}"{checked} required>
               <span class="row-main">
-                <span class="row-name">{html.escape(c['name'])}</span>
+                <span class="row-name">{html.escape(c['name'])}{dm_pill}</span>
                 <span class="row-meta">{c['members']} members · {c['year_msgs']:,} msgs in {year} ({c['total_msgs']:,} total) · {html.escape(span)}</span>
               </span>
             </label>
@@ -252,15 +421,21 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
         list_body = "\n".join(rows_html)
         submit_attr = ""
     else:
-        list_body = f'<div class="empty">No group chats with messages found for {year}. Try another year above.</div>'
+        list_body = f'<div class="empty">No chats with messages found for {year}. Try another year above.</div>'
         submit_attr = " disabled"
+
+    back_link_html = (
+        f'<a class="xp-link-btn" href="{html.escape(back_url)}">← Back to chatwrap</a>'
+        if back_url
+        else ""
+    )
 
     doc = f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>chatwrap — Pick a Group Chat</title>
+  <title>chatwrap</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -307,8 +482,14 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
     .row:hover {{ background: #eef4ff; }}
     .row input {{ margin-top: 3px; }}
     .row-main {{ display: flex; flex-direction: column; gap: 2px; }}
-    .row-name {{ font-weight: 700; color: #0a246a; }}
+    .row-name {{ font-weight: 700; color: #0a246a; display: inline-flex; align-items: center; gap: 6px; }}
+    .dm-pill {{ font-size: 10px; font-weight: 700; color: #1d52c4; background: #e8f1ff; border: 1px solid #b8cdec; border-radius: 3px; padding: 0 5px; line-height: 1.4; }}
     .row-meta {{ font-size: 11.5px; color: #4d5970; }}
+    .xp-link-btn {{
+      font: inherit; font-weight: 600; padding: 6px 12px; text-decoration: none;
+      background: linear-gradient(180deg, #fff 0%, #e4e0d0 100%);
+      border: 1px solid #003c74; border-radius: 3px; color: #162238; margin-right: auto;
+    }}
     .empty {{ padding: 18px; color: #5b6577; text-align: center; }}
     .panel {{
       background: #f7f5eb; border: 1px solid #c6c1ac; border-radius: 3px;
@@ -348,7 +529,7 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
 <body>
   <main class="win">
     <header class="tb">
-      <span>chatwrap — Pick Your Group Chat</span>
+      <span>chatwrap</span>
       <span class="badge">127.0.0.1 only</span>
     </header>
     <div class="body">
@@ -391,7 +572,7 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
           <label class="mode-card">
             <input type="radio" name="mode" value="full_consented" checked>
             <span>
-              <strong>Full Wrapped (Recommended — Stories, 2004 AIM Highlights, Core Principles &amp; Vault Links)</strong><br>
+              <strong>Full chatwrap (Recommended — Stories, 2004 AIM Highlights, Core Principles &amp; Vault Links)</strong><br>
               <small>Pre-redacts phones, emails, handles &amp; tokens locally into <code>scratch/redacted-excerpts.json</code>, then uses your coding agent (cloud or local model) to run full semantic analysis and detect employers/companies to redact with ████.</small>
             </span>
           </label>
@@ -411,8 +592,9 @@ def render_page(chats, year: int, token: str, state_label: str) -> bytes:
         </div>
 
         <div class="actions">
+          {back_link_html}
           <button type="submit" formaction="/cancel" formnovalidate>Cancel</button>
-          <button type="submit" class="primary" id="build-btn"{submit_attr}>Build My Wrapped →</button>
+          <button type="submit" class="primary" id="build-btn"{submit_attr}>Build chatwrap →</button>
         </div>
       </form>
       <div class="foot">Read-only SQLite query against local Messages database. This temporary chooser closes automatically after you choose.</div>
@@ -553,6 +735,26 @@ def main(argv=None):
         default="",
         help="Optional localhost loading screen URL (e.g. http://127.0.0.1:4740/loading.html) to open right after selection.",
     )
+    parser.add_argument(
+        "--back-url",
+        default="",
+        help="Optional localhost URL to return to an already-open chatwrap window.",
+    )
+    parser.add_argument(
+        "--contacts-dir",
+        default="",
+        help="Optional local AddressBook directory or SQLite file for read-only local contact name resolution.",
+    )
+    parser.add_argument(
+        "--no-open",
+        action="store_true",
+        help="Do not auto-launch browser (used when serve.mjs redirects an existing local tab).",
+    )
+    parser.add_argument(
+        "--url-file",
+        default="",
+        help="Optional local 0600 file path to write the chooser URL for serve.mjs same-tab redirect.",
+    )
     args = parser.parse_args(argv)
 
     if not os.path.exists(args.db):
@@ -565,6 +767,19 @@ def main(argv=None):
         if pu.scheme == "http" and pu.hostname in ("127.0.0.1", "localhost"):
             loading_url = args.loading_url
 
+    back_url = ""
+    if args.back_url:
+        bu = urllib.parse.urlparse(args.back_url)
+        if bu.scheme == "http" and bu.hostname in ("127.0.0.1", "localhost"):
+            back_url = args.back_url
+
+    real_messages_db = os.path.abspath(os.path.expanduser("~/Library/Messages/chat.db"))
+    using_real_db = os.path.abspath(os.path.expanduser(args.db)) == real_messages_db
+    contacts_source = args.contacts_dir or (
+        os.path.expanduser("~/Library/Application Support/AddressBook") if using_real_db else ""
+    )
+    contact_book = load_local_contact_names(contacts_source) if contacts_source else {"phones": {}, "emails": {}}
+
     state_path = pathlib.Path(args.state)
     state_label = safe_state_label(state_path)
     token = secrets.token_urlsafe(24)
@@ -572,6 +787,7 @@ def main(argv=None):
     done_event = threading.Event()
     expected_hosts = set()
     valid_ids_by_year = {}
+    names_by_year = {}
 
     class ChooserHandler(BaseHTTPRequestHandler):
         def log_message(self, format, *log_args):
@@ -617,12 +833,13 @@ def main(argv=None):
             except ValueError:
                 yr = args.year
             try:
-                chats = query_chats(args.db, yr, args.limit)
+                chats = query_chats(args.db, yr, args.limit, contact_book=contact_book)
             except sqlite3.Error:
                 self.send_html(500, render_done_page("Database Error", "Could not read local Messages database. Check macOS Full Disk Access."))
                 return
             valid_ids_by_year[yr] = {c["chat_id"] for c in chats}
-            self.send_html(200, render_page(chats, yr, token, state_label))
+            names_by_year[yr] = {c["chat_id"]: c["name"] for c in chats}
+            self.send_html(200, render_page(chats, yr, token, state_label, back_url=back_url))
 
         def do_POST(self):
             if not self.valid_host():
@@ -689,6 +906,10 @@ def main(argv=None):
                 self.send_html(400, render_done_page("Invalid Selection", "Selected chat was not found for that year."))
                 return
 
+            chosen_name = title or (names_by_year.get(yr, {}).get(chat_id, ""))
+            if chosen_name in ("(Direct message)",) or chosen_name.startswith("(Unnamed group"):
+                chosen_name = ""
+
             saved = write_selection(
                 state_path,
                 chat_id,
@@ -700,6 +921,7 @@ def main(argv=None):
                 labels=labels,
                 denylist_lines=deny_lines,
                 anonymize_initials=anonymize_initials,
+                chat_name=chosen_name,
             )
             result["status"] = "selected"
             result["stateFile"] = state_label
@@ -746,21 +968,25 @@ def main(argv=None):
     serve_thread = threading.Thread(target=server.serve_forever, daemon=True)
     serve_thread.start()
 
-    if not launch_browser(url):
-        # Fail safely: shut down immediately so no live bearer token lingers, and never print the URL/token.
-        server.shutdown()
-        server.server_close()
-        print(
-            json.dumps(
-                {
-                    "status": "error",
-                    "reason": "browser_open_failed",
-                    "retry": "Open your own macOS Terminal in the chatwrap folder and run: python3 scripts/select-chat.py",
-                }
-            ),
-            flush=True,
-        )
-        sys.exit(4)
+    if args.url_file:
+        write_text_atomic(pathlib.Path(args.url_file), url + "\n", mode=0o600)
+
+    if not args.no_open:
+        if not launch_browser(url):
+            # Fail safely: shut down immediately so no live bearer token lingers, and never print the URL/token.
+            server.shutdown()
+            server.server_close()
+            print(
+                json.dumps(
+                    {
+                        "status": "error",
+                        "reason": "browser_open_failed",
+                        "retry": "Open your own macOS Terminal in the chatwrap folder and run: python3 scripts/select-chat.py",
+                    }
+                ),
+                flush=True,
+            )
+            sys.exit(4)
 
     print(json.dumps({"status": "ready"}), flush=True)
 

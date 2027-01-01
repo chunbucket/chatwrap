@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>chatwrap — Building Your Wrapped...</title>
+  <title>chatwrap</title>
   <link rel="icon" href="assets/aim-runner.svg" type="image/svg+xml">
   <style>
     * { box-sizing: border-box; }
@@ -238,7 +238,7 @@
     <header class="xp-tb">
       <div class="xp-tb-left">
         <img src="assets/aim-runner.svg" alt="" width="16" height="16">
-        <span>chatwrap — Building Your Wrapped</span>
+        <span>chatwrap</span>
       </div>
       <span class="xp-badge">127.0.0.1 · local</span>
     </header>
@@ -246,7 +246,7 @@
       <div class="xp-lead">
         <div class="xp-icon"><img src="assets/xp-flag.svg" alt="" width="24" height="24"></div>
         <div>
-          <h1 id="status-title">Booting up your Wrapped...</h1>
+          <h1 id="status-title">Booting up chatwrap...</h1>
           <p class="sub" id="status-label">Dialing into your local Messages archive...</p>
         </div>
       </div>
@@ -265,12 +265,12 @@
         <li data-step="2"><span class="dot">2</span><span class="step-text">Developing the camera roll &amp; pinning the MapQuest atlas</span></li>
         <li data-step="3"><span class="dot">3</span><span class="step-text">Scrubbing numbers, handles &amp; EXIF locally</span></li>
         <li data-step="4"><span class="dot">4</span><span class="step-text">Pulling the funniest bursts, best quotes &amp; unwritten rules</span></li>
-        <li data-step="5"><span class="dot">5</span><span class="step-text">Final privacy check &amp; booting up your Wrapped</span></li>
+        <li data-step="5"><span class="dot">5</span><span class="step-text">Final privacy check &amp; booting up chatwrap</span></li>
       </ul>
 
       <div class="foot">
-        <span id="status-foot">Opens your Wrapped automatically when the bar hits 100%.</span>
-        <a class="xp-btn primary" id="open-now-btn" href="/" hidden>Open Wrapped →</a>
+        <span id="status-foot">Opens chatwrap automatically when the bar hits 100%.</span>
+        <a class="xp-btn primary" id="open-now-btn" href="/" hidden>Open chatwrap →</a>
       </div>
     </div>
   </main>
@@ -341,7 +341,7 @@
     let isReady = false;
     let isError = false;
     let redirected = false;
-    let lastTitleYear = '';
+    let lastChatName = '';
 
     function setSubtitleSmooth(text) {
       if (!text || labelEl.textContent === text) return;
@@ -383,11 +383,11 @@
       activeStep = step;
       activeTotal = total;
 
-      if (st.year && Number.isFinite(Number(st.year))) {
-        lastTitleYear = String(Math.trunc(Number(st.year)));
+      if (st.chatName && String(st.chatName).trim()) {
+        lastChatName = String(st.chatName).trim().slice(0, 64);
       }
       if (!nextReady && !nextError) {
-        titleEl.textContent = lastTitleYear ? `Booting up your ${lastTitleYear} Wrapped...` : 'Booting up your Wrapped...';
+        titleEl.textContent = lastChatName ? `Booting up "${lastChatName}"...` : 'Booting up chatwrap...';
       }
 
       // Preserve live numeric progress labels like "(24 / 51)", otherwise let fun quips rotate
@@ -401,7 +401,7 @@
       // In 3-step Metadata-Only mode, relabel step 3 cleanly
       if (total <= 3 && stepItems[2]) {
         const s3 = stepItems[2].querySelector('.step-text');
-        if (s3) s3.textContent = 'Final privacy check & booting up your Wrapped';
+        if (s3) s3.textContent = 'Final privacy check & booting up chatwrap';
       }
 
       stepItems.forEach((li, idx) => {
@@ -440,9 +440,9 @@
         isReady = true;
         floorPct = 100;
         ceilingPct = 100;
-        titleEl.textContent = lastTitleYear ? `Your ${lastTitleYear} Wrapped is ready!` : 'Your Wrapped is ready!';
-        setSubtitleSmooth('All receipts verified — opening your 5-view archive...');
-        footEl.textContent = 'Launching your Wrapped...';
+        titleEl.textContent = lastChatName ? `"${lastChatName}" is ready!` : 'chatwrap is ready!';
+        setSubtitleSmooth('All receipts verified — opening chatwrap...');
+        footEl.textContent = 'Launching chatwrap...';
         openBtn.hidden = false;
         return;
       }
@@ -560,13 +560,13 @@
     if (isPreviewDemo) {
       footEl.textContent = 'Preview mode (?preview=1) — loops through all 5 states without redirecting.';
       const demoFrames = [
-        { phase: 'reading_db', step: 1, totalSteps: 5, progress: 8, year: 2026, label: 'Digging through the chat logs...' },
-        { phase: 'extracting_media', step: 2, totalSteps: 5, progress: 26, year: 2026, label: 'Developing camera roll & stripping EXIF (14 / 45)...' },
-        { phase: 'extracting_media', step: 2, totalSteps: 5, progress: 50, year: 2026, label: 'Developing camera roll & stripping EXIF (38 / 45)...' },
-        { phase: 'redacting', step: 3, totalSteps: 5, progress: 64, year: 2026, label: 'Scrubbing numbers & handles locally...' },
-        { phase: 'writing_narrative', step: 4, totalSteps: 5, progress: 72, year: 2026, label: 'Pulling bursts & quotes...' },
-        { phase: 'writing_narrative', step: 4, totalSteps: 5, progress: 84, year: 2026, label: 'Pulling bursts & quotes...' },
-        { phase: 'validating', step: 5, totalSteps: 5, progress: 96, year: 2026, label: 'Running final privacy checks...' },
+        { phase: 'reading_db', step: 1, totalSteps: 5, progress: 8, year: 2026, chatName: 'Sunset Club', label: 'Digging through the chat logs...' },
+        { phase: 'extracting_media', step: 2, totalSteps: 5, progress: 26, year: 2026, chatName: 'Sunset Club', label: 'Developing camera roll & stripping EXIF (14 / 45)...' },
+        { phase: 'extracting_media', step: 2, totalSteps: 5, progress: 50, year: 2026, chatName: 'Sunset Club', label: 'Developing camera roll & stripping EXIF (38 / 45)...' },
+        { phase: 'redacting', step: 3, totalSteps: 5, progress: 64, year: 2026, chatName: 'Sunset Club', label: 'Scrubbing numbers & handles locally...' },
+        { phase: 'writing_narrative', step: 4, totalSteps: 5, progress: 72, year: 2026, chatName: 'Sunset Club', label: 'Pulling bursts & quotes...' },
+        { phase: 'writing_narrative', step: 4, totalSteps: 5, progress: 84, year: 2026, chatName: 'Sunset Club', label: 'Pulling bursts & quotes...' },
+        { phase: 'validating', step: 5, totalSteps: 5, progress: 96, year: 2026, chatName: 'Sunset Club', label: 'Running final privacy checks...' },
       ];
       let fi = 0;
       applyState(demoFrames[0]);

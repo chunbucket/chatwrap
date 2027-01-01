@@ -772,7 +772,16 @@ def detect_peak_bursts(excerpts: list, max_bursts: int = 20):
     return chosen
 
 
-def write_build_status(scratch_dir: pathlib.Path, phase: str, step: int, total_steps: int, label: str, progress=None, year=None):
+def write_build_status(scratch_dir: pathlib.Path, phase: str, step: int, total_steps: int, label: str, progress=None, year=None, chat_name=None):
+    existing_chat_name = ""
+    status_file = scratch_dir / "build-status.json"
+    if chat_name is None and status_file.is_file():
+        try:
+            prev = json.loads(status_file.read_text(encoding="utf-8"))
+            existing_chat_name = str(prev.get("chatName") or "").strip()[:64]
+        except Exception:
+            existing_chat_name = ""
+    final_chat_name = (str(chat_name).strip()[:64] if chat_name is not None else existing_chat_name)
     payload = {
         "phase": phase,
         "step": int(step),
@@ -784,7 +793,9 @@ def write_build_status(scratch_dir: pathlib.Path, phase: str, step: int, total_s
         payload["progress"] = max(0, min(100, int(round(progress))))
     if year is not None:
         payload["year"] = int(year)
-    write_json_atomic(scratch_dir / "build-status.json", payload, mode=0o600)
+    if final_chat_name:
+        payload["chatName"] = final_chat_name
+    write_json_atomic(status_file, payload, mode=0o600)
 
 
 def load_denylist(denylist_arg: str):
