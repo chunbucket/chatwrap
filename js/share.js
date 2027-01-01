@@ -1,41 +1,41 @@
 /**
- * 06 Share — 9:16 Vertical Windows XP Recap Movie + 3 Matching Share Graphics.
- * Matches the classic vertical Windows XP Bliss / Taskbar / MapQuest / 2004 AIM /
- * Core Principles recap film aesthetic, generated live from wrapped-data.json.
+ * 06 Share — Original 9:16 Windows XP / MapQuest / 2004 AIM Recap Film + 3 Share Graphics.
+ * Ported directly from the original 60-second 1080x1920 Luna/Aero film engine,
+ * generalized to work smoothly for any group chat in data/wrapped-data.json.
  */
 
-const FILM_W = 720;
-const FILM_H = 1280;
-const CARD_W = 1080;
-const CARD_H = 1920;
-const FILM_DURATION = 42; // seconds
+const CW = 1080;
+const CH = 1920;
+const WIN_X = 24;
+const WIN_Y = 20;
+const WIN_W = 1032;
+const WIN_H = 1836;
+const CX = WIN_X + 26;
+const CW_IN = WIN_W - 52;
+
+const FILM_DURATION = 60;
+const ACT1_END = 34;
+const ACT2_END = 48;
 
 const ACTS = [
-  { id: 'map', label: '01 · Messages, Map & Photos', start: 0, end: 22.0 },
-  { id: 'aim', label: '02 · 2004 AIM Highlights', start: 22.0, end: 33.0 },
-  { id: 'principles', label: '03 · Core Principles', start: 33.0, end: 42.0 },
+  { id: 'map', label: '01 · Messages, Map & Photos', start: 0, end: ACT1_END },
+  { id: 'aim', label: '02 · 2004 AIM Highlights', start: ACT1_END, end: ACT2_END },
+  { id: 'principles', label: '03 · Core Principles', start: ACT2_END, end: FILM_DURATION },
 ];
 
-const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const MONTHS_INITIAL = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+const FONT_TITLE = '"Trebuchet MS", Tahoma, sans-serif';
+const FONT_UI = 'Tahoma, "Trebuchet MS", sans-serif';
+const MOS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const FULL_MOS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-function clamp01(v) {
-  return Math.max(0, Math.min(1, v));
-}
-
-function easeOutCubic(t) {
-  const x = clamp01(t);
-  return 1 - Math.pow(1 - x, 3);
-}
-
-function easeInOutCubic(t) {
-  const x = clamp01(t);
-  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
-}
-
-function fmtNum(n) {
-  return Number(n || 0).toLocaleString('en-US');
-}
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+const easeInOut = (t) => {
+  const u = clamp01(t);
+  return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+};
+const fmtNum = (n) => Number(n || 0).toLocaleString('en-US');
+const roundCoarse = (v) => Math.round(Number(v) * 10) / 10;
 
 function fmtClock(sec) {
   const s = Math.max(0, Math.floor(sec));
@@ -49,90 +49,92 @@ function slugify(s) {
     .replace(/^-+|-+$/g, '') || 'chatwrap';
 }
 
-function drawRoundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  if (ctx.roundRect) {
-    ctx.roundRect(x, y, w, h, r);
-  } else {
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  }
+function mercY(lat) {
+  const cl = Math.max(-56, Math.min(72, lat));
+  return Math.log(Math.tan(Math.PI / 4 + (cl * Math.PI) / 360));
 }
 
-function wrapLines(ctx, text, maxW, maxLines = 4) {
+function dayOfYear(iso, year) {
+  const s = String(iso || `${year}-01-01`).slice(0, 10);
+  const d = new Date(`${s}T12:00:00`);
+  const start = new Date(`${year}-01-01T12:00:00`);
+  if (Number.isNaN(d.getTime()) || Number.isNaN(start.getTime())) return 0;
+  return Math.max(0, Math.min(365, Math.round((d - start) / 86400000)));
+}
+
+function hexToRgb(hex) {
+  const m = String(hex || '#004eb8').trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return [0, 78, 184];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function mixHex(hex, targetRgb, t) {
+  const [r, g, b] = hexToRgb(hex);
+  const mr = Math.round(r + (targetRgb[0] - r) * t);
+  const mg = Math.round(g + (targetRgb[1] - g) * t);
+  const mb = Math.round(b + (targetRgb[2] - b) * t);
+  return `rgb(${mr}, ${mg}, ${mb})`;
+}
+
+function derivePalette(hex) {
+  return {
+    ink: hex || '#004eb8',
+    soft: mixHex(hex || '#004eb8', [255, 255, 255], 0.90),
+    gel: [
+      mixHex(hex || '#004eb8', [255, 255, 255], 0.42),
+      hex || '#004eb8',
+      mixHex(hex || '#004eb8', [10, 20, 44], 0.24),
+    ],
+  };
+}
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  const [tl, tr, br, bl] = Array.isArray(r) ? r : [r, r, r, r];
+  ctx.beginPath();
+  ctx.moveTo(x + tl, y);
+  ctx.lineTo(x + w - tr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + tr);
+  ctx.lineTo(x + w, y + h - br);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
+  ctx.lineTo(x + bl, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - bl);
+  ctx.lineTo(x, y + tl);
+  ctx.quadraticCurveTo(x, y, x + tl, y);
+  ctx.closePath();
+}
+
+function wrapLines(ctx, text, maxW) {
   const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
-  if (!words.length) return [];
-  const lines = [];
+  const out = [];
   let cur = '';
   for (const w of words) {
-    const test = cur ? `${cur} ${w}` : w;
-    if (ctx.measureText(test).width <= maxW) {
-      cur = test;
-    } else {
-      if (cur) lines.push(cur);
+    const next = cur ? `${cur} ${w}` : w;
+    if (ctx.measureText(next).width > maxW && cur) {
+      out.push(cur);
       cur = w;
-      if (lines.length >= maxLines - 1) break;
-    }
-  }
-  if (cur && lines.length < maxLines) lines.push(cur);
-  if (lines.length === maxLines && words.join(' ').length > lines.join(' ').length + 2) {
-    lines[maxLines - 1] = lines[maxLines - 1].replace(/[.,;:\s]*$/, '') + '…';
-  }
-  return lines;
-}
-
-function drawTextWithRedactions(ctx, text, x, y, color, font) {
-  ctx.font = font;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  const parts = String(text || '').split(/(█+)/g);
-  let cx = x;
-  const fh = parseInt(font.match(/(\d+)px/)?.[1] || '14', 10);
-  for (const part of parts) {
-    if (!part) continue;
-    if (/^█+$/.test(part)) {
-      const rw = Math.max(24, ctx.measureText(part).width);
-      ctx.fillStyle = '#0e141f';
-      ctx.fillRect(cx + 1, y + 1, rw - 2, fh + 1);
-      cx += rw;
     } else {
-      ctx.fillStyle = color;
-      ctx.fillText(part, cx, y);
-      cx += ctx.measureText(part).width;
+      cur = next;
     }
   }
+  if (cur) out.push(cur);
+  return out;
 }
 
-function drawCoverImage(ctx, img, x, y, w, h, zoom = 1.0, focusY = 0.35) {
-  if (!img || !img.complete || !img.naturalWidth) {
-    ctx.fillStyle = '#dce6f4';
-    ctx.fillRect(x, y, w, h);
-    return;
-  }
-  const iw = img.naturalWidth;
-  const ih = img.naturalHeight;
-  const scale = Math.max(w / iw, h / ih) * zoom;
-  const dw = iw * scale;
-  const dh = ih * scale;
-  const dx = x + (w - dw) / 2;
-  const dy = y + (h - dh) * focusY;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.clip();
-  ctx.drawImage(img, dx, dy, dw, dh);
-  ctx.restore();
+function shortCity(name) {
+  return String(name || '')
+    .split(' / ')[0]
+    .replace(/^New York City$/i, 'NYC')
+    .replace(/^San Francisco$/i, 'SF')
+    .replace(/^Los Angeles$/i, 'LA')
+    .replace(/^Washington, D\.C\.$/i, 'DC')
+    .replace(/^Hudson Valley$/i, 'Beacon');
 }
 
-function loadImgAsync(src) {
+function loadImage(src) {
   return new Promise((resolve) => {
-    if (!src) return resolve(null);
+    if (!src) { resolve(null); return; }
     const im = new Image();
-    im.crossOrigin = 'anonymous';
     im.onload = () => resolve(im);
     im.onerror = () => resolve(null);
     im.src = src;
@@ -140,1281 +142,2043 @@ function loadImgAsync(src) {
 }
 
 // =========================================================================
-// AUTHENTIC WINDOWS XP DESKTOP + WINDOW + TASKBAR CHROME (720x1280 space)
+// AUTHENTIC WINDOWS XP LUNA / AERO DRAWING PRIMITIVES (from original film)
 // =========================================================================
 
-function drawXpDesktopShell(ctx, title, subLeft, subRight, taskbarLabel, blissImg, aimIconImg, xpFlagImg) {
-  const W = FILM_W;
-  const H = FILM_H;
+function buildDesktopBackdropCache(blissImg, chatTitle, year, aimRunImg, xpFlagImg) {
+  const off = document.createElement('canvas');
+  off.width = CW;
+  off.height = CH;
+  const ctx = off.getContext('2d');
 
-  // 1. Classic Bliss wallpaper
-  if (blissImg && blissImg.complete && blissImg.naturalWidth) {
-    drawCoverImage(ctx, blissImg, 0, 0, W, H, 1.02, 0.5);
+  // 1. Authentic Windows XP Bliss Photograph
+  if (blissImg && blissImg.complete && blissImg.naturalWidth > 0) {
+    const iw = blissImg.naturalWidth;
+    const ih = blissImg.naturalHeight;
+    const scale = Math.max(CW / iw, CH / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    ctx.drawImage(blissImg, (CW - dw) * 0.5, CH - dh, dw, dh);
   } else {
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#2e77da');
-    g.addColorStop(0.58, '#95c9f9');
-    g.addColorStop(0.7, '#67ab3f');
-    g.addColorStop(1, '#3b7b25');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
+    const sky = ctx.createLinearGradient(0, 0, 0, CH);
+    sky.addColorStop(0, '#1c63c2');
+    sky.addColorStop(0.68, '#7ab8f5');
+    sky.addColorStop(0.70, '#5ea826');
+    sky.addColorStop(1, '#2b7012');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, CW, CH);
   }
 
-  // 2. Classic Windows XP Blue Taskbar at bottom (H=44)
-  const taskH = 44;
-  const taskY = H - taskH;
-  const tbGrad = ctx.createLinearGradient(0, taskY, 0, H);
-  tbGrad.addColorStop(0, '#3d8cf7');
-  tbGrad.addColorStop(0.12, '#245edb');
-  tbGrad.addColorStop(0.85, '#1949b5');
-  tbGrad.addColorStop(1, '#12378f');
-  ctx.fillStyle = tbGrad;
-  ctx.fillRect(0, taskY, W, taskH);
+  // 2. Exact Windows XP Luna Blue Taskbar (46px tall)
+  const tbH = 46;
+  const tbY = CH - tbH;
+  const tbG = ctx.createLinearGradient(0, tbY, 0, CH);
+  tbG.addColorStop(0, '#3168d5');
+  tbG.addColorStop(0.08, '#4993e6');
+  tbG.addColorStop(0.18, '#245edb');
+  tbG.addColorStop(0.55, '#2157d5');
+  tbG.addColorStop(0.90, '#1941a5');
+  tbG.addColorStop(1, '#14368a');
+  ctx.fillStyle = tbG;
+  ctx.fillRect(0, tbY, CW, tbH);
 
-  // Green Start button
-  const startGrad = ctx.createLinearGradient(0, taskY, 0, H);
-  startGrad.addColorStop(0, '#62c455');
-  startGrad.addColorStop(0.2, '#3ea838');
-  startGrad.addColorStop(0.85, '#2b8a25');
-  startGrad.addColorStop(1, '#1f6c1c');
+  // Curved Glossy Green XP "start" Pill Button
+  const stW = 152;
   ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(0, taskY);
-  ctx.lineTo(106, taskY);
-  ctx.quadraticCurveTo(122, taskY + taskH / 2, 106, H);
-  ctx.lineTo(0, H);
-  ctx.closePath();
-  ctx.fillStyle = startGrad;
-  ctx.fill();
-  ctx.restore();
-
-  if (xpFlagImg && xpFlagImg.complete && xpFlagImg.naturalWidth) {
-    ctx.drawImage(xpFlagImg, 14, taskY + 11, 22, 22);
-  }
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'italic 800 20px "Trebuchet MS", Tahoma, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('start', 43, taskY + taskH / 2 + 1);
-
-  // Active Taskbar Window Pill
-  drawRoundRect(ctx, 130, taskY + 7, 198, taskH - 14, 4);
-  ctx.fillStyle = '#18429e';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  if (aimIconImg && aimIconImg.complete && aimIconImg.naturalWidth) {
-    ctx.drawImage(aimIconImg, 138, taskY + 13, 18, 18);
-  }
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '700 13px Tahoma, sans-serif';
-  ctx.fillText(String(taskbarLabel || 'CHATWRAP').slice(0, 22), 162, taskY + taskH / 2 + 0.5);
-
-  // System tray clock
-  const trayW = 104;
-  const trayGrad = ctx.createLinearGradient(0, taskY, 0, H);
-  trayGrad.addColorStop(0, '#1995ee');
-  trayGrad.addColorStop(1, '#106ec8');
-  ctx.fillStyle = trayGrad;
-  ctx.fillRect(W - trayW, taskY + 1, trayW, taskH - 1);
-  ctx.fillStyle = 'rgba(255,255,255,0.94)';
-  ctx.font = '700 13px Tahoma, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('5:18 PM', W - trayW / 2 + 6, taskY + taskH / 2 + 0.5);
-
-  // 3. Main Vertical XP Window (inset nicely over Bliss)
-  const wx = 26;
-  const wy = 24;
-  const ww = W - 52;
-  const wh = H - taskH - 44;
-
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 18, 56, 0.36)';
-  ctx.shadowBlur = 24;
-  ctx.shadowOffsetY = 8;
-  drawRoundRect(ctx, wx, wy, ww, wh, 9);
-  ctx.fillStyle = '#ece9d8';
-  ctx.fill();
-  ctx.restore();
-
-  ctx.save();
-  drawRoundRect(ctx, wx, wy, ww, wh, 9);
+  roundRectPath(ctx, -10, tbY, stW + 10, tbH, [0, 15, 15, 0]);
   ctx.clip();
+  const stG = ctx.createLinearGradient(0, tbY, 0, CH);
+  stG.addColorStop(0, '#8ae474');
+  stG.addColorStop(0.14, '#4eb63e');
+  stG.addColorStop(0.54, '#3c9c2d');
+  stG.addColorStop(0.88, '#2f8821');
+  stG.addColorStop(1, '#246f18');
+  ctx.fillStyle = stG;
+  ctx.fillRect(0, tbY, stW, tbH);
+  ctx.restore();
 
-  // XP Titlebar
-  const titleH = 38;
-  const tGrad = ctx.createLinearGradient(wx, wy, wx, wy + titleH);
-  tGrad.addColorStop(0, '#3e8af5');
-  tGrad.addColorStop(0.18, '#235dd9');
-  tGrad.addColorStop(0.84, '#1b4ec0');
-  tGrad.addColorStop(1, '#133a98');
-  ctx.fillStyle = tGrad;
-  ctx.fillRect(wx, wy, ww, titleH);
-  ctx.fillStyle = 'rgba(255,255,255,0.28)';
-  ctx.fillRect(wx, wy + 1, ww, 2);
-
-  if (aimIconImg && aimIconImg.complete && aimIconImg.naturalWidth) {
-    ctx.drawImage(aimIconImg, wx + 12, wy + 10, 18, 18);
+  if (xpFlagImg && xpFlagImg.complete && xpFlagImg.naturalWidth > 0) {
+    ctx.drawImage(xpFlagImg, 14, tbY + 9, 28, 28);
   }
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '700 15px "Trebuchet MS", Tahoma, sans-serif';
+  ctx.save();
+  ctx.shadowColor = 'rgba(8, 52, 4, 0.85)';
+  ctx.shadowBlur = 2;
+  ctx.shadowOffsetX = 1;
+  ctx.shadowOffsetY = 1;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(String(title || '').slice(0, 52), wx + 36, wy + titleH / 2 + 1);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `italic 700 24px ${FONT_TITLE}`;
+  ctx.fillText('start', 48, tbY + tbH / 2 + 1);
+  ctx.restore();
 
-  // Caption buttons
-  const capSz = 22;
-  const capY = wy + 8;
-  const closeX = wx + ww - capSz - 8;
-  const maxX = closeX - capSz - 4;
-  const minX = maxX - capSz - 4;
-  const drawCap = (bx, c1, c2, sym) => {
-    const cg = ctx.createLinearGradient(bx, capY, bx, capY + capSz);
-    cg.addColorStop(0, c1);
-    cg.addColorStop(1, c2);
-    drawRoundRect(ctx, bx, capY, capSz, capSz, 3);
-    ctx.fillStyle = cg;
+  // Pressed dark-blue taskbar window pill with AIM Running Man
+  const pillLabel = `${chatTitle} — ${year}`.slice(0, 26);
+  ctx.font = `700 16px ${FONT_UI}`;
+  const pillW = Math.max(230, Math.min(340, ctx.measureText(pillLabel).width + 66));
+  roundRectPath(ctx, stW + 14, tbY + 6, pillW, tbH - 12, 4);
+  const pillG = ctx.createLinearGradient(0, tbY + 6, 0, CH - 6);
+  pillG.addColorStop(0, '#163fa3');
+  pillG.addColorStop(1, '#245cd0');
+  ctx.fillStyle = pillG;
+  ctx.fill();
+  ctx.strokeStyle = '#0d2b74';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  if (aimRunImg && aimRunImg.complete && aimRunImg.naturalWidth > 0) {
+    ctx.drawImage(aimRunImg, stW + 24, tbY + 12, 22, 22);
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(pillLabel, stW + 52, tbY + tbH / 2 + 1);
+
+  // Authentic Sky-Blue XP System Tray on far right
+  const trW = 140;
+  const trG = ctx.createLinearGradient(0, tbY, 0, CH);
+  trG.addColorStop(0, '#35aef9');
+  trG.addColorStop(0.16, '#128ee8');
+  trG.addColorStop(1, '#0b6bc2');
+  ctx.fillStyle = trG;
+  ctx.fillRect(CW - trW, tbY, trW, tbH);
+  ctx.fillStyle = '#6ec9ff';
+  ctx.fillRect(CW - trW, tbY, 2, tbH);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `400 16px ${FONT_UI}`;
+  ctx.fillText('5:18 PM', CW - trW / 2, tbY + tbH / 2 + 1);
+
+  return off;
+}
+
+function drawAeroGelBar(ctx, x, y, w, h, frac, gelColors, segmented = false) {
+  roundRectPath(ctx, x, y, w, h, 3);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = segmented ? '#686868' : '#7f9db9';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const innerW = Math.max(8, Math.round((w - 6) * clamp01(frac)));
+  if (segmented) {
+    const g = ctx.createLinearGradient(0, y + 2, 0, y + h - 2);
+    g.addColorStop(0, '#acedad');
+    g.addColorStop(0.14, '#7be47d');
+    g.addColorStop(0.28, '#4cda50');
+    g.addColorStop(0.42, '#2ed330');
+    g.addColorStop(0.57, '#42d845');
+    g.addColorStop(0.71, '#76e275');
+    g.addColorStop(0.85, '#8fe791');
+    g.addColorStop(1, '#d8f9d8');
+    ctx.fillStyle = g;
+    for (let bx = x + 3; bx < x + 3 + innerW; bx += 14) {
+      const bw = Math.min(10, x + 3 + innerW - bx);
+      if (bw > 1) ctx.fillRect(bx, y + 2.5, bw, h - 5);
+    }
+  } else {
+    const g = ctx.createLinearGradient(0, y + 2, 0, y + h - 2);
+    g.addColorStop(0, gelColors[0]);
+    g.addColorStop(0.45, gelColors[1]);
+    g.addColorStop(1, gelColors[2]);
+    ctx.fillStyle = g;
+    ctx.fillRect(x + 2, y + 2, innerW + 2, h - 4);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.30)';
+    ctx.fillRect(x + 2, y + 2, innerW + 2, (h - 4) * 0.4);
+  }
+}
+
+function drawVistaAvatarTile(ctx, x, y, sz, label, gelColors) {
+  roundRectPath(ctx, x, y, sz, sz, 4);
+  const bg = ctx.createLinearGradient(0, y, 0, y + sz);
+  bg.addColorStop(0, gelColors[0]);
+  bg.addColorStop(1, gelColors[2]);
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  const glyph = String(label || '?').trim();
+  const short = glyph.length <= 2 ? glyph : glyph.slice(0, 1).toUpperCase();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 ${Math.round(sz * (short.length > 1 ? 0.44 : 0.54))}px ${FONT_UI}`;
+  ctx.fillText(short, x + sz / 2, y + sz / 2 + 1);
+}
+
+function drawAeroWindow(ctx, state, x, y, w, h, title, breadcrumbText, rightTag) {
+  // Soft drop shadow + authentic Luna blue border frame
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 16, 56, 0.44)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 9;
+  roundRectPath(ctx, x, y, w, h, [12, 12, 3, 3]);
+  ctx.fillStyle = '#0855dd';
+  ctx.fill();
+  ctx.restore();
+
+  roundRectPath(ctx, x, y, w, h, [12, 12, 3, 3]);
+  ctx.strokeStyle = '#00138c';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  roundRectPath(ctx, x + 2, y + 2, w - 4, h - 4, [10, 10, 2, 2]);
+  ctx.strokeStyle = '#166aee';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Exact Luna.msstyles Glossy Glass Titlebar (56px)
+  const tbH = 56;
+  ctx.save();
+  roundRectPath(ctx, x + 1, y + 1, w - 2, tbH, [11, 11, 0, 0]);
+  ctx.clip();
+  const tbG = ctx.createLinearGradient(0, y, 0, y + tbH);
+  tbG.addColorStop(0, '#0997ff');
+  tbG.addColorStop(0.08, '#0053ee');
+  tbG.addColorStop(0.40, '#0050ee');
+  tbG.addColorStop(0.88, '#0066ff');
+  tbG.addColorStop(0.95, '#005bff');
+  tbG.addColorStop(1, '#003dd7');
+  ctx.fillStyle = tbG;
+  ctx.fillRect(x, y, w, tbH);
+  ctx.restore();
+
+  if (state.aimRunImg && state.aimRunImg.complete && state.aimRunImg.naturalWidth > 0) {
+    ctx.drawImage(state.aimRunImg, x + 14, y + 13, 30, 30);
+  }
+
+  ctx.save();
+  ctx.shadowColor = '#0f1089';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 1.5;
+  ctx.shadowOffsetY = 1.5;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 22px ${FONT_TITLE}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(title || '').slice(0, 56), x + 52, y + tbH / 2 + 1);
+  ctx.restore();
+
+  // Real extracted Luna SVG glass caption buttons
+  const btnSz = 34;
+  const gap = 4;
+  const btnY = y + Math.round((tbH - btnSz) / 2);
+  const clsX = x + w - 12 - btnSz;
+  const maxX = clsX - gap - btnSz;
+  const minX = maxX - gap - btnSz;
+  for (const [bx, img] of [[minX, state.xpMinImg], [maxX, state.xpMaxImg], [clsX, state.xpClsImg]]) {
+    if (img && img.complete && img.naturalWidth > 0) {
+      ctx.drawImage(img, bx, btnY, btnSz, btnSz);
+    }
+  }
+
+  // Warm Classic Windows XP Luna Interior Chrome (#ECE9D8)
+  const paneX = x + 6;
+  const paneY = y + tbH;
+  const paneW = w - 12;
+  const paneH = h - tbH - 6;
+  ctx.fillStyle = '#ece9d8';
+  ctx.fillRect(paneX, paneY, paneW, paneH);
+
+  // Authentic Windows XP Explorer Toolbar
+  const mbH = 44;
+  const mbG = ctx.createLinearGradient(0, paneY, 0, paneY + mbH);
+  mbG.addColorStop(0, '#faf9f4');
+  mbG.addColorStop(0.65, '#ece9d8');
+  mbG.addColorStop(1, '#dfdac6');
+  ctx.fillStyle = mbG;
+  ctx.fillRect(paneX, paneY, paneW, mbH);
+  ctx.fillStyle = '#aca899';
+  ctx.fillRect(paneX, paneY + mbH - 1.5, paneW, 1.5);
+
+  const navY = paneY + mbH / 2;
+  for (const [nx, glyph] of [[paneX + 24, '◀'], [paneX + 56, '▶']]) {
+    const ng = ctx.createRadialGradient(nx - 4, navY - 5, 2, nx, navY, 13.5);
+    ng.addColorStop(0, '#b6f59e');
+    ng.addColorStop(0.48, '#44b232');
+    ng.addColorStop(1, '#267d18');
+    ctx.fillStyle = ng;
+    ctx.beginPath();
+    ctx.arc(nx, navY, 13, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = '#1b5c12';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.font = '700 13px Tahoma, sans-serif';
+    ctx.font = `700 12px ${FONT_UI}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(sym, bx + capSz / 2, capY + capSz / 2 + 0.5);
-  };
-  drawCap(minX, '#4e91f7', '#1a4fb8', '–');
-  drawCap(maxX, '#4e91f7', '#1a4fb8', '□');
-  drawCap(closeX, '#f1755d', '#c5321a', '×');
+    ctx.fillText(glyph, nx + (glyph === '◀' ? -1 : 1), navY + 0.5);
+  }
 
-  // Sub-header bar (globe + breadcrumb + date/page pill)
-  const subY = wy + titleH;
-  const subH = 30;
-  ctx.fillStyle = '#f5f3e8';
-  ctx.fillRect(wx, subY, ww, subH);
-  ctx.strokeStyle = '#c8c3ae';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(wx, subY + subH);
-  ctx.lineTo(wx + ww, subY + subH);
-  ctx.stroke();
+  // Right XP Orange-Topped Active Tab Pill
+  ctx.font = `700 15px ${FONT_UI}`;
+  const pillW = Math.max(114, Math.ceil(ctx.measureText(String(rightTag || '')).width) + 28);
+  const pillH = 28;
+  const pillX = paneX + paneW - pillW - 12;
+  const pillY = navY - pillH / 2;
 
-  // Tiny blue globe dot
-  ctx.beginPath();
-  ctx.arc(wx + 20, subY + subH / 2, 6.5, 0, Math.PI * 2);
-  ctx.fillStyle = '#2c76db';
+  // White XP Address Bar
+  const bcX = paneX + 82;
+  const bcW = Math.max(120, pillX - bcX - 10);
+  const bcH = 28;
+  const bcY = navY - bcH / 2;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(bcX, bcY, bcW, bcH);
+  ctx.strokeStyle = '#7f9db9';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(bcX, bcY, bcW, bcH);
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#142238';
+  ctx.font = `400 16px ${FONT_UI}`;
+  ctx.fillText(String(breadcrumbText || '').slice(0, 64), bcX + 12, navY + 0.5);
+
+  roundRectPath(ctx, pillX, pillY, pillW, pillH, 3);
+  ctx.fillStyle = '#fcfcfe';
   ctx.fill();
-  ctx.strokeStyle = '#b9dcff';
+  ctx.strokeStyle = '#919b9c';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  ctx.fillStyle = '#e68b2c';
+  ctx.fillRect(pillX + 1, pillY + 1, pillW - 2, 2);
+  ctx.fillStyle = '#ffc73c';
+  ctx.fillRect(pillX + 1, pillY + 3, pillW - 2, 2.5);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#003399';
+  ctx.font = `700 15px ${FONT_UI}`;
+  ctx.fillText(String(rightTag || ''), pillX + pillW / 2, navY + 2);
+
+  return { paneX, paneY, paneW, paneH, contentTop: paneY + mbH };
+}
+
+function drawAeroStatusBar(ctx, paneX, sbY, paneW, sbH, footerText, rightText) {
+  ctx.fillStyle = '#ece9d8';
+  ctx.fillRect(paneX, sbY, paneW, sbH);
+  ctx.fillStyle = '#aca899';
+  ctx.fillRect(paneX, sbY, paneW, 1.5);
+
+  const lW = Math.round(paneW * 0.72);
+  ctx.strokeStyle = '#cbc6b2';
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(paneX + 8, sbY + 5, lW, sbH - 10);
+  ctx.strokeRect(paneX + lW + 14, sbY + 5, paneW - lW - 22, sbH - 10);
+
+  const oy = sbY + sbH / 2;
+  ctx.fillStyle = '#3ca818';
+  ctx.beginPath();
+  ctx.arc(paneX + 22, oy, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#1b5c12';
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  ctx.fillStyle = '#2d4163';
-  ctx.font = '700 12px Tahoma, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(subLeft, wx + 34, subY + subH / 2 + 0.5);
+  ctx.fillStyle = '#1a2230';
+  ctx.font = `400 15.5px ${FONT_UI}`;
+  ctx.fillText(footerText, paneX + 36, oy);
 
-  if (subRight) {
-    ctx.font = '700 11.5px Tahoma, sans-serif';
-    const rw = ctx.measureText(subRight).width + 16;
-    drawRoundRect(ctx, wx + ww - rw - 10, subY + 5, rw, 20, 3);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.strokeStyle = '#9ab3d4';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = '#0a246a';
-    ctx.textAlign = 'center';
-    ctx.fillText(subRight, wx + ww - rw / 2 - 10, subY + 15.5);
-  }
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#003399';
+  ctx.font = `700 15px ${FONT_UI}`;
+  ctx.fillText(rightText, paneX + paneW - 18, oy);
+}
 
-  ctx.restore();
+function drawAeroChartWell(ctx, x, y, w, h) {
+  roundRectPath(ctx, x, y, w, h, 10);
+  const bg = ctx.createLinearGradient(0, y, 0, y + h);
+  bg.addColorStop(0, '#ffffff');
+  bg.addColorStop(1, '#e8f4fd');
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.strokeStyle = '#92b8de';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
 
-  // Outer XP blue border
-  drawRoundRect(ctx, wx, wy, ww, wh, 9);
-  ctx.strokeStyle = '#0054e3';
-  ctx.lineWidth = 3;
+function drawAeroOceanWell(ctx, x, y, w, h) {
+  roundRectPath(ctx, x, y, w, h, 10);
+  const bg = ctx.createRadialGradient(x + w * 0.5, y + h * 0.28, 40, x + w * 0.5, y + h * 0.5, h * 0.78);
+  bg.addColorStop(0, '#62c4fb');
+  bg.addColorStop(0.55, '#2b8ee0');
+  bg.addColorStop(1, '#1562b6');
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.strokeStyle = '#5a9ed6';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function drawXpTaskPanel(ctx, x, y, w, h, headerLeft, headerRight = '') {
+  const hdrH = 46;
+  roundRectPath(ctx, x, y, w, h, [6, 6, 2, 2]);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = '#7f9db9';
+  ctx.lineWidth = 2;
   ctx.stroke();
 
+  ctx.save();
+  roundRectPath(ctx, x + 1, y + 1, w - 2, hdrH, [5, 5, 0, 0]);
+  ctx.clip();
+  const hg = ctx.createLinearGradient(x, y, x + w, y);
+  hg.addColorStop(0, '#ffffff');
+  hg.addColorStop(0.55, '#dce8fc');
+  hg.addColorStop(1, '#bdd4f7');
+  ctx.fillStyle = hg;
+  ctx.fillRect(x + 1, y + 1, w - 2, hdrH);
+  ctx.restore();
+
+  ctx.strokeStyle = '#9bb6de';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(x + 1, y + hdrH);
+  ctx.lineTo(x + w - 1, y + hdrH);
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#003399';
+  ctx.font = `700 25px ${FONT_UI}`;
+  ctx.fillText(String(headerLeft || '').slice(0, 48), x + 20, y + hdrH * 0.5 + 1);
+
+  const cx = x + w - 28;
+  const cy = y + hdrH * 0.5;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#8aa8d6';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#215dc6';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 14px ${FONT_UI}`;
+  ctx.fillText('«', cx, cy - 0.5);
+
+  if (headerRight) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#335790';
+    ctx.font = `700 16px ${FONT_UI}`;
+    ctx.fillText(headerRight, cx - 22, cy + 1);
+  }
+  return { bodyY: y + hdrH, bodyH: h - hdrH };
+}
+
+function drawColoredLine(ctx, state, line, x, y, baseColor, baseFont, boldFont) {
+  const str = String(line || '');
+  const parts = state.tokenRegex ? str.split(state.tokenRegex) : str.split(/(█+)/g);
+  let cx = x;
+  ctx.textAlign = 'left';
+  const fMatch = String(baseFont || '').match(/(\d+(?:\.\d+)?)px/);
+  const fSize = fMatch ? parseFloat(fMatch[1]) : 20;
+
+  for (let idx = 0; idx < parts.length; idx++) {
+    const part = parts[idx];
+    if (!part) continue;
+    if (/^█+$/.test(part)) {
+      ctx.font = baseFont;
+      const bw = Math.max(24, ctx.measureText(part).width * 0.78);
+      const bh = Math.round(fSize * 0.92);
+      const by = ctx.textBaseline === 'middle' ? (y - bh * 0.5) : (y + Math.round(fSize * 0.08));
+      ctx.fillStyle = '#101620';
+      roundRectPath(ctx, cx + 1, by, bw, bh, 2);
+      ctx.fill();
+      cx += bw + 3;
+      continue;
+    }
+    const baseTok = part.replace(/['’]s$/, '');
+    let tokColor = state.tokenColorMap.get(baseTok);
+    // Avoid highlighting English "A" or "I" followed by lowercase prose
+    if (tokColor && (baseTok === 'A' || baseTok === 'I') && part === baseTok) {
+      const nextPart = parts[idx + 1] || '';
+      if (/^\s+[a-z]/.test(nextPart)) tokColor = null;
+    }
+    ctx.font = tokColor ? (boldFont || baseFont) : baseFont;
+    ctx.fillStyle = tokColor || baseColor;
+    ctx.fillText(part, cx, y);
+    cx += ctx.measureText(part).width;
+  }
+  ctx.font = baseFont;
+  ctx.fillStyle = baseColor;
+}
+
+// =========================================================================
+// STATE & PRECOMPUTATION (Precomputed Mercator rings + auto flight arcs)
+// =========================================================================
+
+function precomputeLandRings(landGeo) {
+  const rings = [];
+  if (!landGeo || !Array.isArray(landGeo.features)) return rings;
+  for (const feat of landGeo.features) {
+    const g = feat.geometry;
+    if (!g) continue;
+    const polys = g.type === 'Polygon' ? [g.coordinates] : (g.type === 'MultiPolygon' ? g.coordinates : []);
+    for (const poly of polys) {
+      const ring = poly[0];
+      if (!ring || ring.length < 3 || ring[0][1] < -60) continue;
+      const flat = new Float32Array(ring.length * 2);
+      for (let i = 0; i < ring.length; i++) {
+        flat[i * 2] = ring[i][0];
+        flat[i * 2 + 1] = mercY(ring[i][1]);
+      }
+      rings.push(flat);
+    }
+  }
+  return rings;
+}
+
+function buildShareState({ data, landGeo, members, colors, chatTitle, year }) {
+  const daily = Array.isArray(data.daily) ? data.daily : [];
+  const totalMessages = Number(data.totals?.messages || daily.reduce((s, d) => s + Number(d.total || 0), 0));
+
+  // Member palettes & lookup maps
+  const paletteById = {};
+  const tokenColorMap = new Map();
+  const escapedTokens = [];
+  for (const m of members) {
+    const hex = colors[m.id] || m.color || '#004eb8';
+    paletteById[m.id] = derivePalette(hex);
+    for (const tok of [m.id, m.label]) {
+      const t = String(tok || '').trim();
+      if (t && !tokenColorMap.has(t)) {
+        tokenColorMap.set(t, hex);
+        escapedTokens.push(t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      }
+    }
+  }
+  escapedTokens.sort((a, b) => b.length - a.length);
+  const tokenRegex = escapedTokens.length
+    ? new RegExp(`(\\b(?:${escapedTokens.join('|')})(?:['’]s)?\\b|█+)`, 'g')
+    : /(█+)/g;
+
+  // Cumulative totals per day
+  const cumTotal = [];
+  const cumBy = {};
+  for (const m of members) cumBy[m.id] = [];
+  let acc = 0;
+  const accM = {};
+  for (const m of members) accM[m.id] = 0;
+  let maxDayTotal = 1;
+  for (const d of daily) {
+    const dtot = Number(d.total || 0);
+    if (dtot > maxDayTotal) maxDayTotal = dtot;
+    acc += dtot;
+    cumTotal.push(acc);
+    for (const m of members) {
+      accM[m.id] += Number(d[m.id] || 0);
+      cumBy[m.id].push(accM[m.id]);
+    }
+  }
+
+  // Top 3 members for the racing leaderboard (exact 3-row visual density of original film)
+  const raceMembers = [...members]
+    .sort((a, b) => (accM[b.id] || 0) - (accM[a.id] || 0))
+    .slice(0, 3);
+  const lbSpring = {};
+  raceMembers.forEach((m, idx) => {
+    lbSpring[m.id] = { rankY: idx, val: 0, bar: 0 };
+  });
+
+  // Landmarks (ensure 12 months cleanly aligned)
+  const rawLandmarks = Array.isArray(data.landmarks) ? data.landmarks : [];
+  const landmarks = [];
+  for (let i = 0; i < 12; i++) {
+    const mm = String(i + 1).padStart(2, '0');
+    const found = rawLandmarks.find((l) => String(l.date || '').startsWith(`${year}-${mm}`)) || rawLandmarks[i];
+    if (found) {
+      landmarks.push({
+        ...found,
+        mIdx: i,
+        dayIdx: dayOfYear(found.date || `${year}-${mm}-15`, year),
+      });
+    } else {
+      landmarks.push({
+        date: `${year}-${mm}-15`,
+        title: `${FULL_MOS[i]} ${year}`,
+        subtitle: (data.monthlySummaries && data.monthlySummaries[i]) || '',
+        city: '',
+        quote: '',
+        quoteWho: '',
+        photo: '',
+        mIdx: i,
+        dayIdx: dayOfYear(`${year}-${mm}-15`, year),
+      });
+    }
+  }
+
+  // Photos
+  const allPhotos = (Array.isArray(data.photos) ? data.photos : []).map((p, i) => ({
+    ...p,
+    month: p.month || String(p.date || `${year}-01-01`).slice(0, 7),
+    lat: p.lat != null && Number.isFinite(Number(p.lat)) ? roundCoarse(p.lat) : null,
+    lon: p.lon != null && Number.isFinite(Number(p.lon)) ? roundCoarse(p.lon) : null,
+    dayIdx: dayOfYear(p.date || `${year}-01-01`, year),
+    tilt: (((i * 7 + (p.src ? p.src.length : 1)) % 9) - 4) * 0.02,
+  })).sort((a, b) => a.dayIdx - b.dayIdx);
+  const geoPhotos = allPhotos.filter((p) => p.lat != null && p.lon != null);
+
+  // Flight arcs: use data.travelArcs when present, otherwise derive chronological city hops from geoPhotos!
+  let arcs = (Array.isArray(data.travelArcs) ? data.travelArcs : [])
+    .filter((a) => Number.isFinite(Number(a.lat1)) && Number.isFinite(Number(a.lon1)) && Number.isFinite(Number(a.lat2)) && Number.isFinite(Number(a.lon2)))
+    .map((a) => ({
+      ...a,
+      lat1: roundCoarse(a.lat1),
+      lon1: roundCoarse(a.lon1),
+      lat2: roundCoarse(a.lat2),
+      lon2: roundCoarse(a.lon2),
+      dayIdx: dayOfYear(a.date || `${year}-01-01`, year),
+    }));
+
+  if (!arcs.length && geoPhotos.length > 1) {
+    let prev = geoPhotos[0];
+    for (let i = 1; i < geoPhotos.length; i++) {
+      const cur = geoPhotos[i];
+      const dist = Math.hypot(cur.lat - prev.lat, cur.lon - prev.lon);
+      if (dist >= 1.8) {
+        arcs.push({
+          who: cur.who || members[0]?.id || '',
+          date: cur.date,
+          from: prev.city || '',
+          to: cur.city || '',
+          lat1: prev.lat,
+          lon1: prev.lon,
+          lat2: cur.lat,
+          lon2: cur.lon,
+          dayIdx: cur.dayIdx,
+        });
+        prev = cur;
+        if (arcs.length >= 22) break;
+      }
+    }
+  }
+
+  // Smooth camera waypoints per month (exact algorithm from original film!)
+  const fallbackCenter = geoPhotos.length
+    ? {
+        lon: roundCoarse(geoPhotos.reduce((s, p) => s + p.lon, 0) / geoPhotos.length),
+        lat: roundCoarse(geoPhotos.reduce((s, p) => s + p.lat, 0) / geoPhotos.length),
+        zoom: 1.8,
+      }
+    : { lon: -42, lat: 34, zoom: 1.25 };
+
+  let lastValidCam = { ...fallbackCenter };
+  const monthCameras = landmarks.map((_, i) => {
+    const mm = String(i + 1).padStart(2, '0');
+    const moPts = geoPhotos.filter((p) => p.month === `${year}-${mm}`);
+    if (!moPts.length) return { ...lastValidCam };
+    const lons = moPts.map((p) => p.lon);
+    const lats = moPts.map((p) => p.lat);
+    const minLon = Math.min(...lons);
+    const maxLon = Math.max(...lons);
+    const minLat = Math.min(...lats);
+    const maxLat = Math.max(...lats);
+    const spanLon = maxLon - minLon;
+    const spanLat = maxLat - minLat;
+    let cam;
+    if (spanLon < 1.2 && spanLat < 1.2) {
+      cam = {
+        lon: roundCoarse((minLon + maxLon) * 0.5),
+        lat: roundCoarse((minLat + maxLat) * 0.5 - 1.2),
+        zoom: 3.1,
+      };
+    } else {
+      const zLon = 185 / Math.max(24, spanLon);
+      const zLat = 95 / Math.max(18, spanLat);
+      cam = {
+        lon: roundCoarse((minLon + maxLon) * 0.5),
+        lat: roundCoarse((minLat + maxLat) * 0.5 - 2.5),
+        zoom: Math.max(1.06, Math.min(2.85, Math.min(zLon, zLat))),
+      };
+    }
+    lastValidCam = cam;
+    return cam;
+  });
+
+  // Overview camera for static Share Graphic 01 (frames all mapped spots cleanly)
+  let overviewCam = { ...fallbackCenter };
+  if (geoPhotos.length) {
+    const lons = geoPhotos.map((p) => p.lon);
+    const lats = geoPhotos.map((p) => p.lat);
+    const minLon = Math.min(...lons);
+    const maxLon = Math.max(...lons);
+    const minLat = Math.min(...lats);
+    const maxLat = Math.max(...lats);
+    const spanLon = Math.max(24, maxLon - minLon);
+    const spanLat = Math.max(18, maxLat - minLat);
+    overviewCam = {
+      lon: roundCoarse((minLon + maxLon) * 0.5),
+      lat: roundCoarse((minLat + maxLat) * 0.5 - 3.0),
+      zoom: Math.max(1.06, Math.min(2.8, Math.min(195 / spanLon, 98 / spanLat))),
+    };
+  }
+
+  // Filmstrip balanced subset (up to 160 photos across all months)
+  const filmstripPhotos = [];
+  const step = Math.max(1, Math.floor(allPhotos.length / 160));
+  for (let i = 0; i < allPhotos.length; i += step) filmstripPhotos.push(allPhotos[i]);
+
+  // Preload list (landmarks, highlights, filmstrip, and one photo per city per month)
+  const preloadSet = new Set();
+  for (const l of landmarks) if (l.photo) preloadSet.add(l.photo);
+  for (const pm of (data.peakMoments || [])) if (pm.photo) preloadSet.add(pm.photo);
+  for (const p of filmstripPhotos) if (p.src) preloadSet.add(p.src);
+  const seenMoCity = new Set();
+  for (const p of geoPhotos) {
+    const k = `${p.month}:${p.city || ''}`;
+    if (!seenMoCity.has(k)) {
+      seenMoCity.add(k);
+      if (p.src) preloadSet.add(p.src);
+    }
+  }
+
+  // Pick the richest active month for the static Share Graphic 01 card
+  let bestPosterMonth = 11;
+  for (let i = 11; i >= 0; i--) {
+    if (landmarks[i] && (landmarks[i].photo || landmarks[i].quote)) {
+      bestPosterMonth = i;
+      break;
+    }
+  }
+
   return {
-    x: wx + 12,
-    y: wy + titleH + subH + 10,
-    w: ww - 24,
-    h: wh - titleH - subH - 22,
-    winX: wx,
-    winW: ww,
+    data,
+    members,
+    raceMembers,
+    colors,
+    paletteById,
+    tokenColorMap,
+    tokenRegex,
+    chatTitle,
+    year,
+    totalMessages,
+    daily,
+    maxDayTotal,
+    cumTotal,
+    cumBy,
+    lbSpring,
+    landmarks,
+    monthlySummaries: Array.isArray(data.monthlySummaries) ? data.monthlySummaries : [],
+    allPhotos,
+    geoPhotos,
+    filmstripPhotos,
+    arcs,
+    peakMoments: Array.isArray(data.peakMoments) ? data.peakMoments.slice(0, 5) : [],
+    principles: Array.isArray(data.principles) ? data.principles.slice(0, 5) : [],
+    monthCameras,
+    overviewCam,
+    bestPosterMonth,
+    landRings: precomputeLandRings(landGeo),
+    preloadSrcs: [...preloadSet],
+    imgCache: new Map(),
+    blissImg: null,
+    xpMinImg: null,
+    xpMaxImg: null,
+    xpClsImg: null,
+    aimRunImg: null,
+    xpFlagImg: null,
+    desktopCache: null,
   };
 }
 
 // =========================================================================
-// MAPQUEST PROJECTION HELPER
+// ACT 01: MESSAGES, MAP & PHOTOS (0:00 -> 0:34, exact original flow!)
 // =========================================================================
 
-function mercY(lat) {
-  const cl = Math.max(-78, Math.min(78, lat));
-  const r = (cl * Math.PI) / 180;
-  return Math.log(Math.tan(Math.PI / 4 + r / 2));
+function sampleAct1(state, localT) {
+  const { daily, monthCameras, year } = state;
+  const u = clamp01(localT / ACT1_END);
+  const segFloat = u * 12;
+  const mIdx = Math.min(11, Math.floor(segFloat));
+  const inMo = clamp01(segFloat - mIdx);
+  const prevCam = mIdx === 0 ? monthCameras[0] : monthCameras[mIdx - 1];
+  const curCam = monthCameras[mIdx];
+  const travelFrac = 0.28;
+  const k = inMo < travelFrac ? easeInOut(inMo / travelFrac) : 1;
+  const lonJump = Math.abs(curCam.lon - prevCam.lon);
+  const arcDip = (inMo < travelFrac && lonJump > 30)
+    ? Math.sin((inMo / travelFrac) * Math.PI) * Math.min(0.85, lonJump / 110)
+    : 0;
+
+  const moStartDay = dayOfYear(`${year}-${String(mIdx + 1).padStart(2, '0')}-01`, year);
+  const moEndDay = mIdx < 11
+    ? dayOfYear(`${year}-${String(mIdx + 2).padStart(2, '0')}-01`, year) - 1
+    : Math.max(0, daily.length - 1);
+  const dayPos = moStartDay + (moEndDay - moStartDay) * inMo;
+  const cardAlpha = inMo < 0.10
+    ? easeOutCubic(inMo / 0.10)
+    : (inMo > 0.92 && mIdx < 11 ? Math.max(0, (1 - inMo) / 0.08) : 1);
+
+  return {
+    mIdx,
+    dayPos,
+    cardAlpha,
+    cam: {
+      lon: prevCam.lon + (curCam.lon - prevCam.lon) * k,
+      lat: prevCam.lat + (curCam.lat - prevCam.lat) * k,
+      zoom: Math.max(1.04, prevCam.zoom + (curCam.zoom - prevCam.zoom) * k - arcDip),
+    },
+  };
 }
 
-function drawMapQuest(ctx, landGeo, x, y, w, h, cam) {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.clip();
+function drawWindowFrame(ctx, state, title, breadcrumb, rightDate, progress01) {
+  if (state.desktopCache) {
+    ctx.drawImage(state.desktopCache, 0, 0);
+  } else {
+    ctx.fillStyle = '#245edb';
+    ctx.fillRect(0, 0, CW, CH);
+  }
+  const { contentTop } = drawAeroWindow(ctx, state, WIN_X, WIN_Y, WIN_W, WIN_H, title, breadcrumb, rightDate);
+  drawAeroGelBar(ctx, CX, contentTop + 14, CW_IN, 16, progress01, ['#7ce068', '#3ca62c', '#267d18'], true);
+  drawAeroStatusBar(
+    ctx,
+    WIN_X + 6,
+    WIN_Y + WIN_H - 46,
+    WIN_W - 12,
+    40,
+    `100% local · ${fmtNum(state.allPhotos.length)} photos · ${fmtNum(state.totalMessages)} texts`,
+    `${state.chatTitle} · ${state.year}`
+  );
+  ctx.textBaseline = 'top';
+}
 
-  const sea = ctx.createLinearGradient(x, y, x, y + h);
-  sea.addColorStop(0, '#c6dff8');
-  sea.addColorStop(1, '#b1d0f1');
-  ctx.fillStyle = sea;
-  ctx.fillRect(x, y, w, h);
+function drawLeaderboard(ctx, state, dIdx, dt, topY, snap = false) {
+  const { raceMembers, cumBy, paletteById, lbSpring } = state;
+  if (!raceMembers.length) return;
 
-  // Graticule
-  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+  const liveRows = raceMembers.map((m) => ({
+    id: m.id,
+    label: m.label || m.id,
+    val: (cumBy[m.id] && cumBy[m.id][dIdx]) || 0,
+  }));
+  const sorted = [...liveRows].sort((a, b) => b.val - a.val);
+  const leaderVal = Math.max(1, sorted[0].val);
+  const totalVal = Math.max(1, liveRows.reduce((s, r) => s + r.val, 0));
+
+  const lbEase = snap ? 1 : Math.min(1, dt * 11);
+  const valEase = snap ? 1 : Math.min(1, dt * 18);
+  sorted.forEach((row, rankIdx) => {
+    const sp = lbSpring[row.id];
+    if (!sp) return;
+    sp.rankY += (rankIdx - sp.rankY) * lbEase;
+    sp.val += (row.val - sp.val) * valEase;
+    sp.bar += (row.val / leaderVal - sp.bar) * lbEase;
+  });
+
+  const hasLongNames = raceMembers.some((m) => String(m.label || m.id).length > 3);
+  const rowH = 52;
+  const rowStep = 59;
+  const lbBarX = CX + (hasLongNames ? 216 : 136);
+  const lbBarW = CX + CW_IN - 208 - lbBarX;
+
+  for (const row of liveRows) {
+    const sp = lbSpring[row.id];
+    if (!sp) continue;
+    const pal = paletteById[row.id] || derivePalette('#004eb8');
+    const ry = topY + sp.rankY * rowStep;
+    const rankNum = Math.round(sp.rankY) + 1;
+    const sharePct = Math.round((row.val / totalVal) * 100);
+
+    roundRectPath(ctx, CX, ry, CW_IN, rowH, 4);
+    ctx.fillStyle = rankNum === 1 ? pal.soft : '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = rankNum === 1 ? pal.ink : '#7f9db9';
+    ctx.lineWidth = rankNum === 1 ? 2 : 1.5;
+    ctx.stroke();
+
+    const cy = ry + rowH / 2;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.font = `700 18px ${FONT_UI}`;
+    ctx.fillStyle = rankNum === 1 ? '#003399' : '#586474';
+    ctx.fillText(`#${rankNum}`, CX + 18, cy);
+
+    drawVistaAvatarTile(ctx, CX + 62, cy - 17, 34, row.label, pal.gel);
+    if (hasLongNames) {
+      ctx.fillStyle = pal.ink;
+      ctx.font = `700 17px ${FONT_UI}`;
+      ctx.fillText(String(row.label).slice(0, 10), CX + 106, cy);
+    }
+
+    drawAeroGelBar(ctx, lbBarX, cy - 9, Math.max(120, lbBarW), 18, sp.bar, pal.gel);
+
+    ctx.textAlign = 'right';
+    ctx.font = `700 21px ${FONT_UI}`;
+    ctx.fillStyle = '#003399';
+    ctx.fillText(fmtNum(Math.round(sp.val)), CX + CW_IN - 84, cy);
+
+    ctx.font = `700 17px ${FONT_UI}`;
+    ctx.fillStyle = '#4c5664';
+    ctx.fillText(`${sharePct}%`, CX + CW_IN - 18, cy);
+  }
+  ctx.textBaseline = 'top';
+}
+
+function drawAct1(ctx, state, localT, dt, opts = {}) {
+  const staticPoster = Boolean(opts.staticPoster);
+  const { daily, cumTotal, landmarks, monthlySummaries, landRings, arcs, geoPhotos, allPhotos, filmstripPhotos, imgCache, colors, chatTitle, year } = state;
+
+  let mIdx;
+  let dayPos;
+  let cardAlpha;
+  let cam;
+
+  if (staticPoster) {
+    mIdx = state.bestPosterMonth;
+    dayPos = Math.max(0, daily.length - 1);
+    cardAlpha = 1;
+    cam = state.overviewCam;
+  } else {
+    const sample = sampleAct1(state, localT);
+    mIdx = sample.mIdx;
+    dayPos = sample.dayPos;
+    cardAlpha = sample.cardAlpha;
+    cam = sample.cam;
+  }
+
+  const dIdx = Math.max(0, Math.min(Math.max(0, daily.length - 1), Math.floor(dayPos)));
+  const curDay = daily[dIdx] || { date: `${year}-12-31`, total: 0 };
+  const lm = landmarks[mIdx];
+
+  drawWindowFrame(
+    ctx,
+    state,
+    `${chatTitle} ${year} — Messages, Map & Photos`,
+    `${chatTitle} ${year}  \\  Messages, Map & Photos`,
+    String(curDay.date || `${year}-12-31`).replace(/-/g, '.'),
+    staticPoster ? 1 : localT / FILM_DURATION
+  );
+
+  // Giant Odometer + Daily Burst Readout
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#003399';
+  ctx.font = `700 46px ${FONT_UI}`;
+  const msgStr = fmtNum(cumTotal[dIdx] || 0);
+  ctx.fillText(msgStr, CX, 190);
+  const msgW = ctx.measureText(msgStr).width;
+  ctx.fillStyle = '#4c5664';
+  ctx.font = `700 18px ${FONT_UI}`;
+  ctx.fillText('TOTAL MESSAGES', CX + msgW + 14, 214);
+
+  const avgPerDay = Math.round((cumTotal[dIdx] || 0) / Math.max(1, dIdx + 1));
+  ctx.textAlign = 'right';
+  ctx.fillStyle = Number(curDay.total || 0) >= Math.max(25, avgPerDay * 2) ? '#c84900' : '#003399';
+  ctx.font = `700 20px ${FONT_UI}`;
+  ctx.fillText(`+${fmtNum(curDay.total || 0)} TODAY  ·  ${fmtNum(avgPerDay)}/DAY AVG`, CX + CW_IN, 212);
+
+  drawLeaderboard(ctx, state, dIdx, dt, 246, staticPoster || opts.snapSprings);
+
+  // Classic XP Yellow Monthly Summary Strip
+  const sumY = 428;
+  const sumH = 56;
+  ctx.fillStyle = '#ffffe1';
+  ctx.fillRect(CX, sumY, CW_IN, sumH);
+  ctx.strokeStyle = '#9c9874';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(CX, sumY, CW_IN, sumH);
+  ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 1;
-  for (let gx = 1; gx < 5; gx++) {
-    ctx.beginPath(); ctx.moveTo(x + (w * gx) / 5, y); ctx.lineTo(x + (w * gx) / 5, y + h); ctx.stroke();
-  }
-  for (let gy = 1; gy < 4; gy++) {
-    ctx.beginPath(); ctx.moveTo(x, y + (h * gy) / 4); ctx.lineTo(x + w, y + (h * gy) / 4); ctx.stroke();
-  }
+  ctx.strokeRect(CX + 1, sumY + 1, CW_IN - 2, sumH - 2);
 
-  const scale = (w / 360) * cam.zoom;
-  const cx = x + w / 2;
-  const cy = y + h / 2;
-  const camMy = mercY(cam.lat);
+  ctx.fillStyle = '#1c63d8';
+  ctx.beginPath();
+  ctx.arc(CX + 22, sumY + sumH / 2, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 14px Georgia, serif';
+  ctx.fillText('i', CX + 22, sumY + sumH / 2 + 0.5);
+
+  const sumFont = `700 17.5px ${FONT_UI}`;
+  ctx.font = sumFont;
+  const sumRaw = monthlySummaries[mIdx] || `${FULL_MOS[mIdx]} ${year} — ${lm ? lm.title : ''}`;
+  const sumLines = wrapLines(ctx, sumRaw, CW_IN - 56).slice(0, 2);
+  if (sumLines.length === 1) {
+    drawColoredLine(ctx, state, sumLines[0], CX + 44, sumY + sumH / 2, '#141d2a', sumFont, sumFont);
+  } else if (sumLines.length >= 2) {
+    drawColoredLine(ctx, state, sumLines[0], CX + 44, sumY + sumH / 2 - 11, '#141d2a', sumFont, sumFont);
+    drawColoredLine(ctx, state, sumLines[1], CX + 44, sumY + sumH / 2 + 11, '#141d2a', sumFont, sumFont);
+  }
+  ctx.textBaseline = 'top';
+
+  // Radiant Cerulean-Aqua MapQuest Ocean Well
+  const mapX = CX;
+  const mapY = 494;
+  const mapW = CW_IN;
+  const mapH = 886;
+  drawAeroOceanWell(ctx, mapX, mapY, mapW, mapH);
+
+  const MAP_CX = mapX + mapW * 0.5;
+  const MAP_CY = mapY + mapH * 0.36;
+  const scalePx = ((mapW * 0.94) / (Math.PI * 2)) * cam.zoom;
+  const camMercY = mercY(cam.lat);
+  const radScale = (Math.PI / 180) * scalePx;
   const proj = (lon, lat) => [
-    cx + (lon - cam.lon) * scale,
-    cy - (mercY(lat) - camMy) * (scale * (180 / Math.PI)),
+    MAP_CX + (lon - cam.lon) * radScale,
+    MAP_CY - (mercY(lat) - camMercY) * scalePx,
   ];
 
-  ctx.fillStyle = '#efe7cb';
-  ctx.strokeStyle = '#b9ad84';
-  ctx.lineWidth = 1.05;
-  const feats = (landGeo && landGeo.features) || [];
-  for (const f of feats) {
-    const geom = f.geometry;
-    if (!geom) continue;
-    const polys = geom.type === 'Polygon' ? [geom.coordinates] : (geom.type === 'MultiPolygon' ? geom.coordinates : []);
-    for (const poly of polys) {
+  ctx.save();
+  roundRectPath(ctx, mapX + 2, mapY + 2, mapW - 4, mapH - 4, 8);
+  ctx.clip();
+
+  // Graticule
+  ctx.strokeStyle = 'rgba(255,255,255,0.20)';
+  ctx.lineWidth = 1.1;
+  ctx.setLineDash([4, 6]);
+  for (let lo = -180; lo <= 180; lo += 30) {
+    const gx = MAP_CX + (lo - cam.lon) * radScale;
+    if (gx > mapX && gx < mapX + mapW) {
       ctx.beginPath();
-      for (const ring of poly) {
-        for (let i = 0; i < ring.length; i++) {
-          const [px, py] = proj(ring[i][0], ring[i][1]);
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-      }
-      ctx.fill();
+      ctx.moveTo(gx, mapY);
+      ctx.lineTo(gx, mapY + mapH);
       ctx.stroke();
     }
   }
-
-  // Compass rose in top-right (signature MapQuest detail!)
-  const rx = x + w - 28;
-  const ry = y + 28;
-  ctx.beginPath();
-  ctx.arc(rx, ry, 15, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255,255,255,0.88)';
-  ctx.fill();
-  ctx.strokeStyle = '#7c98be';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-  ctx.fillStyle = '#0a246a';
-  ctx.font = '800 10px Tahoma, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('N', rx, ry - 7);
-  ctx.beginPath();
-  ctx.moveTo(rx, ry - 2); ctx.lineTo(rx - 4, ry + 7); ctx.lineTo(rx + 4, ry + 7); ctx.closePath();
-  ctx.fillStyle = '#c84900';
-  ctx.fill();
-
-  ctx.restore();
-  ctx.strokeStyle = '#7f9db9';
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(x, y, w, h);
-  return proj;
-}
-
-// =========================================================================
-// PART 1: MESSAGES, MAP & PHOTOS (matches 00:00-00:29 of reference film!)
-// =========================================================================
-
-function drawPart1MapFrame(ctx, state, progress01, opts = {}) {
-  const { data, landGeo, members, colors, chatTitle, year, blissImg, aimIconImg, xpFlagImg, imgBySrc, activeDaySpan } = state;
-  const daily = data.daily || [];
-  const startIdx = activeDaySpan.start;
-  const endIdx = activeDaySpan.end;
-  const dayIdx = Math.max(0, Math.min(daily.length - 1, Math.round(startIdx + (endIdx - startIdx) * clamp01(progress01))));
-  const curDay = daily[dayIdx] || { date: `${year}-12-31`, total: 0 };
-  const dateDot = String(curDay.date || `${year}-12-31`).replace(/^20/, '').replace(/-/g, '.');
-
-  const body = drawXpDesktopShell(
-    ctx,
-    `${chatTitle} ${year} — Messages, Map & Photos`,
-    `${chatTitle} ${year}  |  Messages, Map & Photos`,
-    dateDot,
-    `${chatTitle} — ${year}`,
-    blissImg, aimIconImg, xpFlagImg
-  );
-
-  // Compute cumulative totals up to dayIdx
-  let cumTot = 0;
-  const cumBy = {};
-  for (const m of members) cumBy[m.id] = 0;
-  for (let i = 0; i <= dayIdx; i++) {
-    const d = daily[i];
-    cumTot += Number(d.total || 0);
-    for (const m of members) cumBy[m.id] += Number(d[m.id] || 0);
-  }
-  const activeSpanSoFar = Math.max(1, dayIdx - startIdx + 1);
-  const avgPerDay = Math.round(cumTot / activeSpanSoFar);
-
-  // 1. TOP STATS PANEL (Giant Blue Total Messages + Top 3-4 Leaderboard Bars)
-  const topMembers = members
-    .map(m => ({ id: m.id, label: m.label || m.id, val: cumBy[m.id] || 0, color: colors[m.id] || m.color || '#004eb8' }))
-    .sort((a, b) => b.val - a.val)
-    .slice(0, 4);
-  const statsH = 54 + Math.max(2, topMembers.length) * 32 + 10;
-
-  drawRoundRect(ctx, body.x, body.y, body.w, statsH, 5);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.strokeStyle = '#9db4d2';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-
-  // Giant blue message counter
-  ctx.fillStyle = '#0a246a';
-  ctx.font = '800 38px "Trebuchet MS", Tahoma, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  const totStr = fmtNum(cumTot);
-  ctx.fillText(totStr, body.x + 14, body.y + 8);
-  const totW = ctx.measureText(totStr).width;
-
-  ctx.fillStyle = '#607089';
-  ctx.font = '700 11px Tahoma, sans-serif';
-  ctx.fillText('TOTAL MESSAGES', body.x + 22 + totW, body.y + 24);
-
-  // Right today / avg readout
-  ctx.fillStyle = '#c84900';
-  ctx.font = '700 12px Tahoma, sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText(`+${fmtNum(curDay.total || 0)} TODAY  /  ${fmtNum(avgPerDay)}/DAY AVG`, body.x + body.w - 14, body.y + 23);
-
-  // Leaderboard rows (#1, #2, #3...)
-  const maxVal = Math.max(1, topMembers[0]?.val || 1);
-  topMembers.forEach((m, idx) => {
-    const ry = body.y + 54 + idx * 32;
-    const midY = ry + 13;
-    const pct = Math.round((m.val / Math.max(1, cumTot)) * 100);
-
-    ctx.fillStyle = '#5c6b82';
-    ctx.font = '700 12px Tahoma, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`#${idx + 1}`, body.x + 14, midY);
-
-    const bw = Math.min(96, Math.max(24, ctx.measureText(m.label).width + 14));
-    drawRoundRect(ctx, body.x + 40, midY - 10, bw, 20, 3);
-    ctx.fillStyle = m.color;
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 11.5px Tahoma, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(m.label.slice(0, 12), body.x + 40 + bw / 2, midY + 0.5);
-
-    const tx = body.x + 40 + bw + 10;
-    const tw = Math.max(100, body.x + body.w - 118 - tx);
-    drawRoundRect(ctx, tx, midY - 6, tw, 12, 2);
-    ctx.fillStyle = '#eef3fa';
-    ctx.fill();
-    drawRoundRect(ctx, tx, midY - 6, Math.max(5, (m.val / maxVal) * tw), 12, 2);
-    ctx.fillStyle = m.color;
-    ctx.fill();
-
-    ctx.fillStyle = '#122038';
-    ctx.font = '700 12.5px Tahoma, sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText(fmtNum(m.val), body.x + body.w - 50, midY);
-
-    ctx.fillStyle = '#5c6b82';
-    ctx.font = '700 11px Tahoma, sans-serif';
-    ctx.fillText(`${pct}%`, body.x + body.w - 14, midY);
-  });
-
-  // 2. LIGHT-BLUE MONTHLY SUMMARY BANNER
-  const curMoIdx = Math.max(0, Math.min(11, Number((curDay.date || `${year}-01-01`).slice(5, 7)) - 1));
-  const curLm = (data.landmarks || [])[curMoIdx] || {};
-  const bannerY = body.y + statsH + 8;
-  const bannerH = 44;
-  drawRoundRect(ctx, body.x, bannerY, body.w, bannerH, 4);
-  ctx.fillStyle = '#e7f1ff';
-  ctx.fill();
-  ctx.strokeStyle = '#9bbce6';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  const bannerRaw = (data.monthlySummaries && data.monthlySummaries[curMoIdx])
-    || `${MONTHS_SHORT[curMoIdx]} · ${curLm.title || ''} ${curLm.subtitle || ''}`;
-  ctx.font = '700 12px Tahoma, sans-serif';
-  const bLines = wrapLines(ctx, bannerRaw, body.w - 22, 2);
-  bLines.forEach((ln, li) => {
-    drawTextWithRedactions(ctx, ln, body.x + 11, bannerY + 8 + li * 16, '#122b52', '700 12px Tahoma, sans-serif');
-  });
-
-  // 3. BOTTOM SECTIONS (Filmstrip + 12-Month Stacked Bar Chart)
-  const chartH = 126;
-  const chartY = body.y + body.h - chartH;
-  const stripH = 122;
-  const stripY = chartY - stripH - 8;
-
-  // 4. CENTER INTERACTIVE MAPQUEST ATLAS (fills between banner & filmstrip!)
-  const mapY = bannerY + bannerH + 8;
-  const mapH = Math.max(240, stripY - mapY - 8);
-
-  // Determine dynamic camera based on cities visible up to curDay
-  const allMapped = (data.photos || []).filter(p => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon)));
-  const visMapped = allMapped.filter(p => (p.date || '') <= (curDay.date || ''));
-  const citySpots = state.citySpots;
-
-  // Smooth camera target: overview for static poster or world beats, zoom into active city during landmarks
-  let cam = state.overviewCam;
-  let activeCardLm = null;
-  if (!opts.staticPoster && state.featuredLandmarks.length) {
-    // Show pop-up event cards for active landmark windows
-    for (const flm of state.featuredLandmarks) {
-      if (Math.abs(dayIdx - flm.dayIdx) <= 14) {
-        activeCardLm = flm;
-        if (flm.lat != null && flm.lon != null) {
-          const blend = 1 - Math.abs(dayIdx - flm.dayIdx) / 14;
-          const ease = easeInOutCubic(Math.min(1, blend * 1.8));
-          cam = {
-            lon: state.overviewCam.lon + (flm.lon - state.overviewCam.lon) * ease,
-            lat: state.overviewCam.lat + (flm.lat - state.overviewCam.lat) * ease,
-            zoom: state.overviewCam.zoom + (Math.max(state.overviewCam.zoom * 1.9, 3.2) - state.overviewCam.zoom) * ease,
-          };
-        }
-        break;
-      }
-    }
-  } else if (opts.staticPoster && state.featuredLandmarks.length) {
-    activeCardLm = state.featuredLandmarks[state.featuredLandmarks.length - 1];
-  }
-
-  const proj = drawMapQuest(ctx, landGeo, body.x, mapY, body.w, mapH, cam);
-
-  // Draw dashed curved travel arcs between visited spots
-  const visCities = citySpots.filter(c => (c.firstDate || '') <= (curDay.date || ''));
-  if (visCities.length > 1) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(body.x, mapY, body.w, mapH);
-    ctx.clip();
-    for (let i = 1; i < visCities.length; i++) {
-      const [x1, y1] = proj(visCities[i - 1].lon, visCities[i - 1].lat);
-      const [x2, y2] = proj(visCities[i].lon, visCities[i].lat);
-      const mx = (x1 + x2) / 2;
-      const my = (y1 + y2) / 2 - Math.min(48, Math.hypot(x2 - x1, y2 - y1) * 0.22);
-      ctx.strokeStyle = i % 2 === 0 ? 'rgba(0, 78, 184, 0.72)' : 'rgba(200, 73, 0, 0.75)';
-      ctx.lineWidth = 2.2;
-      ctx.setLineDash([5, 4]);
+  for (let la = -30; la <= 60; la += 30) {
+    const gy = MAP_CY - (mercY(la) - camMercY) * scalePx;
+    if (gy > mapY && gy < mapY + mapH) {
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.quadraticCurveTo(mx, my, x2, y2);
+      ctx.moveTo(mapX, gy);
+      ctx.lineTo(mapX + mapW, gy);
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+
+  // MapQuest Continents (fast precomputed Mercator rings + coastal glow!)
+  if (landRings.length) {
+    const landGrad = ctx.createLinearGradient(mapX, mapY, mapX, mapY + mapH);
+    landGrad.addColorStop(0, '#eef7df');
+    landGrad.addColorStop(0.55, '#e2f1cd');
+    landGrad.addColorStop(1, '#f4ebd0');
+
+    const tracePath = () => {
+      ctx.beginPath();
+      for (let r = 0; r < landRings.length; r++) {
+        const flat = landRings[r];
+        for (let i = 0; i < flat.length; i += 2) {
+          const x = MAP_CX + (flat[i] - cam.lon) * radScale;
+          const y = MAP_CY - (flat[i + 1] - camMercY) * scalePx;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+      }
+    };
+
+    ctx.save();
+    ctx.lineJoin = 'round';
+    tracePath();
+    ctx.strokeStyle = 'rgba(140,236,255,0.44)';
+    ctx.lineWidth = 9;
+    ctx.stroke();
+    ctx.fillStyle = landGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(54,118,68,0.85)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Flight Arcs + Animated Airplane
+  for (const a of arcs) {
+    if (!staticPoster && a.dayIdx > dayPos) continue;
+    const age = staticPoster ? 12 : (dayPos - a.dayIdx);
+    const prog = staticPoster ? 1 : Math.min(1, (age + 0.8) / 4.0);
+    const [x1, y1] = proj(a.lon1, a.lat1);
+    const [x2, y2] = proj(a.lon2, a.lat2);
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    if (dist < 6) continue;
+    const ctrlX = (x1 + x2) * 0.5;
+    const ctrlY = (y1 + y2) * 0.5 - Math.min(155, dist * 0.26);
+    const fresh = staticPoster || age < 26;
+    const arcColor = colors[a.who] || '#0054e3';
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+    ctx.globalAlpha = fresh ? 0.82 : 0.22;
+    ctx.lineWidth = fresh ? 5.6 : 2.8;
+    ctx.beginPath();
+    for (let s = 0; s <= 22; s++) {
+      const u = (s / 22) * prog;
+      const px = (1 - u) * (1 - u) * x1 + 2 * (1 - u) * u * ctrlX + u * u * x2;
+      const py = (1 - u) * (1 - u) * y1 + 2 * (1 - u) * u * ctrlY + u * u * y2;
+      if (s === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = arcColor;
+    ctx.globalAlpha = fresh ? 0.96 : 0.45;
+    ctx.lineWidth = fresh ? 3.4 : 1.8;
+    if (!fresh) ctx.setLineDash([6, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (!staticPoster && (prog < 0.99 || age < 8)) {
+      const u = prog;
+      const hx = (1 - u) * (1 - u) * x1 + 2 * (1 - u) * u * ctrlX + u * u * x2;
+      const hy = (1 - u) * (1 - u) * y1 + 2 * (1 - u) * u * ctrlY + u * u * y2;
+      const ang = Math.atan2(
+        2 * (1 - u) * (ctrlY - y1) + 2 * u * (y2 - ctrlY),
+        2 * (1 - u) * (ctrlX - x1) + 2 * u * (x2 - ctrlX)
+      );
+      ctx.translate(hx, hy);
+      ctx.rotate(ang);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = arcColor;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(11, 0); ctx.lineTo(2, -3); ctx.lineTo(-4, -10); ctx.lineTo(-6, -10);
+      ctx.lineTo(-3, -2.5); ctx.lineTo(-10, -2); ctx.lineTo(-12, -5); ctx.lineTo(-11, 0);
+      ctx.lineTo(-12, 5); ctx.lineTo(-10, 2); ctx.lineTo(-3, 2.5); ctx.lineTo(-6, 10);
+      ctx.lineTo(-4, 10); ctx.lineTo(2, 3);
+      ctx.closePath();
+      ctx.fill();
       ctx.stroke();
     }
     ctx.restore();
   }
 
-  // Draw Polaroid photo pins on mapped cities
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(body.x, mapY, body.w, mapH);
-  ctx.clip();
-  const drawnPins = [];
-  for (const spot of visCities.slice(0, 6)) {
-    const [px, py] = proj(spot.lon, spot.lat);
-    if (px < body.x + 18 || px > body.x + body.w - 18 || py < mapY + 18 || py > mapY + mapH - 18) continue;
-    // Avoid overlapping Polaroid cards
-    const tooClose = drawnPins.some(o => Math.abs(o.x - px) < 76 && Math.abs(o.y - py) < 82);
-    // Pin dot
+  // Tilted Polaroid Photo Pins (active month during film, all top cities on static poster!)
+  const activeMoKey = `${year}-${String(mIdx + 1).padStart(2, '0')}`;
+  const seenCities = new Map();
+  const collectPins = (restrictMonth) => {
+    for (let i = geoPhotos.length - 1; i >= 0; i--) {
+      const p = geoPhotos[i];
+      if (restrictMonth && p.month !== activeMoKey) continue;
+      if (!restrictMonth && !staticPoster && p.dayIdx > dayPos) continue;
+      const ck = p.city || `${p.lat},${p.lon}`;
+      if (!seenCities.has(ck)) seenCities.set(ck, { ph: p, count: 1 });
+      else seenCities.get(ck).count++;
+    }
+  };
+  if (staticPoster) {
+    collectPins(false);
+  } else {
+    collectPins(true);
+    if (!seenCities.size) collectPins(false);
+  }
+
+  const pinBoxes = [];
+  for (const { ph, count } of [...seenCities.values()].slice(0, 8)) {
+    const im = imgCache.get(ph.src);
+    const [px, py] = proj(ph.lon, ph.lat);
+    if (px < mapX + 60 || px > mapX + mapW - 60 || py < mapY + 110 || py > mapY + mapH - 295) continue;
+    const sz = 92;
+    const fw = sz + 14;
+    const fh = sz + 26;
+    const fx = px - fw * 0.5;
+    const fy = py - fh - 12;
+    const b = { x1: fx - 6, y1: fy - 6, x2: fx + fw + 6, y2: fy + fh + 6 };
+    if (pinBoxes.some((o) => !(b.x2 < o.x1 || b.x1 > o.x2 || b.y2 < o.y1 || b.y1 > o.y2))) continue;
+    pinBoxes.push(b);
+
+    ctx.save();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.arc(px, py, 6, 0, Math.PI * 2);
-    ctx.fillStyle = '#c84900';
+    ctx.moveTo(px, py);
+    ctx.lineTo(px, py - 14);
+    ctx.stroke();
+
+    ctx.fillStyle = colors[ph.who] || '#0054e3';
+    ctx.beginPath();
+    ctx.arc(px, py, 5, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    if (!tooClose) {
-      drawnPins.push({ x: px, y: py });
-      const cardW = 66;
-      const cardH = 72;
-      const cx = Math.min(body.x + body.w - cardW - 8, Math.max(body.x + 8, px - cardW / 2));
-      const cy = Math.max(mapY + 8, py - cardH - 10);
-      ctx.save();
-      ctx.shadowColor = 'rgba(0,0,0,0.28)';
-      ctx.shadowBlur = 8;
-      ctx.shadowOffsetY = 3;
-      drawRoundRect(ctx, cx, cy, cardW, cardH, 3);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      ctx.restore();
-      ctx.strokeStyle = '#9db4d2';
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(cx, cy, cardW, cardH);
+    ctx.translate(px, fy + fh * 0.5);
+    ctx.rotate(ph.tilt);
+    ctx.shadowColor = 'rgba(0,22,60,0.40)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 5;
+    roundRectPath(ctx, -fw * 0.5, -fh * 0.5, fw, fh, 4);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = '#6f8fb0';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
 
-      const pImg = spot.photo ? imgBySrc.get(spot.photo) : null;
-      drawCoverImage(ctx, pImg, cx + 4, cy + 4, cardW - 8, cardH - 22, 1.0, 0.32);
-
-      ctx.fillStyle = '#0a246a';
-      ctx.font = '700 9.5px Tahoma, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const pinLbl = String(spot.name || '')
-        .replace(/^New York City$/i, 'New York')
-        .replace(/^San Francisco$/i, 'SF')
-        .slice(0, 12);
-      ctx.fillText(pinLbl, cx + cardW / 2, cy + cardH - 9);
+    const ix = -sz * 0.5;
+    const iy = -fh * 0.5 + 6;
+    ctx.save();
+    roundRectPath(ctx, ix, iy, sz, sz, 2);
+    ctx.clip();
+    if (im && im.complete && im.naturalWidth > 0) {
+      const ar = im.naturalWidth / im.naturalHeight;
+      let dw = sz;
+      let dh = sz;
+      let dx = ix;
+      let dy = iy;
+      if (ar > 1) { dw = sz * ar; dx = ix - (dw - sz) * 0.5; }
+      else { dh = sz / ar; dy = iy - (dh - sz) * 0.5; }
+      ctx.drawImage(im, dx, dy, dw, dh);
+    } else {
+      ctx.fillStyle = '#dce8f8';
+      ctx.fillRect(ix, iy, sz, sz);
     }
+    ctx.restore();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#18283e';
+    ctx.font = `700 11.5px ${FONT_UI}`;
+    const cShort = shortCity(ph.city || 'Spot');
+    ctx.fillText(count > 1 ? `${cShort.slice(0, 8)} (${count})` : cShort.slice(0, 12), 0, fh * 0.5 - 8);
+    ctx.restore();
   }
+
+  // Vintage MapQuest® Atlas Badge + Scale Bar + Compass Rose
+  const scaleMiles = Math.max(
+    1,
+    Math.round((68 / scalePx) * (180 / Math.PI) * 69.05 * Math.max(0.25, Math.cos((cam.lat * Math.PI) / 180)))
+  );
+  ctx.save();
+  roundRectPath(ctx, mapX + 16, mapY + 14, 186, 42, 4);
+  ctx.fillStyle = 'rgba(255,255,225,0.93)';
+  ctx.fill();
+  ctx.strokeStyle = '#b99d40';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#003399';
+  ctx.font = `700 14.5px ${FONT_TITLE}`;
+  ctx.fillText('MapQuest® Atlas', mapX + 26, mapY + 20);
+  ctx.fillStyle = '#18283e';
+  ctx.fillRect(mapX + 26, mapY + 41, 34, 5);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(mapX + 60, mapY + 41, 34, 5);
+  ctx.strokeStyle = '#18283e';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(mapX + 26, mapY + 41, 68, 5);
+  ctx.fillStyle = '#33465c';
+  ctx.font = `700 11px ${FONT_UI}`;
+  ctx.fillText(`${fmtNum(scaleMiles)} mi`, mapX + 101, mapY + 38);
+
+  const rCx = mapX + mapW - 50;
+  const rCy = mapY + 50;
+  ctx.fillStyle = 'rgba(255,255,255,0.88)';
+  ctx.beginPath();
+  ctx.arc(rCx, rCy, 28, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#1c4c8c';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.fillStyle = '#c84900';
+  ctx.beginPath();
+  ctx.moveTo(rCx, rCy - 18); ctx.lineTo(rCx + 5, rCy); ctx.lineTo(rCx - 5, rCy); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#1c4c8c';
+  ctx.beginPath();
+  ctx.moveTo(rCx, rCy + 18); ctx.lineTo(rCx + 5, rCy); ctx.lineTo(rCx - 5, rCy); ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(rCx + 16, rCy); ctx.lineTo(rCx, rCy - 4); ctx.lineTo(rCx, rCy + 4); ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(rCx - 16, rCy); ctx.lineTo(rCx, rCy - 4); ctx.lineTo(rCx, rCy + 4); ctx.closePath(); ctx.fill();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#c84900';
+  ctx.font = `700 11px ${FONT_UI}`;
+  ctx.fillText('N', rCx, rCy - 22);
   ctx.restore();
 
-  // Pop-up Event Card over bottom of map (classic blue XP bar + photo + quote!)
-  if (activeCardLm) {
-    const ecH = 128;
-    const ecW = body.w - 22;
-    const ecX = body.x + 11;
-    const ecY = mapY + mapH - ecH - 10;
+  // Floating Monthly Breakdown Mini XP Pop-Up Card
+  if (lm && cardAlpha > 0.02) {
+    ctx.save();
+    ctx.globalAlpha = cardAlpha;
+    const cardX = mapX + 20;
+    const cardW = mapW - 40;
+    const cardH = 266;
+    const cardY = mapY + mapH - cardH - 18 + (1 - cardAlpha) * 14;
 
     ctx.save();
-    ctx.shadowColor = 'rgba(0, 18, 56, 0.34)';
-    ctx.shadowBlur = 14;
-    ctx.shadowOffsetY = 4;
-    drawRoundRect(ctx, ecX, ecY, ecW, ecH, 6);
-    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = 'rgba(0,18,56,0.48)';
+    ctx.shadowBlur = 20;
+    ctx.shadowOffsetY = 6;
+    roundRectPath(ctx, cardX, cardY, cardW, cardH, [8, 8, 3, 3]);
+    ctx.fillStyle = '#0054e3';
     ctx.fill();
     ctx.restore();
 
+    const cTbH = 36;
     ctx.save();
-    drawRoundRect(ctx, ecX, ecY, ecW, ecH, 6);
+    roundRectPath(ctx, cardX + 1, cardY + 1, cardW - 2, cTbH, [7, 7, 0, 0]);
     ctx.clip();
-    const hdrGrad = ctx.createLinearGradient(ecX, ecY, ecX, ecY + 24);
-    hdrGrad.addColorStop(0, '#3a84f0');
-    hdrGrad.addColorStop(1, '#1d52c4');
-    ctx.fillStyle = hdrGrad;
-    ctx.fillRect(ecX, ecY, ecW, 24);
+    const cG = ctx.createLinearGradient(0, cardY, 0, cardY + cTbH);
+    cG.addColorStop(0, '#489cff');
+    cG.addColorStop(0.5, '#0054e3');
+    cG.addColorStop(1, '#0038a8');
+    ctx.fillStyle = cG;
+    ctx.fillRect(cardX, cardY, cardW, cTbH);
+    ctx.restore();
+
     ctx.fillStyle = '#ffffff';
-    ctx.font = '700 11px Tahoma, sans-serif';
+    ctx.font = `700 16px ${FONT_TITLE}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const ecHdr = `${activeCardLm.dateLabel || activeCardLm.month} · ${activeCardLm.city && activeCardLm.city !== 'Unmapped' ? activeCardLm.city : chatTitle}`;
-    ctx.fillText(ecHdr, ecX + 10, ecY + 12.5);
-    ctx.restore();
+    const locLabel = lm.cities || lm.city || chatTitle;
+    ctx.fillText(`${FULL_MOS[mIdx]} ${year}  ·  ${locLabel}  (${mIdx + 1} / 12)`, cardX + 14, cardY + cTbH / 2 + 1);
 
-    drawRoundRect(ctx, ecX, ecY, ecW, ecH, 6);
-    ctx.strokeStyle = '#0054e3';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
+    const bX = cardX + 4;
+    const bY = cardY + cTbH;
+    const bW = cardW - 8;
+    const bH = cardH - cTbH - 4;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(bX, bY, bW, bH);
+    ctx.strokeStyle = '#7f9db9';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(bX, bY, bW, bH);
 
-    const thumbSz = 88;
-    const thumbX = ecX + 10;
-    const thumbY = ecY + 32;
-    const eImg = activeCardLm.photo ? imgBySrc.get(activeCardLm.photo) : null;
-    if (eImg) {
-      drawCoverImage(ctx, eImg, thumbX, thumbY, thumbSz, thumbSz, 1.0, 0.32);
-      ctx.strokeStyle = '#9db4d2';
-      ctx.strokeRect(thumbX, thumbY, thumbSz, thumbSz);
+    let textX = bX + 18;
+    let textW = bW - 36;
+    const im = lm.photo ? imgCache.get(lm.photo) : null;
+    if (im && im.complete && im.naturalWidth > 0) {
+      const ps = bH - 22;
+      const px = bX + 12;
+      const py = bY + 11;
+      ctx.save();
+      roundRectPath(ctx, px, py, ps, ps, 6);
+      ctx.clip();
+      const ar = im.naturalWidth / im.naturalHeight;
+      let dw = ps;
+      let dh = ps;
+      let dx = px;
+      let dy = py;
+      if (ar > 1) { dw = ps * ar; dx = px - (dw - ps) * 0.5; }
+      else { dh = ps / ar; dy = py - (dh - ps) * 0.5; }
+      ctx.drawImage(im, dx, dy, dw, dh);
+      ctx.restore();
+      roundRectPath(ctx, px, py, ps, ps, 6);
+      ctx.strokeStyle = '#9ec0e0';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      textX = px + ps + 18;
+      textW = bW - (textX - bX) - 16;
     }
 
-    const tx = eImg ? thumbX + thumbSz + 12 : ecX + 12;
-    const tw = ecX + ecW - tx - 10;
-    ctx.fillStyle = '#0a246a';
-    ctx.font = '800 15px "Trebuchet MS", Tahoma, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(String(activeCardLm.title || '').slice(0, 42), tx, ecY + 32);
+    const titleFont = `700 23.5px ${FONT_UI}`;
+    ctx.font = titleFont;
+    const tLines = wrapLines(ctx, lm.title || '', textW).slice(0, 2);
+    tLines.forEach((ln, i) => drawColoredLine(ctx, state, ln, textX, bY + 12 + i * 28, '#003399', titleFont, titleFont));
 
-    ctx.font = '400 11.5px Tahoma, sans-serif';
-    const subLines = wrapLines(ctx, activeCardLm.subtitle || '', tw, 2);
-    subLines.forEach((sl, si) => {
-      drawTextWithRedactions(ctx, sl, tx, ecY + 52 + si * 15, '#3b4b63', '400 11.5px Tahoma, sans-serif');
-    });
+    const ySub = bY + 16 + tLines.length * 28;
+    const subFont = `400 17.5px ${FONT_UI}`;
+    const subBold = `700 17.5px ${FONT_UI}`;
+    ctx.font = subFont;
+    const sLines = wrapLines(ctx, lm.subtitle || '', textW).slice(0, 3);
+    sLines.forEach((ln, i) => drawColoredLine(ctx, state, ln, textX, ySub + i * 22, '#3a4a5e', subFont, subBold));
 
-    if (activeCardLm.quote) {
-      ctx.fillStyle = '#122038';
-      ctx.font = 'italic 700 11.5px Tahoma, sans-serif';
-      const ql = wrapLines(ctx, `“${activeCardLm.quote}”`, tw, 2);
-      ql.forEach((q, qi) => ctx.fillText(q, tx, ecY + 86 + qi * 14));
+    if (lm.quote) {
+      const yQ = Math.min(bY + bH - 48, ySub + sLines.length * 22 + 8);
+      const qFont = `italic 700 17px ${FONT_UI}`;
+      ctx.font = qFont;
+      const qStr = `“${String(lm.quote).replace(/^["“]+|["”]+$/g, '')}”${lm.quoteWho ? ` — ${lm.quoteWho}` : ''}`;
+      wrapLines(ctx, qStr, textW).slice(0, 2).forEach((ln, i) => drawColoredLine(ctx, state, ln, textX, yQ + i * 21, '#141d2a', qFont, qFont));
     }
+    ctx.restore();
   }
+  ctx.restore(); // end map clip
 
-  // 5. MY PICTURES — FILMSTRIP
-  drawRoundRect(ctx, body.x, stripY, body.w, stripH, 4);
+  // My Pictures — Smoothly Scrolling Filmstrip
+  const fsY = 1392;
+  const fsH = 152;
   ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.strokeStyle = '#9db4d2';
-  ctx.lineWidth = 1.3;
-  ctx.stroke();
+  ctx.fillRect(CX, fsY, CW_IN, fsH);
+  ctx.strokeStyle = '#7f9db9';
+  ctx.lineWidth = 1.8;
+  ctx.strokeRect(CX, fsY, CW_IN, fsH);
 
-  const fHdrH = 22;
-  ctx.fillStyle = '#dce8f8';
-  ctx.fillRect(body.x + 1, stripY + 1, body.w - 2, fHdrH);
-  ctx.fillStyle = '#0a246a';
-  ctx.font = '700 11px Tahoma, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(`My Pictures — ${year} Filmstrip`, body.x + 10, stripY + fHdrH / 2 + 1);
-  ctx.fillStyle = '#5c6b82';
-  ctx.textAlign = 'right';
-  ctx.fillText(`${fmtNum((data.photos || []).length)} photos`, body.x + body.w - 10, stripY + fHdrH / 2 + 1);
-
-  const filmPhotos = state.filmstripPhotos;
-  const slotCount = 6;
-  const slotGap = 8;
-  const slotW = (body.w - 16 - slotGap * (slotCount - 1)) / slotCount;
-  const slotH = stripH - fHdrH - 14;
-  const maxOffset = Math.max(0, filmPhotos.length - slotCount);
-  const startSlot = opts.staticPoster ? 0 : Math.floor(maxOffset * clamp01(progress01));
-
-  for (let i = 0; i < slotCount; i++) {
-    const sx = body.x + 8 + i * (slotW + slotGap);
-    const sy = stripY + fHdrH + 7;
-    const ph = filmPhotos[startSlot + i];
-    ctx.fillStyle = '#f4f6fa';
-    ctx.fillRect(sx, sy, slotW, slotH);
-    ctx.strokeStyle = '#c5d3e5';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(sx, sy, slotW, slotH);
-    if (ph) {
-      const im = imgBySrc.get(ph.src);
-      drawCoverImage(ctx, im, sx + 2, sy + 2, slotW - 4, slotH - 18, 1.0, 0.32);
-      ctx.fillStyle = '#2d3f5a';
-      ctx.font = '700 9.5px Tahoma, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const moLbl = MONTHS_SHORT[Math.max(0, Math.min(11, Number((ph.date || '').slice(5, 7)) - 1))] || '';
-      const cLbl = ph.city && ph.city !== 'Unmapped'
-        ? ph.city
-            .replace(/^New York City$/i, 'NYC')
-            .replace(/^Los Angeles$/i, 'LA')
-            .replace(/^San Francisco$/i, 'SF')
-        : '';
-      ctx.fillText([moLbl, cLbl].filter(Boolean).join(' · ').slice(0, 13), sx + slotW / 2, sy + slotH - 8);
-    }
-  }
-
-  // 6. BOTTOM 12-MONTH STACKED DAILY ACTIVITY CHART (J F M A M J J A S O N D)
-  drawRoundRect(ctx, body.x, chartY, body.w, chartH, 4);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.strokeStyle = '#9db4d2';
-  ctx.lineWidth = 1.3;
-  ctx.stroke();
-
-  const maxDayTotal = Math.max(1, ...daily.map(d => Number(d.total || 0)));
-  const cPadX = 14;
-  const cPlotX = body.x + cPadX;
-  const cPlotY = chartY + 12;
-  const cPlotW = body.w - cPadX * 2;
-  const cPlotH = chartH - 34;
-
-  // Baseline
-  ctx.strokeStyle = '#d3dfee';
+  const hdrH = 26;
+  const hg = ctx.createLinearGradient(CX, fsY, CX + CW_IN, fsY);
+  hg.addColorStop(0, '#d6e4fb');
+  hg.addColorStop(0.6, '#eaf2ff');
+  hg.addColorStop(1, '#ffffff');
+  ctx.fillStyle = hg;
+  ctx.fillRect(CX + 1, fsY + 1, CW_IN - 2, hdrH);
+  ctx.strokeStyle = '#b4c9e8';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(cPlotX, cPlotY + cPlotH);
-  ctx.lineTo(cPlotX + cPlotW, cPlotY + cPlotH);
+  ctx.moveTo(CX + 1, fsY + hdrH);
+  ctx.lineTo(CX + CW_IN - 1, fsY + hdrH);
   ctx.stroke();
 
-  const stepW = cPlotW / Math.max(1, daily.length);
-  for (let i = 0; i <= dayIdx; i++) {
-    const d = daily[i];
-    const tot = Number(d.total || 0);
-    if (!tot) continue;
-    const totalH = Math.max(2, (tot / maxDayTotal) * cPlotH);
-    let curY = cPlotY + cPlotH;
-    for (const m of members.slice(0, 6)) {
-      const mv = Number(d[m.id] || 0);
-      if (!mv) continue;
-      const mh = (mv / tot) * totalH;
-      ctx.fillStyle = colors[m.id] || m.color || '#004eb8';
-      ctx.fillRect(cPlotX + i * stepW, curY - mh, Math.max(1.5, stepW - 0.4), mh);
-      curY -= mh;
-    }
-  }
-
-  // Playhead line
-  if (!opts.staticPoster) {
-    const headX = cPlotX + dayIdx * stepW;
-    ctx.strokeStyle = '#c84900';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(headX, cPlotY);
-    ctx.lineTo(headX, cPlotY + cPlotH);
-    ctx.stroke();
-  }
-
-  ctx.fillStyle = '#55657d';
-  ctx.font = '700 11px Tahoma, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  for (let m = 0; m < 12; m++) {
-    ctx.fillText(MONTHS_INITIAL[m], cPlotX + ((m + 0.5) / 12) * cPlotW, cPlotY + cPlotH + 6);
-  }
-}
-
-// =========================================================================
-// PART 2: 2004 AOL INSTANT MESSENGER HIGHLIGHTS (matches 00:30-00:43!)
-// =========================================================================
-
-function drawPart2AimFrame(ctx, state, localT, opts = {}) {
-  const { data, colors, chatTitle, year, blissImg, aimIconImg, xpFlagImg, imgBySrc } = state;
-  const peaks = (data.peakMoments || []).slice(0, 5);
-  const peakIdx = opts.staticPoster
-    ? 0
-    : Math.min(Math.max(0, peaks.length - 1), Math.floor(clamp01(localT) * Math.max(1, peaks.length)));
-  const peak = peaks[peakIdx];
-  const slotLocal = opts.staticPoster
-    ? 1
-    : (clamp01(localT) * Math.max(1, peaks.length)) - peakIdx;
-
-  const body = drawXpDesktopShell(
-    ctx,
-    `AOL Instant Messenger — ${peak ? peak.title : 'Highlights'}`,
-    `${chatTitle} ${year}  |  Highlights`,
-    peaks.length ? `0${peakIdx + 1} / 0${peaks.length}` : '00 / 00',
-    `${chatTitle} — ${year}`,
-    blissImg, aimIconImg, xpFlagImg
-  );
-
-  // Header card
-  ctx.fillStyle = '#0a246a';
-  ctx.font = '800 26px "Trebuchet MS", Tahoma, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText(peak ? String(peak.title).slice(0, 38) : '2004 AIM Highlights', body.x + 2, body.y + 2);
-
-  ctx.fillStyle = '#4e5d75';
-  ctx.font = '700 12.5px Tahoma, sans-serif';
-  ctx.fillText(peak ? `${peak.date}  ·  ${peak.stat}` : 'Metadata-only mode — add peakMoments in data/wrapped-data.json', body.x + 2, body.y + 34);
-
-  // 5-Tab Bar
-  const tabY = body.y + 58;
-  const tabH = 26;
-  if (peaks.length) {
-    const gap = 5;
-    const tw = (body.w - gap * (peaks.length - 1)) / peaks.length;
-    peaks.forEach((p, idx) => {
-      const tx = body.x + idx * (tw + gap);
-      const isOn = idx === peakIdx;
-      drawRoundRect(ctx, tx, tabY, tw, tabH, 3);
-      ctx.fillStyle = isOn ? '#1e57c8' : '#e6e2d3';
-      ctx.fill();
-      ctx.strokeStyle = isOn ? '#0e3885' : '#9aaac0';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = isOn ? '#ffffff' : '#24324a';
-      ctx.font = '700 10.5px Tahoma, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(p.tab || `Log #0${idx + 1}`).slice(0, 14), tx + tw / 2, tabY + tabH / 2 + 0.5);
-    });
-  }
-
-  // Inner AIM Instant Message Window
-  const aimY = tabY + tabH + 10;
-  const footH = 40;
-  const aimH = body.y + body.h - footH - aimY;
-  drawRoundRect(ctx, body.x, aimY, body.w, aimH, 5);
-  ctx.fillStyle = '#ece9d8';
-  ctx.fill();
-  ctx.strokeStyle = '#0054e3';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  // Mini AIM blue bar
-  const abGrad = ctx.createLinearGradient(body.x, aimY, body.x, aimY + 26);
-  abGrad.addColorStop(0, '#3e8af5');
-  abGrad.addColorStop(1, '#1849b4');
-  ctx.fillStyle = abGrad;
-  ctx.fillRect(body.x + 1, aimY + 1, body.w - 2, 26);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '700 12px Tahoma, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`${chatTitle} — Instant Message`, body.x + 12, aimY + 14);
-
-  // Menu bar (File Edit Insert People | Warning Level: 0%)
-  ctx.fillStyle = '#ece9d8';
-  ctx.fillRect(body.x + 1, aimY + 27, body.w - 2, 22);
-  ctx.fillStyle = '#2d3b50';
-  ctx.font = '400 11px Tahoma, sans-serif';
-  ctx.fillText('File    Edit    Insert    People', body.x + 10, aimY + 38);
+  ctx.fillStyle = '#003399';
+  ctx.font = `700 13.5px ${FONT_UI}`;
+  ctx.fillText(`My Pictures — ${year} Filmstrip`, CX + 12, fsY + hdrH * 0.5);
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#5c6b82';
-  ctx.fillText(`Warning Level: 0%  ·  ${state.members.length} online`, body.x + body.w - 10, aimY + 38);
+  ctx.fillStyle = '#4c5664';
+  ctx.font = `400 13px ${FONT_UI}`;
+  ctx.fillText(`${fmtNum(allPhotos.length)} photos · 12 months`, CX + CW_IN - 12, fsY + hdrH * 0.5);
 
-  // White transcript pane
-  const paneX = body.x + 10;
-  const paneY = aimY + 52;
-  const paneW = body.w - 20;
-  const composeH = 112;
-  const paneH = aimH - 52 - composeH - 8;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(paneX, paneY, paneW, paneH);
-  ctx.strokeStyle = '#7f9db9';
-  ctx.lineWidth = 1.4;
-  ctx.strokeRect(paneX, paneY, paneW, paneH);
-
+  const vpX = CX + 4;
+  const vpY = fsY + hdrH + 4;
+  const vpW = CW_IN - 8;
+  const vpH = fsH - hdrH - 8;
   ctx.save();
   ctx.beginPath();
-  ctx.rect(paneX + 2, paneY + 2, paneW - 4, paneH - 4);
+  ctx.rect(vpX, vpY, vpW, vpH);
   ctx.clip();
 
-  let cy = paneY + 14;
-  ctx.fillStyle = '#6c7a90';
-  ctx.font = 'italic 700 13px Tahoma, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText(peak ? `*** Topic: "${peak.title}" (${peak.date})` : '*** No highlight logs in this archive yet.', paneX + 14, cy);
-  cy += 30;
+  const tileW = 112;
+  const tileH = vpH - 4;
+  const imgH = tileH - 20;
+  const gap = 10;
+  const stepW = tileW + gap;
+  const totalW = filmstripPhotos.length * stepW;
+  const scrollX = staticPoster ? 0 : (clamp01(localT / ACT1_END) * Math.max(0, totalW - vpW));
+  const startIdx = Math.max(0, Math.floor(scrollX / stepW) - 1);
+  const endIdx = Math.min(filmstripPhotos.length - 1, startIdx + Math.ceil(vpW / stepW) + 2);
 
-  if (peak && Array.isArray(peak.lines)) {
-    const imgCardH = peak.photo ? 204 : 0;
-    const maxLines = peak.photo ? 9 : 13;
-    const allLines = peak.lines.slice(0, maxLines);
-    const visCount = opts.staticPoster ? allLines.length : Math.max(1, Math.ceil(clamp01(slotLocal * 1.4) * allLines.length));
+  for (let i = startIdx; i <= endIdx; i++) {
+    const mp = filmstripPhotos[i];
+    const tx = vpX + i * stepW - scrollX;
+    const ty = vpY + 2;
+    const isCur = mp.month === activeMoKey;
+    ctx.fillStyle = isCur ? '#e8f1ff' : '#f7f7f2';
+    ctx.fillRect(tx, ty, tileW, tileH);
+    ctx.strokeStyle = isCur ? '#316ac5' : '#c5c2b2';
+    ctx.lineWidth = isCur ? 2 : 1.2;
+    ctx.strokeRect(tx, ty, tileW, tileH);
 
-    for (let i = 0; i < visCount; i++) {
-      const ln = allLines[i];
-      const col = colors[ln.who] || '#004eb8';
-      ctx.fillStyle = col;
-      ctx.font = '800 16px Tahoma, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(`${ln.who}:`, paneX + 14, cy);
-
-      ctx.fillStyle = '#8b97a8';
-      ctx.font = '400 11px Tahoma, sans-serif';
-      ctx.fillText(ln.time || '', paneX + 14, cy + 20);
-
-      const textX = paneX + 90;
-      const reactW = ln.react ? 60 : 10;
-      const textW = paneW - 102 - reactW;
-      ctx.font = '400 16px Tahoma, sans-serif';
-      const wrapped = wrapLines(ctx, ln.text || '', textW, 2);
-      wrapped.forEach((wln, wi) => {
-        drawTextWithRedactions(ctx, wln, textX, cy + wi * 22, '#121d2e', '400 16px Tahoma, sans-serif');
-      });
-
-      if (ln.react) {
-        drawRoundRect(ctx, paneX + paneW - 60, cy, 48, 24, 3);
-        ctx.fillStyle = '#ffffe1';
-        ctx.fill();
-        ctx.strokeStyle = '#d3c27a';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.fillStyle = '#332800';
-        ctx.font = '700 13px Tahoma, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(ln.react).slice(0, 6), paneX + paneW - 36, cy + 12.5);
-      }
-
-      cy += Math.max(42, wrapped.length * 22 + 18);
-      if (cy > paneY + paneH - (peak.photo ? imgCardH + 22 : 24)) break;
+    const im = imgCache.get(mp.src);
+    if (im && im.complete && im.naturalWidth > 0) {
+      const ix = tx + 4;
+      const iy = ty + 4;
+      const iw = tileW - 8;
+      const ih = imgH - 4;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(ix, iy, iw, ih);
+      ctx.clip();
+      const ar = im.naturalWidth / im.naturalHeight;
+      let dw = iw;
+      let dh = ih;
+      let dx = ix;
+      let dy = iy;
+      if (ar > iw / ih) { dw = ih * ar; dx = ix - (dw - iw) * 0.5; }
+      else { dh = iw / ar; dy = iy - (dh - ih) * 0.5; }
+      ctx.drawImage(im, dx, dy, dw, dh);
+      ctx.restore();
     }
 
-    // AIM Direct Image card (pops in once lines finish!)
-    if (peak.photo && (opts.staticPoster || slotLocal > 0.38)) {
-      const pImg = imgBySrc.get(peak.photo);
-      const cardW = paneW - 28;
-      const cardH = imgCardH;
-      const cardY = Math.min(paneY + paneH - cardH - 14, Math.max(cy + 10, paneY + paneH - cardH - 44));
-      drawRoundRect(ctx, paneX + 14, cardY, cardW, cardH, 4);
-      ctx.fillStyle = '#f8fbff';
-      ctx.fill();
-      ctx.strokeStyle = '#9bb6d9';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-
-      drawCoverImage(ctx, pImg, paneX + 26, cardY + 14, 224, cardH - 28, 1.0, 0.32);
-      ctx.strokeStyle = '#9db4d2';
-      ctx.strokeRect(paneX + 26, cardY + 14, 224, cardH - 28);
-
-      const infoX = paneX + 266;
-      const infoW = paneX + 14 + cardW - infoX - 14;
-      ctx.fillStyle = '#0a246a';
-      ctx.font = '800 13px Tahoma, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText('AIM Direct Image', infoX, cardY + 28);
-      ctx.fillStyle = '#1d52c4';
-      ctx.font = '700 14.5px Tahoma, sans-serif';
-      const lblLines = wrapLines(ctx, String(peak.photoLabel || `photo_${year}.jpg`), infoW, 2);
-      lblLines.forEach((ll, li) => ctx.fillText(ll, infoX, cardY + 54 + li * 20));
-      ctx.fillStyle = '#5c6b82';
-      ctx.font = '400 12.5px Tahoma, sans-serif';
-      ctx.fillText(`Attached from ${year} camera roll`, infoX, cardY + 106);
-      ctx.fillText(String(peak.date || ''), infoX, cardY + 128);
-      if (peak.stat) {
-        ctx.fillStyle = '#c84900';
-        ctx.font = '700 12px Tahoma, sans-serif';
-        ctx.fillText(String(peak.stat).slice(0, 32), infoX, cardY + 156);
-      }
-    }
+    const pMo = Math.max(0, Math.min(11, parseInt(String(mp.date || `${year}-01-01`).slice(5, 7), 10) - 1));
+    const cShort = mp.city && mp.city !== 'Unmapped' ? shortCity(mp.city).slice(0, 8) : '';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = isCur ? '#003399' : '#333f50';
+    ctx.font = `${isCur ? '700' : '400'} 11.5px ${FONT_UI}`;
+    ctx.fillText(cShort ? `${MOS_SHORT[pMo]} · ${cShort}` : MOS_SHORT[pMo], tx + tileW * 0.5, ty + tileH - 9);
   }
   ctx.restore();
 
-  // AIM Formatting toolbar + compose box + Send button
-  const fmtY = paneY + paneH + 6;
-  ctx.fillStyle = '#2d3b50';
-  ctx.font = '700 12px Tahoma, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('A   B   I   U   Link   😊', paneX + 4, fmtY + 10);
+  // 365-Day Stacked Waveform Scrubber
+  const wX = CX;
+  const wY = 1556;
+  const wW = CW_IN;
+  const wH = 198;
+  drawAeroChartWell(ctx, wX, wY, wW, wH);
 
-  const boxY = fmtY + 24;
-  const boxH = 68;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(paneX, boxY, paneW - 96, boxH);
-  ctx.strokeStyle = '#7f9db9';
-  ctx.strokeRect(paneX, boxY, paneW - 96, boxH);
-  ctx.fillStyle = '#7c8a9e';
-  ctx.font = '400 12.5px Tahoma, sans-serif';
+  const plotX = wX + 18;
+  const plotW = wW - 36;
+  const plotTop = wY + 18;
+  const plotBot = wY + wH - 38;
+  const plotH = plotBot - plotTop;
+  ctx.strokeStyle = '#a4c4e4';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(plotX, plotBot);
+  ctx.lineTo(plotX + plotW, plotBot);
+  ctx.stroke();
+
+  const barW = Math.max(1.8, plotW / Math.max(1, daily.length) - 0.5);
+  const scaleMax = Math.max(1, state.maxDayTotal * 1.05);
+  for (let i = 0; i < daily.length; i++) {
+    const d = daily[i];
+    const bx = plotX + (i / Math.max(1, daily.length - 1)) * plotW;
+    const past = staticPoster || i <= dayPos;
+    let accY = plotBot;
+    for (const m of state.members.slice(0, 6)) {
+      const v = Number(d[m.id] || 0);
+      if (!v) continue;
+      const bh = (v / scaleMax) * plotH;
+      accY -= bh;
+      ctx.fillStyle = colors[m.id] || m.color || '#0054e3';
+      ctx.globalAlpha = past ? 0.92 : 0.22;
+      ctx.fillRect(bx - barW * 0.5, accY, barW, Math.max(1.5, bh));
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.font = `700 16px ${FONT_UI}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText(`Type message to ${chatTitle}...`, paneX + 10, boxY + 10);
+  ctx.fillStyle = '#4c5664';
+  for (let m = 0; m < 12; m++) {
+    const mx = plotX + (dayOfYear(`${year}-${String(m + 1).padStart(2, '0')}-01`, year) / Math.max(1, daily.length - 1)) * plotW;
+    ctx.fillText(MOS_SHORT[m][0], mx + 2, plotBot + 10);
+  }
 
-  drawRoundRect(ctx, paneX + paneW - 86, boxY, 86, boxH, 4);
-  const sGrad = ctx.createLinearGradient(0, boxY, 0, boxY + boxH);
-  sGrad.addColorStop(0, '#ffffff');
-  sGrad.addColorStop(1, '#ddd9c7');
-  ctx.fillStyle = sGrad;
-  ctx.fill();
-  ctx.strokeStyle = '#003c74';
-  ctx.stroke();
-  ctx.fillStyle = '#0a246a';
-  ctx.font = '800 14px Tahoma, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('Send', paneX + paneW - 43, boxY + boxH / 2);
-
-  // Bottom Log progress footer
-  const ftY = aimY + aimH + 10;
-  ctx.fillStyle = '#1f3354';
-  ctx.font = '700 11px Tahoma, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText(peak ? `${String(peak.title).toUpperCase().slice(0, 36)} — LOG ${peakIdx + 1} OF ${peaks.length}` : 'HIGHLIGHTS', body.x + 2, ftY);
-
-  drawRoundRect(ctx, body.x, ftY + 18, body.w, 10, 3);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.strokeStyle = '#9aaac0';
-  ctx.stroke();
-  drawRoundRect(ctx, body.x + 2, ftY + 20, Math.max(12, (body.w - 4) * ((peakIdx + clamp01(slotLocal)) / Math.max(1, peaks.length))), 6, 2);
-  ctx.fillStyle = '#245edb';
-  ctx.fill();
+  if (!staticPoster) {
+    const phX = plotX + (dayPos / Math.max(1, daily.length - 1)) * plotW;
+    ctx.strokeStyle = '#0054e3';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(phX, plotTop - 4);
+    ctx.lineTo(phX, plotBot + 4);
+    ctx.stroke();
+  }
 }
 
 // =========================================================================
-// PART 3: CORE PRINCIPLES FLIPPING RECEIPTS 1/4 -> 4/4 (matches 00:44-00:55!)
+// ACT 02: 2004 AOL INSTANT MESSENGER HIGHLIGHTS (0:34 -> 0:48)
 // =========================================================================
 
-function drawPart3PrinciplesFrame(ctx, state, localT, opts = {}) {
-  const { data, colors, chatTitle, year, blissImg, aimIconImg, xpFlagImg } = state;
-  const principles = (data.principles || []).slice(0, 5);
-  const receiptStep = opts.staticPoster ? 0 : Math.min(3, Math.floor(clamp01(localT) * 4));
-  const totalReceipts = principles.reduce((acc, p) => acc + (p.citations ? p.citations.length : 0), 0);
+function drawAct2(ctx, state, localT, opts = {}) {
+  const staticPoster = Boolean(opts.staticPoster);
+  const { peakMoments, colors, imgCache, chatTitle, year, aimRunImg, members } = state;
+  const totalSec = ACT2_END - ACT1_END;
+  const perSlot = totalSec / Math.max(1, peakMoments.length);
+  const idx = staticPoster
+    ? 0
+    : Math.min(Math.max(0, peakMoments.length - 1), Math.floor(Math.max(0, localT) / perSlot));
+  const slotT = staticPoster ? perSlot : Math.max(0, localT - idx * perSlot);
+  const m = peakMoments[idx];
 
-  const body = drawXpDesktopShell(
+  drawWindowFrame(
     ctx,
-    `${chatTitle} ${year} — Core Principles`,
-    `${chatTitle} ${year}  |  Core Principles`,
-    `05 · PRINCIPLES`,
-    `${chatTitle} — ${year}`,
-    blissImg, aimIconImg, xpFlagImg
+    state,
+    `AOL Instant Messenger — ${m ? m.title : 'Highlights'}`,
+    `${chatTitle} ${year}  \\  Highlights`,
+    peakMoments.length ? `0${idx + 1} / 0${peakMoments.length}` : '00 / 00',
+    staticPoster ? 1 : (ACT1_END + localT) / FILM_DURATION
   );
 
-  ctx.fillStyle = '#0a246a';
-  ctx.font = '800 32px "Trebuchet MS", Tahoma, sans-serif';
+  const padX = CX;
+  const cardW = CW_IN;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText('Core Principles', body.x + 2, body.y + 2);
-
-  ctx.fillStyle = '#4e5d75';
-  ctx.font = '700 12.5px Tahoma, sans-serif';
-  ctx.fillText(
-    `${principles.length} rules we lived in ${year} · flipping through ${totalReceipts} real chat receipts`,
-    body.x + 2,
-    body.y + 40
+  const logTitleFont = `700 40px ${FONT_UI}`;
+  drawColoredLine(ctx, state, m ? m.title : '2004 AIM Highlights', padX, 194, '#003399', logTitleFont, logTitleFont);
+  drawColoredLine(
+    ctx,
+    state,
+    m ? `${m.date}  ·  ${m.stat}` : 'Metadata-only mode — add peakMoments in data/wrapped-data.json',
+    padX,
+    246,
+    '#4c5664',
+    `400 20px ${FONT_UI}`,
+    `700 20px ${FONT_UI}`
   );
 
-  const listY = body.y + 66;
-  const listH = body.y + body.h - listY;
+  // 5 Orange-Topped XP Folder Tabs
+  if (peakMoments.length) {
+    const pillGap = 6;
+    const pillW = (cardW - pillGap * (peakMoments.length - 1)) / peakMoments.length;
+    peakMoments.forEach((mo, i) => {
+      const px = padX + i * (pillW + pillGap);
+      const py = 284;
+      const isCur = i === idx;
+      roundRectPath(ctx, px, py, pillW, 34, [4, 4, 0, 0]);
+      ctx.fillStyle = isCur ? '#ffffff' : '#e6e4d5';
+      ctx.fill();
+      ctx.strokeStyle = isCur ? '#0054e3' : '#9a9684';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      if (isCur) {
+        ctx.fillStyle = '#ff9c1a';
+        ctx.fillRect(px + 1, py + 1, pillW - 2, 4);
+      }
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = isCur ? '#003399' : '#4a4a4a';
+      ctx.font = `700 15.5px ${FONT_UI}`;
+      ctx.fillText(String(mo.tab || `Log #${i + 1}`).slice(0, 14), px + pillW * 0.5, py + 19);
+    });
+  }
+
+  // Solid 2004 AIM Window
+  const winX = padX;
+  const winY = 322;
+  const winW = cardW;
+  const winH = 1284;
+  const tbH = 46;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,22,68,0.28)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  roundRectPath(ctx, winX, winY, winW, winH, [8, 8, 3, 3]);
+  ctx.fillStyle = '#0054e3';
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  roundRectPath(ctx, winX + 1, winY + 1, winW - 2, tbH, [7, 7, 0, 0]);
+  ctx.clip();
+  const tbG = ctx.createLinearGradient(0, winY, 0, winY + tbH);
+  tbG.addColorStop(0, '#4ca0ff');
+  tbG.addColorStop(0.5, '#0054e3');
+  tbG.addColorStop(1, '#0038a8');
+  ctx.fillStyle = tbG;
+  ctx.fillRect(winX, winY, winW, tbH);
+  ctx.restore();
+
+  if (aimRunImg && aimRunImg.complete && aimRunImg.naturalWidth > 0) {
+    ctx.drawImage(aimRunImg, winX + 14, winY + 9, 28, 28);
+  }
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 21px ${FONT_TITLE}`;
+  ctx.fillText(`${chatTitle} — ${m ? m.title : 'Instant Message'}`.slice(0, 52), winX + 50, winY + tbH * 0.5);
+
+  const bodyX = winX + 5;
+  const bodyY = winY + tbH;
+  const bodyW = winW - 10;
+  const bodyH = winH - tbH - 5;
+  const menuH = 34;
+  ctx.fillStyle = '#ece9d8';
+  ctx.fillRect(bodyX, bodyY, bodyW, bodyH);
+  ctx.strokeStyle = '#c4c0b0';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(bodyX, bodyY + menuH);
+  ctx.lineTo(bodyX + bodyW, bodyY + menuH);
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#111111';
+  ctx.font = `400 17px ${FONT_UI}`;
+  ctx.fillText('File     Edit     Insert     People', bodyX + 16, bodyY + menuH * 0.5);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#4c5664';
+  ctx.font = `700 16px ${FONT_UI}`;
+  ctx.fillText(`Warning Level: 0%   ·   ${members.length} online`, bodyX + bodyW - 16, bodyY + menuH * 0.5);
+
+  const chatX = bodyX + 12;
+  const chatY = bodyY + menuH + 10;
+  const chatW = bodyW - 24;
+  const chatH = 928;
+  const sbW = 28;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(chatX, chatY, chatW, chatH);
+  ctx.strokeStyle = '#7f9db9';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(chatX, chatY, chatW, chatH);
+
+  // Authentic XP Scrollbar gliding down
+  const sbX = chatX + chatW - sbW - 2;
+  ctx.fillStyle = '#f3f1e6';
+  ctx.fillRect(sbX, chatY + 2, sbW, chatH - 4);
+  const thumbH = 190;
+  const thumbY = chatY + sbW + 8 + Math.min(1, slotT / (perSlot * 0.7)) * (chatH - sbW * 2 - thumbH - 16);
+  roundRectPath(ctx, sbX + 2, thumbY, sbW - 4, thumbH, 3);
+  ctx.fillStyle = '#b6d2fa';
+  ctx.fill();
+  ctx.strokeStyle = '#6f93c7';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  const innerX = chatX + 22;
+  const innerW = chatW - sbW - 44;
+  let curY = chatY + 18;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#6c7a8c';
+  ctx.font = `italic 400 18px ${FONT_UI}`;
+  ctx.fillText(m ? `*** Topic: "${m.title}" (${m.date})` : '*** No highlight logs in this archive yet.', innerX, curY);
+  curY += 34;
+  ctx.strokeStyle = '#e6ecf5';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(innerX, curY - 6);
+  ctx.lineTo(innerX + innerW, curY - 6);
+  ctx.stroke();
+
+  const lines = (m && Array.isArray(m.lines)) ? m.lines : [];
+  const hasPhoto = Boolean(m && m.photo && imgCache.get(m.photo));
+  const stopY = chatY + chatH - (hasPhoto ? 250 : 28);
+
+  lines.forEach((ln, li) => {
+    if (curY > stopY) return;
+    const appear = staticPoster ? 1 : easeOutCubic(Math.min(1, Math.max(0, (slotT - li * 0.14) / 0.18)));
+    if (appear <= 0.01) return;
+    const col = colors[ln.who] || '#003399';
+    ctx.save();
+    ctx.globalAlpha = appear;
+
+    const bodyFont = `400 25px ${FONT_UI}`;
+    const bodyBold = `700 25px ${FONT_UI}`;
+    let reactReserve = 6;
+    if (ln.react) {
+      ctx.font = `700 21px ${FONT_UI}`;
+      reactReserve = ctx.measureText(String(ln.react)).width + 30;
+    }
+    ctx.font = `700 26px ${FONT_UI}`;
+    const whoStr = `${String(ln.who || '').slice(0, 12)}:`;
+    const prefixW = Math.max(122, Math.min(200, Math.ceil(ctx.measureText(whoStr).width) + 22));
+    ctx.font = bodyFont;
+    const msgLines = wrapLines(ctx, ln.text || '', innerW - prefixW - reactReserve).slice(0, 3);
+    const rowH = Math.max(52, 14 + msgLines.length * 31);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = col;
+    ctx.font = `700 26px ${FONT_UI}`;
+    ctx.fillText(whoStr, innerX, curY + 2);
+    if (ln.time) {
+      ctx.fillStyle = '#7d8a99';
+      ctx.font = `400 14.5px ${FONT_UI}`;
+      ctx.fillText(`(${ln.time})`, innerX, curY + 32);
+    }
+    msgLines.forEach((ml, k) => drawColoredLine(ctx, state, ml, innerX + prefixW, curY + 2 + k * 31, '#101822', bodyFont, bodyBold));
+
+    if (ln.react) {
+      ctx.font = `700 21px ${FONT_UI}`;
+      const rw = ctx.measureText(String(ln.react)).width + 18;
+      const rx = innerX + innerW - rw;
+      roundRectPath(ctx, rx, curY + 2, rw, 32, 4);
+      ctx.fillStyle = '#ffffe1';
+      ctx.fill();
+      ctx.strokeStyle = '#d4b850';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#003399';
+      ctx.fillText(String(ln.react), rx + rw * 0.5, curY + 18);
+    }
+
+    ctx.strokeStyle = '#edf2f8';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(innerX, curY + rowH + 4);
+    ctx.lineTo(innerX + innerW, curY + rowH + 4);
+    ctx.stroke();
+    ctx.restore();
+    curY += rowH + 8;
+  });
+
+  // Attached Topical Photo inside bottom of chat pane
+  const im = m && m.photo ? imgCache.get(m.photo) : null;
+  const availH = (chatY + chatH - 14) - curY;
+  if (im && im.complete && im.naturalWidth > 0 && availH >= 140) {
+    const pRev = staticPoster ? 1 : easeOutCubic(Math.min(1, Math.max(0, (slotT - 0.35) / 0.25)));
+    if (pRev > 0.01) {
+      const boxH = Math.min(266, availH - 6);
+      const boxY = chatY + chatH - boxH - 14;
+      const imgBoxW = Math.min(330, Math.round(boxH * 1.25));
+      ctx.save();
+      ctx.globalAlpha = pRev;
+      ctx.fillStyle = '#f4f7fc';
+      ctx.fillRect(innerX, boxY, innerW, boxH);
+      ctx.strokeStyle = '#9bb6d9';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(innerX, boxY, innerW, boxH);
+
+      const px = innerX + 10;
+      const py = boxY + 10;
+      const pw = imgBoxW;
+      const ph = boxH - 20;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(px, py, pw, ph);
+      ctx.clip();
+      const ar = im.naturalWidth / im.naturalHeight;
+      let dw = pw;
+      let dh = ph;
+      let dx = px;
+      let dy = py;
+      if (ar > pw / ph) { dw = ph * ar; dx = px - (dw - pw) * 0.5; }
+      else { dh = pw / ar; dy = py - (dh - ph) * 0.5; }
+      ctx.drawImage(im, dx, dy, dw, dh);
+      ctx.restore();
+      ctx.strokeStyle = '#6f8fb0';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(px, py, pw, ph);
+
+      const tx = px + pw + 20;
+      const tw = innerW - pw - 42;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = '#003399';
+      ctx.font = `700 18px ${FONT_UI}`;
+      ctx.fillText('AIM Direct Image', tx, py + 8);
+      ctx.fillStyle = '#18283e';
+      ctx.font = `700 20px ${FONT_UI}`;
+      ctx.fillText(String(m.photoLabel || `photo_${year}.jpg`).slice(0, 30), tx, py + 38);
+      ctx.fillStyle = '#4c5664';
+      ctx.font = `400 18px ${FONT_UI}`;
+      wrapLines(ctx, `Attached from ${year} camera roll · ${m.date}`, tw).slice(0, 3).forEach((cl, k) => ctx.fillText(cl, tx, py + 74 + k * 24));
+      ctx.restore();
+    }
+  }
+
+  // AIM Formatting Bar + Compose Box
+  const fmtY = chatY + chatH + 10;
+  const fmtH = 42;
+  ctx.fillStyle = '#ece9d8';
+  ctx.fillRect(chatX, fmtY, chatW, fmtH);
+  ctx.strokeStyle = '#c4c0b0';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(chatX, fmtY, chatW, fmtH);
+
+  let fx = chatX + 12;
+  ['A', 'A', 'B', 'I', 'U', 'Link', '😊'].forEach((ft, ti) => {
+    const bw = ft.length > 1 ? 54 : 36;
+    roundRectPath(ctx, fx, fmtY + 5, bw, 32, 3);
+    ctx.fillStyle = '#f8f7f2';
+    ctx.fill();
+    ctx.strokeStyle = '#a6a291';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = ti === 0 ? '#003399' : ti === 1 ? '#c84900' : '#111111';
+    ctx.font = `${ft === 'I' ? 'italic ' : ''}${ft === 'B' || ti < 2 ? '700' : '400'} 17px ${FONT_UI}`;
+    ctx.fillText(ft, fx + bw * 0.5, fmtY + 21);
+    fx += bw + 8;
+  });
+
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#4c5664';
+  ctx.font = `italic 400 17px ${FONT_UI}`;
+  const lastWho = (lines[Math.min(Math.max(0, lines.length - 1), Math.floor(slotT / 0.35))]?.who) || (members[0]?.label || 'Buddy');
+  ctx.fillText(`${lastWho} is typing a message...`, chatX + chatW - 14, fmtY + 21);
+
+  const compY = fmtY + fmtH + 10;
+  const compH = 114;
+  const sendW = 132;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(chatX, compY, chatW - sendW - 12, compH);
+  ctx.strokeStyle = '#7f9db9';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(chatX, compY, chatW - sendW - 12, compH);
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#5c6b7c';
+  ctx.font = `400 20px ${FONT_UI}`;
+  const caret = (!staticPoster && Math.floor(localT * 3) % 2 === 0) ? '|' : '';
+  ctx.fillText(`Type message to ${chatTitle}...${caret}`, chatX + 16, compY + 16);
+
+  const sBtnX = chatX + chatW - sendW;
+  roundRectPath(ctx, sBtnX, compY, sendW, compH, 4);
+  const sbG = ctx.createLinearGradient(0, compY, 0, compY + compH);
+  sbG.addColorStop(0, '#ffffff');
+  sbG.addColorStop(0.55, '#ece9d8');
+  sbG.addColorStop(1, '#d4d0c0');
+  ctx.fillStyle = sbG;
+  ctx.fill();
+  ctx.strokeStyle = '#003c74';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#003399';
+  ctx.font = `700 24px ${FONT_UI}`;
+  ctx.fillText('Send', sBtnX + sendW * 0.5, compY + compH * 0.5);
+
+  // Bottom slot progress bar
+  const pBarY = 1624;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#4c5664';
+  ctx.font = `700 18px ${FONT_UI}`;
+  drawColoredLine(
+    ctx,
+    state,
+    m ? `${String(m.title).toUpperCase().slice(0, 42)}  ·  LOG ${idx + 1} OF ${peakMoments.length}` : 'HIGHLIGHTS',
+    padX,
+    pBarY,
+    '#4c5664',
+    `700 18px ${FONT_UI}`,
+    `700 18px ${FONT_UI}`
+  );
+  drawAeroGelBar(ctx, padX, pBarY + 28, cardW, 18, staticPoster ? 1 : clamp01(slotT / perSlot), ['#68b4ff', '#1c72e8', '#0048b8'], false);
+}
+
+// =========================================================================
+// ACT 03: CORE PRINCIPLES — XP TASK PANELS FLIPPING RECEIPTS (0:48 -> 1:00)
+// =========================================================================
+
+function drawAct3(ctx, state, localT, opts = {}) {
+  const staticPoster = Boolean(opts.staticPoster);
+  const { principles, colors, chatTitle, year } = state;
+  const totalSec = FILM_DURATION - ACT2_END;
+  const totalReceipts = principles.reduce((acc, p) => acc + (p.citations ? p.citations.length : 0), 0);
+
+  drawWindowFrame(
+    ctx,
+    state,
+    `${chatTitle} ${year} — Core Principles`,
+    `${chatTitle} ${year}  \\  Core Principles`,
+    '03 · PRINCIPLES',
+    staticPoster ? 1 : (ACT2_END + localT) / FILM_DURATION
+  );
+
+  const padX = CX;
+  const cardW = CW_IN;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#003399';
+  ctx.font = `700 44px ${FONT_UI}`;
+  ctx.fillText('Core Principles', padX, 192);
+  ctx.fillStyle = '#4c5664';
+  ctx.font = `400 20px ${FONT_UI}`;
+  ctx.fillText(`${principles.length} rules we lived by in ${year}  ·  flipping through ${totalReceipts} real chat receipts`, padX, 244);
+
+  const startY = 282;
+  const availH = WIN_Y + WIN_H - 58 - startY;
+  const gap = 12;
+  const rowH = principles.length ? Math.min(286, Math.floor((availH - gap * (principles.length - 1)) / principles.length)) : 200;
 
   if (!principles.length) {
-    drawRoundRect(ctx, body.x, listY, body.w, 160, 5);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.strokeStyle = '#9db4d2';
-    ctx.stroke();
-    ctx.fillStyle = '#4e5d75';
-    ctx.font = '700 14px Tahoma, sans-serif';
-    ctx.fillText('Metadata-only archive — add principles in data/wrapped-data.json', body.x + 16, listY + 24);
+    drawXpTaskPanel(ctx, padX, startY, cardW, 180, '01   Core Principles', '0 / 0');
+    ctx.fillStyle = '#4c5664';
+    ctx.font = `400 20px ${FONT_UI}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('Metadata-only archive — add principles in data/wrapped-data.json', padX + 20, startY + 76);
     return;
   }
 
-  const gap = 12;
-  const cardH = Math.floor((listH - gap * (principles.length - 1)) / principles.length);
-
-  principles.forEach((p, idx) => {
-    const cy = listY + idx * (cardH + gap);
-    drawRoundRect(ctx, body.x, cy, body.w, cardH, 5);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.strokeStyle = '#9db4d2';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-
-    // Soft top tint header bar
-    const hBarH = 34;
-    ctx.fillStyle = '#eef4fc';
-    ctx.fillRect(body.x + 1, cy + 1, body.w - 2, hBarH);
-    ctx.strokeStyle = '#d3e0f2';
-    ctx.beginPath();
-    ctx.moveTo(body.x + 1, cy + hBarH);
-    ctx.lineTo(body.x + body.w - 1, cy + hBarH);
-    ctx.stroke();
-
-    ctx.fillStyle = '#c84900';
-    ctx.font = '800 16px Tahoma, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(p.num || `0${idx + 1}`), body.x + 12, cy + hBarH / 2 + 1);
-
-    ctx.fillStyle = '#0a246a';
-    ctx.font = '800 17.5px "Trebuchet MS", Tahoma, sans-serif';
-    ctx.fillText(String(p.rule || '').slice(0, 42), body.x + 44, cy + hBarH / 2 + 1);
-
+  principles.forEach((p, i) => {
+    const reveal = staticPoster ? 1 : easeOutCubic(Math.min(1, Math.max(0, (localT - i * 0.12) / 0.30)));
+    if (reveal <= 0.01) return;
+    const y = startY + i * (rowH + gap) + (1 - reveal) * 12;
     const cites = p.citations || [];
-    const ci = cites.length ? receiptStep % cites.length : 0;
+    const slotDur = (totalSec - 0.8) / Math.max(1, cites.length);
+    const shiftedT = Math.max(0, localT - i * 0.14);
+    const ci = staticPoster ? 0 : Math.min(Math.max(0, cites.length - 1), Math.floor(shiftedT / slotDur));
     const c = cites[ci];
+    const flipAnim = (staticPoster || ci === 0) ? 1 : easeOutCubic(Math.min(1, (shiftedT - ci * slotDur) / 0.22));
 
-    // Right 1/4 counter + dots
-    ctx.fillStyle = '#3b5785';
-    ctx.font = '700 12px Tahoma, sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText(cites.length ? `${ci + 1} / ${cites.length}` : '0 / 0', body.x + body.w - 12, cy + hBarH / 2 + 1);
+    ctx.save();
+    ctx.globalAlpha = reveal;
+    const { bodyY } = drawXpTaskPanel(ctx, padX, y, cardW, rowH, `${p.num || `0${i + 1}`}   ${p.rule || ''}`, cites.length ? `${ci + 1} / ${cites.length}` : '0 / 0');
 
-    // Detail sentence
-    ctx.font = '400 13.5px Tahoma, sans-serif';
-    const dLines = wrapLines(ctx, p.detail || '', body.w - 26, 2);
-    dLines.forEach((dl, di) => {
-      drawTextWithRedactions(ctx, dl, body.x + 12, cy + hBarH + 8 + di * 17, '#394860', '400 13.5px Tahoma, sans-serif');
-    });
+    const tx = padX + 20;
+    const tw = cardW - 40;
+    const detFont = `400 20px ${FONT_UI}`;
+    const detBold = `700 20px ${FONT_UI}`;
+    ctx.font = detFont;
+    const dLines = wrapLines(ctx, p.detail || '', tw).slice(0, 2);
+    dLines.forEach((ln, k) => drawColoredLine(ctx, state, ln, tx, bodyY + 11 + k * 26, '#243448', detFont, detBold));
 
-    // Receipt box (classic XP cream/yellow highlight box!)
     if (c) {
-      const boxY = cy + hBarH + (dLines.length > 1 ? 47 : 32);
-      const boxH = Math.max(66, cy + cardH - boxY - 10);
-      drawRoundRect(ctx, body.x + 10, boxY, body.w - 20, boxH, 4);
-      ctx.fillStyle = ci % 2 === 1 ? '#f4f8ff' : '#ffffe1';
-      ctx.fill();
-      ctx.strokeStyle = ci % 2 === 1 ? '#b7cbe8' : '#d6c474';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
+      const boxTop = bodyY + 15 + dLines.length * 26 + 6;
+      const boxH = Math.max(82, (y + rowH - 12) - boxTop);
+      const isYellow = ci % 2 === 0;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(tx - 2, boxTop - 2, tw + 4, boxH + 4);
+      ctx.clip();
+      ctx.globalAlpha = reveal * (0.28 + 0.72 * flipAnim);
+      const cy = boxTop + (1 - flipAnim) * 20;
+      ctx.fillStyle = isYellow ? '#ffffe1' : '#f4f8ff';
+      ctx.fillRect(tx, cy, tw, boxH);
+      ctx.strokeStyle = isYellow ? '#c4b054' : '#9bb6de';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(tx, cy, tw, boxH);
 
-      const whoCol = colors[c.who] || '#004eb8';
-      ctx.fillStyle = whoCol;
-      ctx.font = '800 12.5px Tahoma, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(`[${c.date || year}]  ${c.who}:`, body.x + 20, boxY + 10);
+      ctx.fillStyle = colors[c.who] || '#003399';
+      ctx.font = `700 17.5px ${FONT_UI}`;
+      ctx.fillText(`[${c.date || year}]  ${c.who}:`, tx + 14, cy + 10);
 
-      if (c.badge) {
-        ctx.fillStyle = '#7a5c00';
-        ctx.font = '700 12px Tahoma, sans-serif';
-        ctx.textAlign = 'right';
-        ctx.fillText(String(c.badge), body.x + body.w - 20, boxY + 10);
-      }
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#003399';
+      ctx.font = `700 16.5px ${FONT_UI}`;
+      ctx.fillText(String(c.badge || ''), tx + tw - 14, cy + 11);
 
+      const qFont = `700 22px ${FONT_UI}`;
+      ctx.font = qFont;
       const cleanQ = String(c.quote || '').trim().replace(/^["“]+|["”]+$/g, '');
-      ctx.font = '700 14.5px "Trebuchet MS", Tahoma, sans-serif';
-      const qLines = wrapLines(ctx, `“${cleanQ}”`, body.w - 42, 2);
-      qLines.forEach((ql, qi) => {
-        drawTextWithRedactions(ctx, ql, body.x + 20, boxY + 32 + qi * 19, '#101d32', '700 14.5px "Trebuchet MS", Tahoma, sans-serif');
+      wrapLines(ctx, `“${cleanQ}”`, tw - 82).slice(0, 3).forEach((ln, k) => {
+        drawColoredLine(ctx, state, ln, tx + 14, cy + 37 + k * 26, '#121c2a', qFont, qFont);
       });
+
+      const dotGap = 13;
+      const dotsStartX = tx + tw - 16 - (cites.length - 1) * dotGap;
+      const dotY = cy + boxH - 13;
+      for (let d = 0; d < cites.length; d++) {
+        ctx.fillStyle = d === ci ? '#0054e3' : '#b8c8df';
+        ctx.beginPath();
+        ctx.arc(dotsStartX + d * dotGap, dotY, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
+    ctx.restore();
   });
 }
 
 // =========================================================================
-// UNIFIED MOVIE + 3 GRAPHICS DISPATCHER
+// UNIFIED MOVIE + 3 GRAPHICS MOUNT
 // =========================================================================
 
-function drawMovieAt(ctx, t, state) {
-  const act = ACTS.find(a => t >= a.start && t < a.end) || ACTS[ACTS.length - 1];
-  const localT = clamp01((t - act.start) / Math.max(0.001, act.end - act.start));
-
-  if (act.id === 'map') {
-    drawPart1MapFrame(ctx, state, localT, { staticPoster: false });
-  } else if (act.id === 'aim') {
-    drawPart2AimFrame(ctx, state, localT, { staticPoster: false });
+function drawMovieAt(ctx, state, t, dt, snapSprings = false) {
+  if (t < ACT1_END) {
+    drawAct1(ctx, state, t, dt, { staticPoster: false, snapSprings });
+  } else if (t < ACT2_END) {
+    drawAct2(ctx, state, t - ACT1_END, { staticPoster: false });
   } else {
-    drawPart3PrinciplesFrame(ctx, state, localT, { staticPoster: false });
+    drawAct3(ctx, state, t - ACT2_END, { staticPoster: false });
   }
-
-  // Subtle green progress hairline at very bottom
-  ctx.fillStyle = 'rgba(0,0,0,0.22)';
-  ctx.fillRect(0, FILM_H - 4, FILM_W, 4);
-  ctx.fillStyle = '#40d85e';
-  ctx.fillRect(0, FILM_H - 4, FILM_W * clamp01(t / FILM_DURATION), 4);
 }
 
-function renderHiDpiCard(canvas, drawFn) {
-  canvas.width = CARD_W;
-  canvas.height = CARD_H;
-  const ctx = canvas.getContext('2d');
-  ctx.save();
-  ctx.scale(CARD_W / FILM_W, CARD_H / FILM_H);
-  drawFn(ctx);
-  ctx.restore();
-}
-
-function buildShareState({ data, landGeo, members, colors, chatTitle, year }) {
-  const daily = data.daily || [];
-  let firstActive = daily.findIndex(d => Number(d.total || 0) > 0);
-  let lastActive = daily.length - 1;
-  for (let i = daily.length - 1; i >= 0; i--) {
-    if (Number(daily[i].total || 0) > 0) { lastActive = i; break; }
-  }
-  if (firstActive < 0) firstActive = 0;
-  if (lastActive <= firstActive) lastActive = Math.max(firstActive, daily.length - 1);
-
-  // Deduplicated mapped city spots with representative photo & firstDate
-  const byCity = new Map();
-  for (const ph of data.photos || []) {
-    if (!Number.isFinite(Number(ph.lat)) || !Number.isFinite(Number(ph.lon))) continue;
-    const nm = String(ph.city || '').trim();
-    if (!nm || nm === 'Unmapped') continue;
-    const prev = byCity.get(nm);
-    if (!prev) {
-      byCity.set(nm, {
-        name: nm,
-        lat: Number(ph.lat),
-        lon: Number(ph.lon),
-        firstDate: ph.date || `${year}-01-01`,
-        photo: ph.src || '',
-        count: 1,
-      });
-    } else {
-      prev.count++;
-      if ((ph.date || '') < prev.firstDate) prev.firstDate = ph.date;
-      if (!prev.photo && ph.src) prev.photo = ph.src;
-    }
-  }
-  const citySpots = [...byCity.values()].sort((a, b) => a.firstDate.localeCompare(b.firstDate));
-
-  // Overview camera framing all cities cleanly
-  let overviewCam = { lon: -40, lat: 30, zoom: 1.35 };
-  if (citySpots.length) {
-    const lons = citySpots.map(c => c.lon);
-    const lats = citySpots.map(c => c.lat);
-    const minLon = Math.min(...lons);
-    const maxLon = Math.max(...lons);
-    const minLat = Math.min(...lats);
-    const maxLat = Math.max(...lats);
-    const spanLon = Math.max(24, (maxLon - minLon) * 1.45);
-    const spanLat = Math.max(18, (maxLat - minLat) * 1.65);
-    const zLon = 360 / spanLon;
-    const zLat = 160 / spanLat;
-    overviewCam = {
-      lon: (minLon + maxLon) / 2,
-      lat: (minLat + maxLat) / 2,
-      zoom: Math.max(1.05, Math.min(4.8, Math.min(zLon, zLat))),
-    };
-  }
-
-  // Pick up to 5 featured monthly landmarks that have real activity & quotes
-  const dateToIdx = new Map(daily.map((d, i) => [d.date, i]));
-  const featuredLandmarks = (data.landmarks || [])
-    .filter(lm => Number(lm.msgCount || 0) > 0 && (lm.quote || lm.photo))
-    .map(lm => {
-      const midDate = lm.photoDate || lm.quoteDate || lm.date || `${lm.month}-15`;
-      const idx = dateToIdx.get(midDate) ?? Math.min(daily.length - 1, Math.max(0, (Number((lm.month || '2026-01').slice(5, 7)) - 1) * 30 + 14));
-      const spot = citySpots.find(s => s.name === lm.city || s.name === lm.photoCity);
-      return { ...lm, dayIdx: idx, lat: spot?.lat ?? null, lon: spot?.lon ?? null };
-    });
-
-  // Pick diverse photos for the filmstrip (up to 18)
-  const filmstripPhotos = [];
-  const seenSrc = new Set();
-  const allP = data.photos || [];
-  const step = Math.max(1, Math.floor(allP.length / 18));
-  for (let i = 0; i < allP.length && filmstripPhotos.length < 18; i += step) {
-    if (allP[i].src && !seenSrc.has(allP[i].src)) {
-      seenSrc.add(allP[i].src);
-      filmstripPhotos.push(allP[i]);
-    }
-  }
-
-  // Collect all unique photo srcs we need to preload
-  const neededSrcs = new Set();
-  filmstripPhotos.forEach(p => { if (p.src) neededSrcs.add(p.src); });
-  citySpots.forEach(c => { if (c.photo) neededSrcs.add(c.photo); });
-  featuredLandmarks.forEach(l => { if (l.photo) neededSrcs.add(l.photo); });
-  (data.peakMoments || []).forEach(pk => { if (pk.photo) neededSrcs.add(pk.photo); });
-
-  return {
-    data,
-    landGeo,
-    members,
-    colors,
-    chatTitle,
-    year,
-    activeDaySpan: { start: firstActive, end: lastActive },
-    citySpots,
-    overviewCam,
-    featuredLandmarks,
-    filmstripPhotos,
-    neededSrcs: [...neededSrcs],
-    imgBySrc: new Map(),
-    blissImg: null,
-    aimIconImg: null,
-    xpFlagImg: null,
-  };
-}
-
-// =========================================================================
-// PUBLIC INITIALIZER FOR VIEW 06: SHARE
-// =========================================================================
+let shareController = null;
 
 export function initShareView({ data, landGeo, members, colors, chatTitle, year, openViewer }) {
   const rootEl = document.getElementById('view-share');
-  if (!rootEl || rootEl.dataset.initialized === '1') return;
-  rootEl.dataset.initialized = '1';
+  if (!rootEl) return;
+  if (shareController) {
+    shareController.onActivate();
+    return;
+  }
+  shareController = mountShareStudio({ rootEl, data, landGeo, members, colors, chatTitle, year, openViewer });
+}
+
+export function mountShareStudio({ rootEl, data, landGeo, members, colors, chatTitle, year, openViewer }) {
+  if (!rootEl) return;
+
+  const state = buildShareState({ data, landGeo, members, colors, chatTitle, year });
+  const slug = slugify(`${chatTitle}-${year}`);
 
   const filmCanvas = document.getElementById('share-film-canvas');
-  const filmOverlay = document.getElementById('share-film-overlay');
   const filmVideo = document.getElementById('share-film-video');
+  const filmOverlay = document.getElementById('share-film-overlay');
   const filmPlayBtn = document.getElementById('share-film-play');
   const filmReplayBtn = document.getElementById('share-film-replay');
   const filmScrub = document.getElementById('share-film-scrub');
   const filmTimeEl = document.getElementById('share-film-time');
   const filmChapEl = document.getElementById('share-film-chapter');
+  const filmStatusEl = document.getElementById('share-film-status');
   const filmExportBtn = document.getElementById('share-film-export');
   const filmDownloadLink = document.getElementById('share-film-download');
   const filmModeToggle = document.getElementById('share-film-mode');
-  const filmStatusEl = document.getElementById('share-film-status');
-  const actBtns = [...document.querySelectorAll('#share-chapters [data-chap]')];
+  const actBtns = [...rootEl.querySelectorAll('#share-chapters [data-chap]')];
 
   const cardCanvases = [
     document.getElementById('share-card-1'),
@@ -1422,43 +2186,44 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
     document.getElementById('share-card-3'),
   ];
   const cardMeta = [
-    { key: 'map-stats', title: '01 · Map & Stats', draw: (ctx) => drawPart1MapFrame(ctx, state, 1.0, { staticPoster: true }) },
-    { key: 'aim-highlight', title: '02 · 2004 AIM Log', draw: (ctx) => drawPart2AimFrame(ctx, state, 0.0, { staticPoster: true }) },
-    { key: 'core-principles', title: '03 · Core Principles', draw: (ctx) => drawPart3PrinciplesFrame(ctx, state, 0.0, { staticPoster: true }) },
+    { key: 'map-stats', title: '01 · Map & Stats', draw: (ctx) => drawAct1(ctx, state, ACT1_END, 1 / 30, { staticPoster: true, snapSprings: true }) },
+    { key: 'aim-log', title: '02 · 2004 AIM Log', draw: (ctx) => drawAct2(ctx, state, 0, { staticPoster: true }) },
+    { key: 'core-principles', title: '03 · Core Principles', draw: (ctx) => drawAct3(ctx, state, 0, { staticPoster: true }) },
   ];
 
-  const state = buildShareState({ data, landGeo, members, colors, chatTitle, year });
-  const slug = slugify(`${chatTitle}-${year}`);
+  if (filmCanvas) {
+    filmCanvas.width = CW;
+    filmCanvas.height = CH;
+  }
+  const fctx = filmCanvas ? filmCanvas.getContext('2d') : null;
 
+  const prefersReduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   let playing = false;
   let recording = false;
-  let currentTime = 16.5; // dynamic late-year resting poster frame with populated map, filmstrip & chart
-  let lastFrameMs = 0;
-  let rafId = 0;
   let useLocalMp4 = false;
   let localFilmUrl = '';
-
-  const fctx = filmCanvas ? filmCanvas.getContext('2d') : null;
-  if (filmCanvas) {
-    filmCanvas.width = FILM_W;
-    filmCanvas.height = FILM_H;
-  }
+  let currentTime = 0.6;
+  let rafId = 0;
+  let lastFrameMs = 0;
 
   function renderAllCards() {
     cardCanvases.forEach((cv, i) => {
-      if (!cv) return;
-      renderHiDpiCard(cv, cardMeta[i].draw);
+      if (!cv || !cardMeta[i]) return;
+      cv.width = CW;
+      cv.height = CH;
+      const cctx = cv.getContext('2d');
+      cardMeta[i].draw(cctx);
     });
   }
 
-  function renderCurrentMovieFrame() {
+  function renderCurrentMovieFrame(dt = 1 / 60, snapSprings = false) {
     if (!fctx) return;
-    drawMovieAt(fctx, currentTime, state);
+    drawMovieAt(fctx, state, currentTime, dt, snapSprings);
     if (filmScrub) filmScrub.value = String(Math.round((currentTime / FILM_DURATION) * 1000));
     if (filmTimeEl) filmTimeEl.textContent = `${fmtClock(currentTime)} / ${fmtClock(FILM_DURATION)}`;
-    const act = ACTS.find(a => currentTime >= a.start && currentTime < a.end) || ACTS[ACTS.length - 1];
+    const act = ACTS.find((a) => currentTime >= a.start && currentTime < a.end) || ACTS[ACTS.length - 1];
     if (filmChapEl) filmChapEl.textContent = act.label;
-    actBtns.forEach(b => b.classList.toggle('on', b.dataset.chap === act.id));
+    actBtns.forEach((b) => b.classList.toggle('on', b.dataset.chap === act.id));
   }
 
   function syncPlayBtn() {
@@ -1468,18 +2233,20 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
 
   function stepMovie(now) {
     if (!playing) return;
+    if (!rootEl.classList.contains('active')) {
+      pauseMovie();
+      return;
+    }
     if (!lastFrameMs) lastFrameMs = now;
-    const dt = Math.min(0.08, (now - lastFrameMs) / 1000);
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameMs) / 1000));
     lastFrameMs = now;
     currentTime += dt;
     if (currentTime >= FILM_DURATION) {
-      currentTime = FILM_DURATION;
-      renderCurrentMovieFrame();
-      playing = false;
-      syncPlayBtn();
-      return;
+      currentTime = 0;
+      renderCurrentMovieFrame(dt, true);
+    } else {
+      renderCurrentMovieFrame(dt, false);
     }
-    renderCurrentMovieFrame();
     rafId = requestAnimationFrame(stepMovie);
   }
 
@@ -1489,7 +2256,10 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
       filmVideo.play().catch(() => {});
       return;
     }
-    if (fromStart || currentTime >= FILM_DURATION - 0.05) currentTime = 0;
+    if (fromStart || currentTime >= FILM_DURATION - 0.05) {
+      currentTime = 0;
+      renderCurrentMovieFrame(1 / 60, true);
+    }
     if (playing) return;
     playing = true;
     lastFrameMs = 0;
@@ -1531,7 +2301,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
       filmModeToggle.textContent = useLocalMp4 ? 'Live 9:16 Reel' : 'Rendered MP4';
     }
     syncPlayBtn();
-    if (!useLocalMp4) renderCurrentMovieFrame();
+    if (!useLocalMp4) renderCurrentMovieFrame(1 / 60, true);
   }
 
   async function exportCanvasMovie() {
@@ -1552,11 +2322,11 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
       'video/webm;codecs=vp8',
       'video/webm',
     ];
-    const mime = mimeCandidates.find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+    const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
     const ext = mime.includes('mp4') ? 'mp4' : 'webm';
     const stream = filmCanvas.captureStream(30);
     const chunks = [];
-    const rec = mime ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5_000_000 }) : new MediaRecorder(stream);
+    const rec = mime ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_500_000 }) : new MediaRecorder(stream);
     rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
 
     const donePromise = new Promise((resolve) => {
@@ -1575,7 +2345,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
     });
 
     currentTime = 0;
-    renderCurrentMovieFrame();
+    renderCurrentMovieFrame(1 / 30, true);
     rec.start(250);
     playing = true;
     lastFrameMs = 0;
@@ -1584,14 +2354,14 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
     const recTick = (now) => {
       if (!recording) return;
       if (!lastFrameMs) lastFrameMs = now;
-      const dt = Math.min(0.06, (now - lastFrameMs) / 1000);
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameMs) / 1000));
       lastFrameMs = now;
       currentTime += dt;
-      renderCurrentMovieFrame();
+      renderCurrentMovieFrame(dt, false);
       if (filmStatusEl) filmStatusEl.textContent = `Recording 9:16 movie (${fmtClock(currentTime)} / ${fmtClock(FILM_DURATION)})...`;
       if (currentTime >= FILM_DURATION) {
         currentTime = FILM_DURATION;
-        renderCurrentMovieFrame();
+        renderCurrentMovieFrame(dt, false);
         playing = false;
         syncPlayBtn();
         rec.stop();
@@ -1609,31 +2379,42 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
     if (filmStatusEl) filmStatusEl.textContent = `Saved ${slug}-9x16-wrapped.${ext} locally.`;
   }
 
-  const isPosterRest = () => !playing && Math.abs(currentTime - 16.5) < 0.05;
-  if (filmPlayBtn) filmPlayBtn.addEventListener('click', () => (playing ? pauseMovie() : startMovie(isPosterRest())));
-  if (filmOverlay) filmOverlay.addEventListener('click', () => startMovie(isPosterRest()));
-  if (filmCanvas) filmCanvas.addEventListener('click', () => (playing ? pauseMovie() : startMovie(isPosterRest())));
+  if (filmPlayBtn) filmPlayBtn.addEventListener('click', () => (playing ? pauseMovie() : startMovie(false)));
+  if (filmOverlay) filmOverlay.addEventListener('click', () => startMovie(false));
+  if (filmCanvas) filmCanvas.addEventListener('click', () => (playing ? pauseMovie() : startMovie(false)));
   if (filmReplayBtn) filmReplayBtn.addEventListener('click', () => startMovie(true));
+
   if (filmScrub) {
     filmScrub.addEventListener('input', () => {
       if (recording) return;
       pauseMovie();
       currentTime = (Number(filmScrub.value) / 1000) * FILM_DURATION;
-      renderCurrentMovieFrame();
+      renderCurrentMovieFrame(1 / 30, true);
     });
   }
   if (filmExportBtn) filmExportBtn.addEventListener('click', () => { void exportCanvasMovie(); });
   if (filmModeToggle) filmModeToggle.addEventListener('click', () => applyFilmMode(!useLocalMp4));
 
-  actBtns.forEach(btn => {
+  actBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       if (recording || useLocalMp4) return;
-      const target = ACTS.find(a => a.id === btn.dataset.chap);
+      const target = ACTS.find((a) => a.id === btn.dataset.chap);
       if (!target) return;
-      currentTime = target.start + (target.id === 'map' ? 10 : 1.5);
-      renderCurrentMovieFrame();
+      currentTime = target.start + 0.05;
+      renderCurrentMovieFrame(1 / 30, true);
+      if (!prefersReduced) startMovie(false);
     });
   });
+
+  // Auto-play smoothly whenever #view-share becomes active, pause when leaving tab
+  const obs = new MutationObserver(() => {
+    if (rootEl.classList.contains('active')) {
+      if (!useLocalMp4 && !prefersReduced && !playing && !recording) startMovie(false);
+    } else if (playing && !recording) {
+      pauseMovie();
+    }
+  });
+  obs.observe(rootEl, { attributes: true, attributeFilter: ['class'] });
 
   // Download 1080x1920 PNG, Copy PNG, & Lightbox expand for all 3 graphics
   rootEl.querySelectorAll('.share-card').forEach((cardEl, idx) => {
@@ -1657,7 +2438,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
     if (cpBtn) {
       cpBtn.addEventListener('click', async () => {
         try {
-          const blob = await new Promise(res => cv.toBlob(res, 'image/png'));
+          const blob = await new Promise((res) => cv.toBlob(res, 'image/png'));
           if (blob && navigator.clipboard && window.ClipboardItem) {
             await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
             const prev = cpBtn.textContent;
@@ -1689,24 +2470,35 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
     }
   });
 
-  // Render immediately, then crisp up once Bliss, XP icons, and photos load
+  // Initial immediate draw, then crisp full redraw + cached Bliss desktop once assets finish loading
+  state.desktopCache = buildDesktopBackdropCache(null, chatTitle, year, null, null);
   renderAllCards();
-  renderCurrentMovieFrame();
+  renderCurrentMovieFrame(1 / 30, true);
 
   Promise.all([
-    loadImgAsync('assets/xp-bliss.jpg'),
-    loadImgAsync('assets/aim-runner.svg'),
-    loadImgAsync('assets/xp-flag.svg'),
-    ...state.neededSrcs.map(src => loadImgAsync(src).then(img => [src, img])),
-  ]).then(([bliss, aimIcon, xpFlag, ...photoPairs]) => {
+    loadImage('assets/xp-bliss.jpg'),
+    loadImage('assets/xp-min.svg'),
+    loadImage('assets/xp-max.svg'),
+    loadImage('assets/xp-close.svg'),
+    loadImage('assets/aim-runner.svg'),
+    loadImage('assets/xp-flag.svg'),
+    ...state.preloadSrcs.map((src) => loadImage(src).then((img) => [src, img])),
+  ]).then(([bliss, xpMin, xpMax, xpCls, aimRun, xpFlag, ...photoPairs]) => {
     state.blissImg = bliss;
-    state.aimIconImg = aimIcon;
+    state.xpMinImg = xpMin;
+    state.xpMaxImg = xpMax;
+    state.xpClsImg = xpCls;
+    state.aimRunImg = aimRun;
     state.xpFlagImg = xpFlag;
     for (const [src, img] of photoPairs) {
-      if (img) state.imgBySrc.set(src, img);
+      if (img) state.imgCache.set(src, img);
     }
+    state.desktopCache = buildDesktopBackdropCache(bliss, chatTitle, year, aimRun, xpFlag);
     renderAllCards();
-    renderCurrentMovieFrame();
+    renderCurrentMovieFrame(1 / 30, true);
+    if (rootEl.classList.contains('active') && !useLocalMp4 && !prefersReduced && !playing) {
+      startMovie(false);
+    }
   });
 
   const metaFilm = data.meta && data.meta.filmUrl ? String(data.meta.filmUrl) : '';
@@ -1715,8 +2507,8 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
     applyFilmMode(true);
   } else if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
     fetch('/api/share-assets', { cache: 'no-store' })
-      .then(r => (r.ok ? r.json() : null))
-      .then(info => {
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => {
         if (info && info.hasFilm && info.filmUrl) {
           localFilmUrl = info.filmUrl;
           applyFilmMode(true);
@@ -1724,4 +2516,10 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
       })
       .catch(() => {});
   }
+
+  return {
+    onActivate() {
+      if (!useLocalMp4 && !prefersReduced && !playing && !recording) startMovie(false);
+    },
+  };
 }
