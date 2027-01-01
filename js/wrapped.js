@@ -1257,12 +1257,13 @@ async function boot() {
     tourBtn.textContent = 'Play Tour';
     tourBtn.classList.remove('on');
   }
+  const firstActiveDayIdx = Math.max(0, daily.findIndex(d => Number(d.total || 0) > 0));
   tourBtn.addEventListener('click', () => {
     if (tourPlaying) { stopTour(); return; }
     tourPlaying = true;
     tourBtn.textContent = 'Pause Tour';
     tourBtn.classList.add('on');
-    if (currentDay >= daily.length - 2) currentDay = 0;
+    if (currentDay >= daily.length - 2) currentDay = firstActiveDayIdx;
     fitMapToSelectedTime();
     tourTimer = setInterval(() => {
       if (currentDay >= daily.length - 1) { stopTour(); return; }
@@ -3206,5 +3207,5 @@ async function boot() {
 }
 
 boot().catch(err => {
-  console.error('Group Chat Wrapped init failed:', err);
+  console.error('chatwrap init failed:', err);
 });

@@ -124,11 +124,17 @@ function snapshotRootChat(forceActivate = false) {
     const src = path.join(SCRATCH_DIR, extra);
     const dst = path.join(slotDir, extra);
     if (fs.existsSync(src)) fs.copyFileSync(src, dst);
+    else if (fs.existsSync(dst)) {
+      try { fs.unlinkSync(dst); } catch {}
+    }
   }
 
-  // Hard-link extracted photos into the slot so wrapping another chat never breaks prior photos
+  // Hard-link extracted photos into the slot (clearing stale files if this slot is re-wrapped)
   const rootMediaDir = path.join(ROOT, 'media', 'extracted');
   const slotMediaDir = path.join(slotDir, 'media', 'extracted');
+  if (fs.existsSync(slotMediaDir)) {
+    try { fs.rmSync(slotMediaDir, { recursive: true, force: true }); } catch {}
+  }
   if (fs.existsSync(rootMediaDir)) {
     fs.mkdirSync(slotMediaDir, { recursive: true });
     for (const fname of fs.readdirSync(rootMediaDir)) {
@@ -704,6 +710,10 @@ const server = http.createServer((req, res) => {
   }
 
   const rel = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
+  if ((rel === '/index.html') && activePickerProc && !activePickerProc.killed) {
+    try { activePickerProc.kill('SIGTERM'); } catch {}
+    activePickerProc = null;
+  }
   const full = path.resolve(ROOT, '.' + rel);
 
   // Strict root containment check

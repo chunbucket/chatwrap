@@ -290,7 +290,7 @@
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const isPreviewDemo = new URLSearchParams(location.search).get('preview') === '1';
 
-    const STEP_QUIPS = {
+    const GROUP_STEP_QUIPS = {
       1: [
         'Dialing into your local Messages archive...',
         'Counting who actually carried the chat this year...',
@@ -319,6 +319,41 @@
         'Polishing the Bliss wallpaper & taskbar clock...',
       ],
     };
+
+    const DM_STEP_QUIPS = {
+      1: [
+        'Dialing into your local Messages archive...',
+        'Counting who texted more this year...',
+        'Dusting off the 365-day activity waveform...',
+      ],
+      2: [
+        'Printing MapQuest directions to the places you two went...',
+        'Developing the camera roll & stripping photo EXIF...',
+        'Pinning coarse 0.1° travel spots on the atlas...',
+      ],
+      3: [
+        'Grabbing the black Sharpie for phone numbers & handles...',
+        'Locking private links strictly to 127.0.0.1...',
+      ],
+      4: [
+        'Finding the late-night bursts where you two went off...',
+        'Ranking the best one-liners from the thread...',
+        'Writing up your year together without sounding like LinkedIn...',
+        'Pulling the 5 recurring themes from your messages...',
+        'Redacting employer & company names with ████...',
+        'Loading the 2004 AIM log & reaction chips...',
+        'Double-checking every quote word for word...',
+      ],
+      5: [
+        'Running final privacy & schema checks...',
+        'Polishing the Bliss wallpaper & taskbar clock...',
+      ],
+    };
+
+    function currentQuipsFor(stepNum) {
+      const bank = lastIsDm ? DM_STEP_QUIPS : GROUP_STEP_QUIPS;
+      return bank[stepNum] || bank[1];
+    }
 
     const segs = [];
     for (let i = 0; i < SEG_COUNT; i++) {
@@ -408,6 +443,15 @@
         setSubtitleSmooth(backendSpecificLabel);
       }
 
+      // Tailor step checklist text for DMs vs group chats
+      if (stepItems[3]) {
+        const s4 = stepItems[3].querySelector('.step-text');
+        if (s4) {
+          s4.textContent = lastIsDm
+            ? 'Pulling your best bursts, favorite quotes & recurring themes'
+            : 'Pulling the funniest bursts, best quotes & unwritten rules';
+        }
+      }
       // In 3-step Metadata-Only mode, relabel step 3 cleanly
       if (total <= 3 && stepItems[2]) {
         const s3 = stepItems[2].querySelector('.step-text');
@@ -466,13 +510,13 @@
       const [bandLo, bandHi] = stepBand(step, total);
       const explicitPct = Number(st.progress);
       const hasExplicit = Number.isFinite(explicitPct) && explicitPct >= 0 && explicitPct <= 100;
-      const stepKey = `${total}:${step}:${st.phase || ''}`;
+      const stepKey = `${total}:${step}:${st.phase || ''}:${lastIsDm ? 'dm' : 'grp'}`;
       if (stepKey !== lastStepKey) {
         lastStepKey = stepKey;
         stepStartedAt = performance.now();
         quipIdx = 0;
         if (!backendSpecificLabel) {
-          const list = STEP_QUIPS[step] || STEP_QUIPS[1];
+          const list = currentQuipsFor(step);
           setSubtitleSmooth(list[0]);
         }
       }
@@ -484,7 +528,7 @@
     function rotateQuip() {
       if (isReady || isError || backendSpecificLabel) return;
       const mappedStep = (activeTotal <= 3 && activeStep === 3) ? 5 : activeStep;
-      const list = STEP_QUIPS[mappedStep] || STEP_QUIPS[4];
+      const list = currentQuipsFor(mappedStep);
       if (!list || list.length <= 1) return;
       quipIdx = (quipIdx + 1) % list.length;
       setSubtitleSmooth(list[quipIdx]);

@@ -873,6 +873,7 @@ def load_local_contact_names(contacts_dir: str = "", allow_system_me: bool = Tru
     Returns {'phones': {last10: (first, last, full)}, 'emails': {lower: (first, last, full)}, 'me': (first, last, full) | None}.
     """
     phones = {}
+    phones8 = {}
     emails = {}
     me_info = None
     db_files = []
@@ -926,8 +927,12 @@ def load_local_contact_names(contacts_dir: str = "", allow_system_me: bool = Tru
                     for owner, num in ccur.execute("SELECT ZOWNER, ZFULLNUMBER FROM ZABCDPHONENUMBER WHERE ZOWNER IS NOT NULL AND ZFULLNUMBER IS NOT NULL").fetchall():
                         info = by_pk.get(int(owner))
                         key = _norm_phone(str(num))
-                        if info and len(key) >= 7 and key not in phones:
-                            phones[key] = info
+                        if info and len(key) >= 7:
+                            if key not in phones:
+                                phones[key] = info
+                            if len(key) >= 8:
+                                k8 = key[-8:]
+                                phones8[k8] = info if k8 not in phones8 else None
 
             if "ZABCDEMAILADDRESS" in ctables:
                 ecols = {r[1] for r in ccur.execute("PRAGMA table_info(ZABCDEMAILADDRESS)").fetchall()}
@@ -952,11 +957,11 @@ def load_local_contact_names(contacts_dir: str = "", allow_system_me: bool = Tru
         except Exception:
             pass
 
-    return {"phones": phones, "emails": emails, "me": me_info}
+    return {"phones": phones, "phones8": phones8, "emails": emails, "me": me_info}
 
 
 def lookup_handle_name(raw_handle: str, contact_book: dict):
-    h = (raw_handle or "").strip()
+    h = re.sub(r"^(?:imessage|sms|rcs);[+-];", "", (raw_handle or "").strip(), flags=re.I)
     if not h or not contact_book:
         return None
     if "@" in h:
@@ -968,6 +973,10 @@ def lookup_handle_name(raw_handle: str, contact_book: dict):
         hit = contact_book["phones"].get(p)
         if hit:
             return hit
+        if len(p) >= 8:
+            hit8 = (contact_book.get("phones8") or {}).get(p[-8:])
+            if hit8:
+                return hit8
     return None
 
 
@@ -1758,7 +1767,15 @@ def main(argv=None):
         for ph in exported_photos:
             ph.pop("_bytes", None)
 
-        clean_title = re.sub(r"[\r\n\t]+", " ", args.title.strip())[:48] or "GROUP CHAT"
+        raw_title = re.sub(r"[\r\n\t]+", " ", args.title.strip())[:48]
+        if raw_title and raw_title != "GROUP CHAT":
+            clean_title = raw_title
+        elif len(member_ids) == 2:
+            clean_title = f"{member_ids[0]} & {member_ids[1]}"[:48]
+        elif len(member_ids) == 3:
+            clean_title = f"{member_ids[0]}, {member_ids[1]} & {member_ids[2]}"[:48]
+        else:
+            clean_title = "GROUP CHAT"
         wrapped_data = {
             "meta": {
                 "title": clean_title,

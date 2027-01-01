@@ -97,6 +97,7 @@ def load_local_contact_names(contacts_dir: str = "") -> dict:
     Never prints or writes raw phone numbers, emails, or contact rows.
     """
     phones = {}
+    phones8 = {}
     emails = {}
     db_files = []
     if contacts_dir:
@@ -147,8 +148,12 @@ def load_local_contact_names(contacts_dir: str = "") -> dict:
                     ).fetchall():
                         info = by_pk.get(int(owner))
                         key = _norm_phone(str(num))
-                        if info and len(key) >= 7 and key not in phones:
-                            phones[key] = info
+                        if info and len(key) >= 7:
+                            if key not in phones:
+                                phones[key] = info
+                            if len(key) >= 8:
+                                k8 = key[-8:]
+                                phones8[k8] = info if k8 not in phones8 else None
 
             if "ZABCDEMAILADDRESS" in ctables:
                 ecols = {r[1] for r in ccur.execute("PRAGMA table_info(ZABCDEMAILADDRESS)").fetchall()}
@@ -166,11 +171,11 @@ def load_local_contact_names(contacts_dir: str = "") -> dict:
         finally:
             cconn.close()
 
-    return {"phones": phones, "emails": emails}
+    return {"phones": phones, "phones8": phones8, "emails": emails}
 
 
 def lookup_handle_name(raw_handle: str, contact_book: dict):
-    h = (raw_handle or "").strip()
+    h = re.sub(r"^(?:imessage|sms|rcs);[+-];", "", (raw_handle or "").strip(), flags=re.I)
     if not h or not contact_book:
         return None
     if "@" in h:
@@ -182,6 +187,10 @@ def lookup_handle_name(raw_handle: str, contact_book: dict):
         hit = contact_book["phones"].get(p)
         if hit:
             return hit
+        if len(p) >= 8:
+            hit8 = (contact_book.get("phones8") or {}).get(p[-8:])
+            if hit8:
+                return hit8
     return None
 
 
@@ -549,7 +558,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
       <form method="post" action="/select" id="select-form">
         <input type="hidden" name="token" value="{html.escape(token)}">
         <input type="hidden" name="year" value="{year}">
-        <div class="list" id="chat-list" role="radiogroup" aria-label="Local group chats">
+        <div class="list" id="chat-list" role="radiogroup" aria-label="Local chats">
           {list_body}
           <div class="empty" id="filter-empty" hidden>No chats match your filter.</div>
         </div>
@@ -883,7 +892,7 @@ def main(argv=None):
                 chat_id = int((form.get("chat_id") or [""])[0])
                 yr = int((form.get("year") or [str(args.year)])[0])
             except ValueError:
-                self.send_html(400, render_done_page("Invalid Input", "Please select a valid group chat and year."))
+                self.send_html(400, render_done_page("Invalid Input", "Please select a valid chat and year."))
                 return
 
             mode = (form.get("mode") or ["metadata_only"])[0]
@@ -891,7 +900,7 @@ def main(argv=None):
                 mode = "metadata_only"
             consent = (form.get("consent") or [""])[0] == "yes"
             if mode == "full_consented" and not consent:
-                self.send_html(400, render_done_page("Consent Required", "Full Wrapped mode requires checking the explicit consent box."))
+                self.send_html(400, render_done_page("Consent Required", "Full chatwrap mode requires checking the explicit consent box."))
                 return
 
             export_media = (form.get("export_media") or [""])[0] == "yes"

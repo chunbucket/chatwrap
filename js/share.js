@@ -835,9 +835,20 @@ function buildShareState({ data, landGeo, members, colors, chatTitle, year }) {
     }
   }
 
+  // Active months (skip empty 0-message/0-photo lead-in months on partial-year chats!)
+  const activeMonths = [];
+  for (let m = 0; m < 12; m++) {
+    const mm = `${year}-${String(m + 1).padStart(2, '0')}`;
+    const hasMsgs = daily.some((d) => String(d.date || '').startsWith(mm) && Number(d.total || 0) > 0);
+    const hasPhotos = allPhotos.some((p) => p.month === mm);
+    if (hasMsgs || hasPhotos) activeMonths.push(m);
+  }
+  const timelineMonths = activeMonths.length ? activeMonths : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
   // Pick the richest active month for the static Share Graphic 01 card
-  let bestPosterMonth = 11;
-  for (let i = 11; i >= 0; i--) {
+  let bestPosterMonth = timelineMonths[timelineMonths.length - 1];
+  for (let idx = timelineMonths.length - 1; idx >= 0; idx--) {
+    const i = timelineMonths[idx];
     if (landmarks[i] && (landmarks[i].photo || landmarks[i].quote)) {
       bestPosterMonth = i;
       break;
@@ -861,6 +872,7 @@ function buildShareState({ data, landGeo, members, colors, chatTitle, year }) {
     cumBy,
     lbSpring,
     landmarks,
+    timelineMonths,
     monthlySummaries: Array.isArray(data.monthlySummaries) ? data.monthlySummaries : [],
     allPhotos,
     geoPhotos,
@@ -889,12 +901,15 @@ function buildShareState({ data, landGeo, members, colors, chatTitle, year }) {
 // =========================================================================
 
 function sampleAct1(state, localT) {
-  const { daily, monthCameras, year } = state;
+  const { daily, monthCameras, timelineMonths, year } = state;
+  const count = timelineMonths.length;
   const u = clamp01(localT / ACT1_END);
-  const segFloat = u * 12;
-  const mIdx = Math.min(11, Math.floor(segFloat));
-  const inMo = clamp01(segFloat - mIdx);
-  const prevCam = mIdx === 0 ? monthCameras[0] : monthCameras[mIdx - 1];
+  const segFloat = u * count;
+  const slotIdx = Math.min(count - 1, Math.floor(segFloat));
+  const mIdx = timelineMonths[slotIdx];
+  const prevMIdx = slotIdx === 0 ? mIdx : timelineMonths[slotIdx - 1];
+  const inMo = clamp01(segFloat - slotIdx);
+  const prevCam = monthCameras[prevMIdx];
   const curCam = monthCameras[mIdx];
   const travelFrac = 0.28;
   const k = inMo < travelFrac ? easeInOut(inMo / travelFrac) : 1;
@@ -910,7 +925,7 @@ function sampleAct1(state, localT) {
   const dayPos = moStartDay + (moEndDay - moStartDay) * inMo;
   const cardAlpha = inMo < 0.10
     ? easeOutCubic(inMo / 0.10)
-    : (inMo > 0.92 && mIdx < 11 ? Math.max(0, (1 - inMo) / 0.08) : 1);
+    : (inMo > 0.92 && slotIdx < count - 1 ? Math.max(0, (1 - inMo) / 0.08) : 1);
 
   return {
     mIdx,
@@ -1430,7 +1445,8 @@ function drawAct1(ctx, state, localT, dt, opts = {}) {
     ctx.font = `700 16px ${FONT_TITLE}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const locLabel = lm.cities || lm.city || chatTitle;
+    const rawLoc = lm.cities || lm.city || '';
+    const locLabel = (rawLoc && rawLoc !== 'Unmapped') ? rawLoc : chatTitle;
     ctx.fillText(`${FULL_MOS[mIdx]} ${year}  ·  ${locLabel}  (${mIdx + 1} / 12)`, cardX + 14, cardY + cTbH / 2 + 1);
 
     const bX = cardX + 4;
@@ -2335,7 +2351,7 @@ export function mountShareStudio({ rootEl, data, landGeo, members, colors, chatT
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${slug}-9x16-wrapped.${ext}`;
+        a.download = `${slug}-9x16-chatwrap.${ext}`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -2376,7 +2392,7 @@ export function mountShareStudio({ rootEl, data, landGeo, members, colors, chatT
       filmExportBtn.disabled = false;
       filmExportBtn.textContent = 'Export Video';
     }
-    if (filmStatusEl) filmStatusEl.textContent = `Saved ${slug}-9x16-wrapped.${ext} locally.`;
+    if (filmStatusEl) filmStatusEl.textContent = `Saved ${slug}-9x16-chatwrap.${ext} locally.`;
   }
 
   if (filmPlayBtn) filmPlayBtn.addEventListener('click', () => (playing ? pauseMovie() : startMovie(false)));
