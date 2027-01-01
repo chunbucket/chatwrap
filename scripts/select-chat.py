@@ -864,7 +864,14 @@ def main(argv=None):
 
             if parsed.path == "/cancel":
                 result["status"] = "cancelled"
-                self.send_html(200, render_done_page("Cancelled", "No chat was selected. You can close this tab."))
+                if back_url:
+                    self.send_html(
+                        303,
+                        render_done_page("Returning to chatwrap", "No chat was selected.", redirect_url=back_url),
+                        extra_headers={"Location": back_url},
+                    )
+                else:
+                    self.send_html(200, render_done_page("Cancelled", "No chat was selected. You can close this tab."))
                 done_event.set()
                 return
 
