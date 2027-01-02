@@ -5,22 +5,22 @@ Turn any macOS iMessage group chat or DM into an interactive Windows XP / MapQue
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/00-picker.png" alt="chatwrap private 127.0.0.1 Windows XP local chat selector" />
+      <img src="docs/screenshots/00-picker.jpg" alt="chatwrap private 127.0.0.1 Windows XP local chat selector" />
       <br /><sub><strong>1. Private Local Chat Selector</strong> — read-only <code>127.0.0.1</code> chooser for group chats &amp; DMs.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/00-loading.png" alt="chatwrap Windows XP segmented green loading screen" />
+      <img src="docs/screenshots/00-loading.jpg" alt="chatwrap Windows XP segmented green loading screen" />
       <br /><sub><strong>2. Live Windows XP Loader</strong> — tracks extraction, EXIF stripping &amp; coarse <code>0.1°</code> pinning in real time.</sub>
     </td>
   </tr>
 </table>
 
 <p>
-  <img src="docs/screenshots/01-map.png" alt="chatwrap — MapQuest Atlas & 365-Day Timeline (SUNSET CLUB 2026 synthetic demo)" />
-  <br /><sub><strong>3. Interactive MapQuest Atlas &amp; 365-Day Timeline</strong> — <code>SUNSET CLUB 2026</code> synthetic demo (55k+ texts, 133 mapped Polaroids, 15 coarse <code>0.1°</code> cities, 24 flight arcs).</sub>
+  <img src="docs/screenshots/01-map.jpg" alt="Chatwrap — MapQuest Atlas & 365-Day Timeline (WAGMI 2026 synthetic demo)" />
+  <br /><sub><strong>3. Interactive MapQuest Atlas &amp; 365-Day Timeline</strong> — <code>WAGMI 2026</code> synthetic demo (9.1k texts, 150 mapped Polaroids, 16 coarse <code>0.1°</code> cities, 15 flight arcs).</sub>
 </p>
 
-Ships with synthetic demo fixtures (`SUNSET CLUB 2026`) so you can preview the UI right away, plus a one-copy prompt below that opens a private `127.0.0.1` Windows XP chat picker, animates through a retro XP loading screen while running deterministic local extraction (`scripts/extract-chat.py`), and auto-opens your finished archive on `127.0.0.1`.
+Ships with synthetic demo fixtures (`WAGMI 2026`) so you can preview the UI right away, plus a one-copy prompt below that opens a private `127.0.0.1` Windows XP chat picker, animates through a retro XP loading screen while running deterministic local extraction (`scripts/extract-chat.py`), and auto-opens your finished archive on `127.0.0.1`.
 
 > **Privacy note on cloud-backed agents:** `chatwrap`'s scripts, validation, and preview server (`127.0.0.1`) keep your files local and never upload data on their own. However, if you use a **cloud-backed coding agent** (such as Claude Code, Cursor, Codex, or Antigravity) and opt into **Full Wrapped** mode, **any pre-redacted excerpts placed into the agent's context may be transmitted to its remote model provider**. Local files and avoiding explicit uploads do not guarantee offline inference. By default, chat selection happens in a private `127.0.0.1` browser window (`scripts/select-chat.py`) and defaults to **Metadata-Only** (`scripts/extract-chat.py`), keeping chat IDs, display names, counts, dates, filenames, denylist terms, tokens, and raw text out of tool stdout and agent context. Full Wrapped narrative mode requires checking the explicit consent box in the browser (or passing `--include-redacted-text --i-confirm-local-redaction`). Do not assume offline inference unless you have verified your agent uses a local/offline model.
 
@@ -48,10 +48,10 @@ Before reading any message content:
 
 ### Step 2 — Run deterministic local extraction on this machine
 1. Run `python3 scripts/extract-chat.py --from-selection` and wait for its opaque completion JSON (`{"status":"ok",...}`). Do NOT print `scratch/chat-selection.json`, raw `chat.db` rows, or `scratch/redacted-excerpts.json` to stdout.
-2. When photo export is enabled, `scripts/extract-chat.py` invokes `scripts/extract-gps.swift` (using a writable module cache under `scratch/swift-modcache`) to quantize coordinates to coarse `0.1°` (~11 km), maps coarse coordinates to offline metro labels without network geocoding, converts/downscales supported images via `/usr/bin/sips`, deterministically strips all JPEG metadata segments (`APP1..APP15`, `COM`), and fails closed if EXIF/XMP stripping fails or an attachment is missing/unsupported.
+2. When photo export is enabled, `scripts/extract-chat.py` invokes cached native Swift ImageIO helpers (`scripts/extract-gps.swift` and `scripts/export-media.swift`, using a writable module cache under `scratch/swift-modcache` and persistent `scratch/media-cache/`) to quantize coordinates to coarse `0.1°` (~11 km), map coarse coordinates to offline metro labels without network geocoding, batch-export downscaled JPEGs (with `ffmpeg`/`/usr/bin/sips` fallback), deterministically strip all JPEG metadata segments (`APP1..APP15`, `COM`), and fail closed if EXIF/XMP stripping fails or an attachment is missing/unsupported.
 3. Respect the mode I chose in the browser:
    - **Option A (`metadata_only`):** Do NOT read message text into agent context. `scripts/extract-chat.py` already marks `scratch/build-status.json` as `"ready"` so my XP loading screen auto-redirects straight into the Wrapped preview (`peakMoments: []`, `principles: []`, clean local placeholders).
-   - **Option B (`full_consented` — only when explicitly approved in the browser consent box):** Read `topReactedQuotes`, `peakBursts`, `monthlyTopQuotes`, and `photoContext` from gitignored `scratch/redacted-excerpts.json` (never raw `chat.db`). First synthesize each member's real recurring arcs, obsessions, and running jokes, and **automatically identify any employers, companies, or sensitive workplace names mentioned in the chat and redact them with `████`** (so the user does not have to maintain a manual denylist up front). Then populate `data/wrapped-data.json` with a fitting group title, 12 source-backed monthly breakdowns (`landmarks[0..11]` + `monthlySummaries[0..11]`), 5–6 genuine 5-minute chaos bursts (`peakMoments[]`, 8–14 lines with real `HH:MM` timestamps and tapback badges), 5 sharp, specific `principles[]` backed by the group's highest-reacted quotes, and `meta.closingQuote` / `closingAttr`. For every monthly milestone (`landmarks[0..11]`) and burst (`peakMoments[]`), use **smart agent image search** (`python3 scripts/search-photos.py --from-wrapped --top 4` or `--month YYYY-MM --query "..." --top 4`) to quickly shortlist the top 3–4 topical EXIF-stripped candidate photos from `photoContext`, visually inspect those shortlisted JPEGs to pick the single photo that best matches the milestone/burst caption, and sync `photo`, `photoDate`, `photoCity`, `photoWho`, and a factual `photoCaption` (or leave `photo: ""` if no candidate genuinely matches). Keep `data/vault-data.json` free of sensitive/tokenized URLs.
+   - **Option B (`full_consented` — only when explicitly approved in the browser consent box):** Start by reading gitignored `scratch/analysis-brief.json` (the compact ~40 KB pre-packed brief containing balanced 12-month `topQuotes` + `topPhotoContexts`, global `globalTopQuotes`, `peakBursts`, and `properNounCandidates` for fast workplace redaction—only dig into full `scratch/redacted-excerpts.json` if you need extra context, and never read raw `chat.db`). First synthesize each member's real recurring arcs, obsessions, and running jokes, and **automatically identify any employers, companies, or sensitive workplace names mentioned in the chat and redact them with `████`** (so the user does not have to maintain a manual denylist up front). On larger chats, fan out synthesis in parallel when subagents are available (Jan–Jun stories, Jul–Dec stories, Highlights + Principles + `████` redactions, and contact-sheet photo matching), then merge cleanly into `data/wrapped-data.json` with a fitting group title, 12 source-backed monthly breakdowns (`landmarks[0..11]` + `monthlySummaries[0..11]`), 5–6 genuine 5-minute chaos bursts (`peakMoments[]`, 8–14 lines with real `HH:MM` timestamps and tapback badges), 5 sharp, specific `principles[]` backed by the group's highest-reacted quotes, and `meta.closingQuote` / `closingAttr`. For every monthly milestone (`landmarks[0..11]`) and burst (`peakMoments[]`), use **smart agent image search with labeled contact sheets** (`python3 scripts/search-photos.py --from-wrapped --top 4 --contact-sheet scratch/contact-sheets`) to inspect up to 16 shortlisted candidates per sheet in 3–4 image reads instead of 40+ individual files, pick the single photo that best matches each milestone/burst caption, and sync `photo`, `photoDate`, `photoCity`, `photoWho`, and a factual `photoCaption` (or leave `photo: ""` if no candidate genuinely matches). Keep `data/vault-data.json` free of sensitive/tokenized URLs.
 
 ### Step 3 — Preserve the exact UI/data contract (`SCHEMA.md`)
 Keep the existing 6-view UI structure and interaction contract intact:
@@ -87,9 +87,9 @@ Write only into `data/wrapped-data.json`, `data/vault-data.json`, and EXIF-strip
 
 | 04 Highlights (2004 AOL Instant Messenger) | 05 Core Principles | 06 Share Studio (`9:16` Movie + 3 PNGs) |
 | :---: | :---: | :---: |
-| ![chatwrap 04 Highlights](docs/screenshots/04-highlights.png) | ![chatwrap 05 Principles](docs/screenshots/05-principles.png) | ![chatwrap 06 Share Studio](docs/screenshots/06-share.png) |
+| ![chatwrap 04 Highlights](docs/screenshots/04-highlights.jpg) | ![chatwrap 05 Principles](docs/screenshots/05-principles.jpg) | ![chatwrap 06 Share Studio](docs/screenshots/06-share.jpg) |
 
-*(All screenshots above use the bundled synthetic `SUNSET CLUB 2026` fixtures — no real chats or private photos.)*
+*(All screenshots above use the bundled synthetic `WAGMI 2026` fixtures — no real chats or private photos.)*
 
 ## Preview the Synthetic Demo Locally
 
@@ -109,7 +109,7 @@ npm start          # serve locally at http://127.0.0.1:4740/
 - **Deterministic local extractor (`scripts/extract-chat.py`):** Runs **metadata-only by default** (Option A: no raw message text, no original filenames, no identifiers printed to stdout; honest coverage gaps recorded locally in `scratch/extraction-report.json`). Opt-in Full Wrapped (`--from-selection` after browser consent or `--include-redacted-text --i-confirm-local-redaction`) strips raw handles, phones, emails, tokens, local paths, and denylist terms into gitignored `scratch/redacted-excerpts.json` (`0600`) and omits sensitive/tokenized URLs from `vault-data.json`. Opt-in `--export-media` downscales supported images via `/usr/bin/sips`, deterministically strips all JPEG `APP1..APP15` / `COM` metadata segments, extracts coarse `0.1°` GPS via `scripts/extract-gps.swift`, resolves offline coarse metro names without network geocoding, and fails closed on missing/unsupported media.
 - **Cloud-backed agent boundary:** Using a cloud-backed coding agent means any chat text or identifiers placed in that agent's context may be sent to its remote model provider. Keep raw messages and identifiers out of agent/tool output by default, use Option A (metadata-only) if you do not want chat text exposed to a remote model, or run a verified local/offline model for offline narrative synthesis.
 - **Coarse locations (`0.1°` / ~11 km) & EXIF-free validation:** `scripts/extract-gps.swift`, `js/map-gestures.js`, and `scripts/validate-data.mjs` enforce `0.1°` quantization across `photos`, `worldCities`, and `travelArcs`, check local JPEGs for surviving EXIF/XMP metadata, and flag phone/email/token/local-path patterns plus optional external `WRAPPED_DENYLIST_FILE` terms.
-- **Optional third-party Vault embeds:** The shipped synthetic demo (`SUNSET CLUB 2026`, `*.example.org`) makes zero external network requests. On a real chat archive, opening YouTube or Spotify links inside `03 Vault` may load third-party `youtube.com`, `i.ytimg.com`, or `open.spotify.com` embeds directly in your browser.
+- **Optional third-party Vault embeds:** The shipped synthetic demo (`WAGMI 2026`, `*.example.org`) makes zero external network requests. On a real chat archive, opening YouTube or Spotify links inside `03 Vault` may load third-party `youtube.com`, `i.ytimg.com`, or `open.spotify.com` embeds directly in your browser.
 - **Clean `.gitignore`:** excludes `scratch/`, `local-private/`, `*.jsonl`, `chat.db*`, `.env*`, and `.vercel`.
 
 ## License & Visual Homage Note
