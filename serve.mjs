@@ -153,12 +153,26 @@ let everSawBrowserClient = false;
 let autoExitTimer = null;
 let shuttingDown = false;
 
+function hasActiveExternalBuild() {
+  try {
+    const fp = path.join(SCRATCH_DIR, 'build-status.json');
+    if (!fs.existsSync(fp)) return false;
+    const stat = fs.statSync(fp);
+    if (Date.now() - stat.mtimeMs > 10 * 60 * 1000) return false;
+    const st = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    return Boolean(st && ACTIVE_BUILD_PHASES.has(st.phase) && st.phase !== 'error');
+  } catch {
+    return false;
+  }
+}
+
 function isServerBusy() {
   return Boolean(
     (activeExtractProc && activeExtractProc.exitCode === null) ||
     isSynthesisRunning() ||
     isAgentJobRunning() ||
-    activePosterJobs > 0
+    activePosterJobs > 0 ||
+    hasActiveExternalBuild()
   );
 }
 

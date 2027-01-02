@@ -1467,6 +1467,15 @@
             sawActiveState = true;
             idlePolls = 0;
             applyState(st);
+            if (st.phase === 'ready' && document.hidden && !redirected && !isPreviewDemo) {
+              redirected = true;
+              stopTimers();
+              if (isEmbedLoading && window.parent && window.parent !== window) {
+                window.parent.postMessage({ type: 'chatwrap-build-ready' }, window.location.origin);
+              } else {
+                window.location.replace('/');
+              }
+            }
           } else if (!sawActiveState) {
             idlePolls++;
             if (idlePolls >= 5) {
