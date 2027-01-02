@@ -1,270 +1,276 @@
 {
   "stats": {
-    "totalLinks": 14,
+    "totalLinks": 16,
     "totalFiles": 4,
-    "pdfCount": 2,
-    "audioCount": 2,
-    "cadCount": 0,
-    "videoCount": 0,
     "topDomains": [
-      [
-        "music.example.org",
-        3
-      ],
-      [
-        "code.example.org",
-        3
-      ],
-      [
-        "design.example.org",
-        2
-      ],
-      [
-        "maps.example.org",
-        2
-      ],
-      [
-        "posts.example.org",
-        2
-      ],
-      [
-        "video.example.org",
-        2
-      ]
-    ],
-    "catCounts": {
-      "music": 3,
-      "tech": 3,
-      "design": 2,
-      "travel": 2,
-      "social": 2,
-      "video": 2,
-      "docs": 2,
-      "audio": 2
-    }
+      {
+        "dom": "maps.example.org",
+        "count": 6
+      },
+      {
+        "dom": "open.music.example",
+        "count": 3
+      },
+      {
+        "dom": "letterboxd.example",
+        "count": 2
+      },
+      {
+        "dom": "stays.example.org",
+        "count": 1
+      },
+      {
+        "dom": "flights.example.org",
+        "count": 1
+      },
+      {
+        "dom": "soundcloud.example",
+        "count": 1
+      },
+      {
+        "dom": "tickets.example.org",
+        "count": 1
+      },
+      {
+        "dom": "ferry.example.org",
+        "count": 1
+      }
+    ]
   },
   "files": [
     {
       "kind": "file",
-      "cat": "docs",
-      "ftype": "pdf",
-      "date": "2026-02-15",
-      "month": "2026-02",
-      "who": "C",
-      "name": "montreal-studio-patch-sheet.pdf",
-      "bytes": 248120,
-      "note": "Synthetic fixture: studio routing diagram",
-      "reacts": 3,
-      "replies": 2
+      "month": "2026-03",
+      "cat": "doc",
+      "date": "2026-03-22",
+      "who": "T",
+      "name": "cdmx-taco-rankings-v4.csv",
+      "size": "48 KB",
+      "note": "19 street stands scored on salsa heat, lime ratio, and stool wobble"
     },
     {
       "kind": "file",
+      "month": "2026-06",
+      "cat": "doc",
+      "date": "2026-06-25",
+      "who": "S",
+      "name": "lisbon-split-receipts.pdf",
+      "size": "182 KB",
+      "note": "Exhibit A from the Seoul BBQ courtroom cross-examination"
+    },
+    {
+      "kind": "file",
+      "month": "2026-08",
       "cat": "audio",
-      "ftype": "audio",
-      "date": "2026-07-18",
-      "month": "2026-07",
-      "who": "B",
-      "name": "atlantic-rough-mix-v2.m4a",
-      "bytes": 4820410,
-      "note": "Synthetic fixture: rough summer mixdown",
-      "reacts": 6,
-      "replies": 5
+      "date": "2026-08-23",
+      "who": "M",
+      "name": "encore-voice-memo-42s.m4a",
+      "size": "1.1 MB",
+      "note": "Blown-out crowd audio from the basement club encore"
     },
     {
       "kind": "file",
-      "cat": "docs",
-      "ftype": "pdf",
-      "date": "2026-09-16",
-      "month": "2026-09",
-      "who": "C",
-      "name": "sleeve-typography-grid.pdf",
-      "bytes": 391040,
-      "note": "Synthetic fixture: print layout sheet",
-      "reacts": 4,
-      "replies": 1
-    },
-    {
-      "kind": "file",
-      "cat": "audio",
-      "ftype": "audio",
-      "date": "2026-11-20",
       "month": "2026-11",
-      "who": "A",
-      "name": "courtyard-voice-memo.m4a",
-      "bytes": 1204880,
-      "note": "Synthetic fixture: year-end planning memo",
-      "reacts": 2,
-      "replies": 3
+      "cat": "doc",
+      "date": "2026-11-22",
+      "who": "T",
+      "name": "bagel-packing-diagram.png",
+      "size": "320 KB",
+      "note": "How 24 warm sesame bagels fit inside one personal-item backpack"
     }
   ],
   "links": [
     {
       "kind": "link",
       "month": "2026-01",
-      "cat": "music",
-      "date": "2026-01-19",
-      "who": "C",
-      "dom": "music.example.org",
-      "url": "https://music.example.org/demos/winter-tape-01",
-      "note": "Four-track synth sketch from Montreal studio session",
-      "reacts": 4,
-      "replies": 6
-    },
-    {
-      "kind": "link",
-      "month": "2026-02",
-      "cat": "tech",
-      "date": "2026-02-08",
-      "who": "A",
-      "dom": "code.example.org",
-      "url": "https://code.example.org/guides/offline-canvas-maps",
-      "note": "Notes on zero-dependency HTML5 Mercator map projection",
-      "reacts": 5,
-      "replies": 8
-    },
-    {
-      "kind": "link",
-      "month": "2026-03",
-      "cat": "design",
-      "date": "2026-03-11",
-      "who": "B",
-      "dom": "design.example.org",
-      "url": "https://design.example.org/archive/classic-desktop-ui",
-      "note": "Reference gallery of early-2000s beveled buttons and status bars",
+      "cat": "food",
+      "date": "2026-01-17",
+      "who": "J",
+      "dom": "maps.example.org",
+      "url": "https://maps.example.org/place/midtown-24h-diner",
+      "note": "2:30am pancake rescue spot open every night",
       "reacts": 6,
+      "replies": 9
+    },
+    {
+      "kind": "link",
+      "month": "2026-01",
+      "cat": "music",
+      "date": "2026-01-24",
+      "who": "M",
+      "dom": "open.music.example",
+      "url": "https://open.music.example/playlist/jan-commute-2026",
+      "note": "38-track winter subway playlist everyone stole",
+      "reacts": 5,
       "replies": 4
     },
     {
       "kind": "link",
-      "month": "2026-04",
-      "cat": "music",
-      "date": "2026-04-04",
-      "who": "B",
-      "dom": "music.example.org",
-      "url": "https://music.example.org/playlists/late-night-focus",
-      "note": "April heads-down coding playlist",
-      "reacts": 3,
-      "replies": 2
+      "month": "2026-02",
+      "cat": "travel",
+      "date": "2026-02-09",
+      "who": "S",
+      "dom": "stays.example.org",
+      "url": "https://stays.example.org/rooms/tahoe-pine-cabin",
+      "note": "The $140/night Tahoe cabin with zero cooking oil",
+      "reacts": 8,
+      "replies": 14
     },
     {
       "kind": "link",
-      "month": "2026-05",
-      "cat": "travel",
-      "date": "2026-05-14",
-      "who": "A",
+      "month": "2026-03",
+      "cat": "food",
+      "date": "2026-03-21",
+      "who": "T",
       "dom": "maps.example.org",
-      "url": "https://maps.example.org/lists/tokyo-record-shops",
-      "note": "Pinned Shimokitazawa and Shibuya listening bars",
+      "url": "https://maps.example.org/lists/cdmx-19-taco-audit",
+      "note": "Shared map pin list of all 19 CDMX street taco stands",
+      "reacts": 11,
+      "replies": 16
+    },
+    {
+      "kind": "link",
+      "month": "2026-03",
+      "cat": "travel",
+      "date": "2026-03-19",
+      "who": "J",
+      "dom": "flights.example.org",
+      "url": "https://flights.example.org/track/am409",
+      "note": "Flight tracker during the infamous 5:45am Crocs sprint",
       "reacts": 7,
       "replies": 11
     },
     {
       "kind": "link",
-      "month": "2026-05",
-      "cat": "social",
-      "date": "2026-05-22",
-      "who": "C",
-      "dom": "posts.example.org",
-      "url": "https://posts.example.org/threads/portable-tape-recorders",
-      "note": "Thread comparing vintage portable four-track recorders",
+      "month": "2026-04",
+      "cat": "film",
+      "date": "2026-04-11",
+      "who": "S",
+      "dom": "letterboxd.example",
+      "url": "https://letterboxd.example/list/rainy-sunday-picks",
+      "note": "12 movies everyone swore they already watched",
       "reacts": 4,
+      "replies": 7
+    },
+    {
+      "kind": "link",
+      "month": "2026-05",
+      "cat": "food",
+      "date": "2026-05-16",
+      "who": "M",
+      "dom": "maps.example.org",
+      "url": "https://maps.example.org/place/shinjuku-six-seat-ramen",
+      "note": "No-English-menu Shinjuku alley ramen at 1:40am",
+      "reacts": 10,
+      "replies": 12
+    },
+    {
+      "kind": "link",
+      "month": "2026-05",
+      "cat": "music",
+      "date": "2026-05-23",
+      "who": "T",
+      "dom": "soundcloud.example",
+      "url": "https://soundcloud.example/sets/tokyo-night-walk",
+      "note": "Bootleg house set recorded off a Shibuya bar speaker",
+      "reacts": 6,
       "replies": 5
     },
     {
       "kind": "link",
       "month": "2026-06",
       "cat": "travel",
-      "date": "2026-06-12",
-      "who": "B",
+      "date": "2026-06-19",
+      "who": "S",
       "dom": "maps.example.org",
-      "url": "https://maps.example.org/lists/lisbon-coffee",
-      "note": "Quiet cafes with strong Wi-Fi around Principe Real",
-      "reacts": 5,
-      "replies": 3
-    },
-    {
-      "kind": "link",
-      "month": "2026-06",
-      "cat": "video",
-      "date": "2026-06-25",
-      "who": "A",
-      "dom": "video.example.org",
-      "url": "https://video.example.org/watch/analog-drum-mixing",
-      "note": "20-minute breakdown on dry drum room mics",
-      "reacts": 4,
-      "replies": 4
+      "url": "https://maps.example.org/place/alfama-tram-28-viewpoint",
+      "note": "Steepest hill in Lisbon we walked in leather loafers",
+      "reacts": 8,
+      "replies": 10
     },
     {
       "kind": "link",
       "month": "2026-07",
-      "cat": "tech",
-      "date": "2026-07-19",
-      "who": "A",
-      "dom": "code.example.org",
-      "url": "https://code.example.org/guides/trackpad-wheel-physics",
-      "note": "How to distinguish macOS trackpad inertia from notched mouse wheels",
-      "reacts": 6,
-      "replies": 7
+      "cat": "music",
+      "date": "2026-07-12",
+      "who": "M",
+      "dom": "open.music.example",
+      "url": "https://open.music.example/playlist/hwy1-fog-bank",
+      "note": "Highway 1 Big Sur road trip aux lock playlist",
+      "reacts": 9,
+      "replies": 8
     },
     {
       "kind": "link",
       "month": "2026-08",
       "cat": "music",
-      "date": "2026-08-12",
-      "who": "B",
-      "dom": "music.example.org",
-      "url": "https://music.example.org/sets/rooftop-warmup-mix",
-      "note": "Draft tracklist for the August rooftop listening party",
-      "reacts": 8,
-      "replies": 9
+      "date": "2026-08-22",
+      "who": "S",
+      "dom": "tickets.example.org",
+      "url": "https://tickets.example.org/shows/basement-encore",
+      "note": "Last-minute club show tickets dropped 20 mins before doors",
+      "reacts": 9,
+      "replies": 13
     },
     {
       "kind": "link",
       "month": "2026-09",
-      "cat": "design",
-      "date": "2026-09-09",
-      "who": "C",
-      "dom": "design.example.org",
-      "url": "https://design.example.org/archive/album-sleeve-grids",
-      "note": "Swiss grid layouts sketched on the Seattle ferry",
+      "cat": "travel",
+      "date": "2026-09-14",
+      "who": "M",
+      "dom": "ferry.example.org",
+      "url": "https://ferry.example.org/bainbridge-schedule",
+      "note": "Puget Sound ferry timetable for aggressive mist season",
       "reacts": 4,
       "replies": 3
     },
     {
       "kind": "link",
       "month": "2026-10",
-      "cat": "tech",
-      "date": "2026-10-15",
-      "who": "A",
-      "dom": "code.example.org",
-      "url": "https://code.example.org/guides/coarse-location-privacy",
-      "note": "Quantizing geotagged coordinates to 0.1 degrees before export",
-      "reacts": 7,
-      "replies": 5
+      "cat": "food",
+      "date": "2026-10-18",
+      "who": "J",
+      "dom": "maps.example.org",
+      "url": "https://maps.example.org/place/seoul-late-grill",
+      "note": "1:30am charcoal pork belly table where the Lisbon cab trial happened",
+      "reacts": 10,
+      "replies": 15
     },
     {
       "kind": "link",
       "month": "2026-11",
-      "cat": "social",
-      "date": "2026-11-11",
-      "who": "B",
-      "dom": "posts.example.org",
-      "url": "https://posts.example.org/threads/small-tools-philosophy",
-      "note": "Why single-file local tools outlast heavy SaaS stacks",
-      "reacts": 5,
-      "replies": 6
+      "cat": "food",
+      "date": "2026-11-21",
+      "who": "T",
+      "dom": "maps.example.org",
+      "url": "https://maps.example.org/place/mile-end-wood-bagels",
+      "note": "24-hour Montreal wood-fired sesame bagel bakery",
+      "reacts": 8,
+      "replies": 9
     },
     {
       "kind": "link",
       "month": "2026-12",
-      "cat": "video",
-      "date": "2026-12-03",
-      "who": "C",
-      "dom": "video.example.org",
-      "url": "https://video.example.org/watch/year-in-review-pacing",
-      "note": "Editing rhythm notes for year-end visual recaps",
-      "reacts": 3,
-      "replies": 2
+      "cat": "music",
+      "date": "2026-12-27",
+      "who": "J",
+      "dom": "open.music.example",
+      "url": "https://open.music.example/playlist/miami-karaoke-crimes",
+      "note": "Unforgivable 1am Miami karaoke queue from Dec 27",
+      "reacts": 12,
+      "replies": 18
+    },
+    {
+      "kind": "link",
+      "month": "2026-12",
+      "cat": "film",
+      "date": "2026-12-29",
+      "who": "M",
+      "dom": "letterboxd.example",
+      "url": "https://letterboxd.example/list/wagmi-2026-top-10",
+      "note": "Group's chaotic ranked top 10 films of 2026",
+      "reacts": 6,
+      "replies": 7
     }
   ]
 }
