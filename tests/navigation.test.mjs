@@ -59,8 +59,9 @@ function createIsolatedAppDir(tmpDir) {
   for (const rel of ['serve.mjs', 'index.html', 'loading.html']) {
     fs.copyFileSync(path.join(ROOT, rel), path.join(tmpDir, rel));
   }
-  for (const scriptName of ['select-chat.py', 'extract-chat.py', 'agent-bridge.mjs']) {
-    fs.copyFileSync(path.join(ROOT, 'scripts', scriptName), path.join(tmpDir, 'scripts', scriptName));
+  for (const scriptName of ['select-chat.py', 'extract-chat.py', 'agent-bridge.mjs', 'merlin-os.mjs']) {
+    const src = path.join(ROOT, 'scripts', scriptName);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(tmpDir, 'scripts', scriptName));
   }
   fs.copyFileSync(path.join(ROOT, 'data', 'land.geojson'), path.join(tmpDir, 'data', 'land.geojson'));
   // Minimal starter wrapped-data & vault-data

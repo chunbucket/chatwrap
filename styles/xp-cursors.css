@@ -1,22 +1,22 @@
 /* Authentic Windows XP Luna Cursor System (crisp 32x32 SVG data-URIs, Safari/Chrome/Firefox compatible) */
 :root {
-  --cur-arrow: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABcklEQVR4AeyT4U3DMBCFT0wAIzABKzhiExYAsUCdEToBUheJmQBlAkZgBb6X2lHShpAqdn6lupfzRZXflzv7zs4/d07bP4cAzfb2ZglA3urC5hA9gPfeHD9INoXoATC2pmk2hxgBXEB41aV1BSDD2IkD6+IQkwAYp3EUh/gTQBCHg/xNj2KdmAXQpdA4gCkGMQuAsW5FNw7WRSD+BcC4KMQigJIQswAhBKuqqldd1103AMo2jkkAGclYhxAzEwg6JfHuhB7R6rgCkLn3vjPV7vEqtqz9hHi1LkYAyZwt31Gr2jnH0p54SN/koSjXRQ+gr5bYrjMnH2NtMb/yLnv0AHHnF3KL9JUfZMYeLI7BUUukfDEEqNg2IJlLLO1TY9AijkKnX2U2JQAdsEtzmXha0F1DZV48RJHyRAKY2w3vcOQPz0jn456cLZYAaDRvOGosXzGT8sQSgOQkgJ9U5Mq3AOTyHO2zA+wd2DtQvAOjOzdR/AIAAP//ePqCvAAAAAZJREFUAwBqHntBOVEjSAAAAABJRU5ErkJggg==") 1 1, default;
-  --cur-hand: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABp0lEQVR4AeyU4VHDMAyFXRZgBEapswETwDEBI0SehFHiTkCPDdgAJijvK1XPpA1NQkL/JKdnyUoifXbc3oQrX10AUVxWSOE81gkQY6zNrFZbJDePdQHUugISCJ3ZEfzk6gJoN3poJ6aa9wWg3y3D1OoL8KTGHxIHU246uwjAGWiaJux2O7pyIBsFTCaBKQHOHrTiIAYzC4KJ+BCCw5ji0eYAFGFliPhsQYfBAyFFyUHCmMsBaq2MFUYVoaDcqa1Wqx9JQNbrNTneG3VIAeBligQKakX72IeUUkA+x+ecQ5aIC90Vce8QgKynszcBggMXY1R6fgOALpVWdIQg8V9yAPolMzvZbm7MqRIgq1FlgtBuKPw2PglixqfB83k8x/wvKgGokzWkqqpCCaHcicUY97nNZoPfMoxRG4AapiH1gdBz4QD6SjxG5wCoc4RIh59h2wOIBPCiF9Cn/GDrAqAQEJyJZGZba0mNt9KzHvTm74oH228AFMsaALmXR4/ypbj/phySG26XALwiq0M0amvU1nvhvgD+/OR+AVh2YNmBZQdm34FL/1xfAAAA//9evUF2AAAABklEQVQDALY9nkFM0dp5AAAAAElFTkSuQmCC") 6 1, pointer;
-  --cur-text: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAA4klEQVR4AeyV4QqDMAyEdS9m8mS1T2Z8Mnc3rCxF8E90MDLy0TWV5rzB7jX8+OMEbNsmYL5AIjU7AbhYaq1FVU/hGZ8BYdULcBeb2WDANYM3vQArpdRlWYiJyCAAewOVZ5hvIKycgHEcDcwEE1bQamVv5z4BbdqTq3PgycFtVgpIB9KBdMA5gBgWMBP8UUyg1cTejrRmxOoE4MLvOBYmIVFVUUR0RVTzGRBWvQB3MZOQuGbwphdgpRxxzEh28Azz70tDxO0Rx/j+ieWT9T4BeLvHq/8JUkA6kA6kA//nwNUbvQEAAP//MvFrHAAAAAZJREFUAwDpBopB2S8YqQAAAABJRU5ErkJggg==") 8 10, text;
-  --cur-move: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAB0UlEQVR4AeyU75HCIBTEk6vBLmwCetB6QurRHqAJu7CH3P4YyaE5IyY4fokzOzyX9/Ytf8JP8+VfsYFhGByo7bfIAI37vu8AcU0TLw2ooaGxc65xAjFcLROzBmgUQvA0Tg2J4YZhMIlbM84aOJ/PnbV2og/H3GRiAfHUgFboD4dDozF470dpYrjb3N/EmPFeMDEgcXM6naJw27a2Fa7Xa0iyxHAAjlxqiJfgzgBCnO/xeCw+X3KpoXaVAQk43XDP+SIk0bgTrPByuYyGiOEAOeRSQy0a/H8HcQcolEDn9JmlYkRZHch5YjhATsqHRwOtxJWM0UBJ4qdyogFdKNd1Xc8qUiNuu7Y5gJwnhgPkpHx4NNBKXMkYDZBIoQRsEjXGBG2zBfv9PpADiOEAOXDUUIsG/9/BaIAiCQSJWlbH/xKQSw21JfmPOXcGmESI1RHrQnmw2+3Gr4AYDpBDLjXESzAxkEQkavXcNhpNftuJ4W5z03c6CRSOTw1Qr+e253yJc8Axl3NL41kDWmm8Ey57H4jXnPmj0VkDJGNCNzx+ojQnhmOuBl4aoIkaxnfi1tzB1UKRAZphAhDXRLGBmk1zrc3AtgPbDmw78PEdyB+d/+JfAAAA//+fD/zLAAAABklEQVQDAItSFlCU8USpAAAAAElFTkSuQmCC") 11 11, move;
-  --cur-ns: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABU0lEQVR4AeyV7dGDIBCE8W3HIsQe7Efoxx7AIqyH9x4TJo7fCWTyB8cNdwu5XRg9/9SPr9sGQggG5PZ7ywDC1toeEOc0cWlABDXCxhhlBMRwuUycGkDIe+8QjoLEcCEEHbmU8dQAQm3bburDDcPQbyY+IA4NyA7dOI6KHYNYW2utyKdp0qxRidehAalr+75vQdM0kj5uyZVg5oWxYkLL+PF9aKCqKh+xrh75OK7n38kPDbxTJGVtMVBOYPcEeLWWWD9kZ3PrtVf5rgFeL/kjHx9nrQWSPm6a05NzwiR3w10DUliJibaua0/Xk5YMNYMc0JxYM5MJP4cGqNl1nXWOjZK9ACctefuReC25HZ0akB16hNhxrEgMx1zkUsZTAxRGSHq/RRgQwzGXA5cGEBFBgzAghsuFWwYQQxgQ58RtAzlFl7WKgXIC5QTKCXz9BJZNZy/+BwAA///PqlWSAAAABklEQVQDANDxpUH2m/K6AAAAAElFTkSuQmCC") 11 11, ns-resize;
-  --cur-ew: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABMklEQVR4AeyVUY6EIBBEdU8Gh/A84nk8BNzMrUcCWePaqBkzP0zSI0JVdXXNGH+GL3+6gZ6AmcC2be7t/+ipATWPVnOdO5WJsfjl7GBAom5d17gsS3N6MDFGUZ4ntTMgJZdSitM0NZuXCbz3Axy4Ze/OtRqQQNBEEUEEJJqFmfC/0nmNHw5cNODeqWwAogTmEELlqsGAsFV/8azRQKuKXFhkAxdwr0GygXEcwzzPC1OUTqwV/WCVc67AB/BooFU3LyyyAXAQJeBpyD2lBvoF/Oi9PxRnKmDZJFw08saNr2oAjgSSRHcm2LdKj2zmwLVwZ2c7A4AQ8ppYEyXurQKjR9bDsXDW2cFAAUu0KQym4J9eTw20BNW8mVBLg/PHBiB/orqBnkBPoCfQE+gJvJ5A64X1CwAA//86pOYWAAAABklEQVQDAJrfrEHhI5pAAAAAAElFTkSuQmCC") 11 11, ew-resize;
-  --cur-nwse: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABDUlEQVR4AeyVwRGDIBREMY0JPWg9MfVoD5DKzG4OmQEBvwKTC447Iij7XL76UH/eOoCXwL7vC2QzWmqvmAeAycdhGHQoY4zGmEJ/cwD6eNJaK2utg7nxBiqdhAmkpn2nBkr7TwGcc8oY80RdVI+f8FEAxk7xAqolxAGAxlxz6MU2AahWEAcAGH8LDkW3oC2GuLtEIcAbxr9qR1sEsa6rRUojdHn3AGgYzsC+XBI0n+dZh/dJzz2A1E05iBJz+okAeGEKgmMlEgPQJAbB/hJdAqDRtm0jX0m2a+gSQGnBxYDFAHzPp2lSOLqYMPmt/4UYgOsPmYxu/SvEAHjCJnsH6An0BHoCPYHmCZx9vz8AAAD//7j4rM4AAAAGSURBVAMAILaxQSuGqA0AAAAASUVORK5CYII=") 11 11, nwse-resize;
-  --cur-nesw: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABJklEQVR4AeyViw2DIBiEtYsJO+g8pfPoDuBk9s7ERHzwEtKkoeEKEeQ+fn7w1fz4VwGCI7Asi4K0QyplN4MB2rZV0zQ1qMWVYN5B0SUYgDMPwyDHcTRs51IUAE37vp+FEGxmURQA9l9JKd/GmCzmnCQY4Mo8RySCAO7MtdafpzlhAdCIYdmLz45h58ppjtOgniamBQDjDoYa9VrQPu353nwdhD9CoJqh6HIEaLBaAWNeOEHmmyOjsbVj6hMAM5wQkJXtVyuPMbobewLgQEJQbFOlzDn3JQA7NpU0p4cXgIOgpHse73mLF4BbgXxYE9M7W8KAI8CME2COwplf7148T/rkurgsAB4lSDpUFsBFWqrPikApE9e8FaBGoEagRuD/I+C6Bdn3BQAA//9hVP6fAAAABklEQVQDADj9t0GUvhLaAAAAAElFTkSuQmCC") 11 11, nesw-resize;
-  --cur-progress: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACTUlEQVR4AeyWu27UQBSGD1TQ5DVogBfgZgspVEiUSHShokM0QVoJjwuEaBAN5AmQ6KkSCXY2SoeoECVvgGhooCL/N2tb9u74shvZVVb+Z86cPTPn87FnZy/a8pMsu+nbOsB8+vRmJQC5qcLkEBWAc84SfUQyKUQFoMQ2n88nh2gArEA4xmNrDYCERSUy2aNDRAGUODwO9aNDtAIo+SQQnQBsCh6HYEarRCeAErMrRq1EJ4D33rwEiHOOrqzEfw02kcLjVxSgTJrnuaVpGlQAsAoQ9ujZ20FiQpfWAMqkQCRJwlyv5sKK7MObp4OkeZ1XA4DkzjkmyMwty8LNQoHwlwIoZfDi/aEdff/b0KfD6tecOERoVBUAiZGiWFgF8Oa9Dy+hfIFEff3yGuRfPr6yvYNfDZ0cL/SV5TR9qgCKwJBcNot7laGrCgozd3Lsbe/qD+ygK7/f2euXoYqhCc6Opg5QJi/DcyqwWIS7wRerAv6UKjzZ3TH0WRWRc9DdK676PwAtd42vFGPvnGPs1bQt6lUFf/3yN0OK4wqTMPpUr0AslqRUBgERiyFZcuNWYqgIWH1pC/d61wdAUrQ+s+bZn8GwdBR22+NaBtXaPoBaaNQkc7Y/y+yxdgLCViQVQDK7r7MCGHd8cPTHvv78F4SNT2kHVeGsANndh8+Vy8IOYBcwuHn7Dh0VQNit2hagPIhs99olmz3Yaej+Pd7ZkJOfRGLDINZsCzDoIOLAiiWt+7YGGOUwqpP12Bwwm6h1ua0r0Lrihl+cA4xegb4ncgoAAP//Zx5FlwAAAAZJREFUAwDjNfpBv4Da8gAAAABJRU5ErkJggg==") 1 1, progress;
-  --cur-wait: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAB+ElEQVR4AexWPUhCURQ+SGEOSkNTWzQ11FIOkYUROLfVXDkIDSGEhYRaFBnV6lSjNDZWEJgZDdbQHBK0BSElyMOK6HzP3/fMp973tAYf57t/nnu/757nffeY6I8ftYBe1mMVwADPETKFgG6zJcCrZATg5jlCphDwmZOkodFpmlsONwz4CzEXJikEYCybSUunR5vfjeAsevgFf8wThVrA2/Pjw0ZOyj4xTCve1Zqw2+2m9/RLF/yZPM0QMrWAPV7lgLHEoJn5NbLZvVXAeCIeg0uIC/jvcy1kagHFRbB67PJklyIXmSpgnB1BHuRal9USgEVD4e0gHXv60C4BfYyXBnQ2tASUouBx2WQa1EbuHotqCcDvchRGLPdyJDwuKxm5exDUEyBHIRG/orFBM91co0sodL97Kjz1BIDI6fMHZPeJSSdqFADaulFPAPn80FDmKfTzisrDwi0tAWAOYPd3qRwtRl5lEvS5gQgA3NRnWgLk3YN8gcmTFSIcUzK3IVHQEhDAFw/kxT0WRRgZBbWAYj6wg3edTH0Qzn4lcBrM/eNUiMIWi0P+YHg+sI7z7p+10W9wDfdQIn8XOFgA8gc310KmiMC/yQduz6NSo2hJPoA7vhlw7A3PB3DHNwPD8wHeVHtM8SdsD6WSpSOgE4FOBFoeAeWhq+79AAAA//8klXC6AAAABklEQVQDABhaR1CWtzdOAAAAAElFTkSuQmCC") 10 11, wait;
-  --cur-no: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADGUlEQVR4AexVMUgbYRR+lk6iODm4uKSCoILYolgQEggURTBBJwULHeqgoghOLeYi7SSIog46FCropCRCSCgEEghUEtoQSIRAmiWLQ6ZgyFRIv+/nLiDaJJcUChK5717+93/fe9+9O++eyX/+q2qgXC47gEMgBPwAGLl2/CvfjxpAo0XgVywW82iatuxwOKw2m+0lI9fMcx9YbNbIAwMoepjJZL6imWVsbEzcbrdcXV1JOBxWkWvmuU8e+c2YuGeAxYLB4PLIyIhqxsKzs7Oyt7cnZ2dnKnLNPE2RRz51zDWCigEUWcQVLTudTikWi9Le3i5+v18uLi5ya2tr2vz8/BIj1tfJZFKsVqvikU8d9U0ZgHhrc3NTFWXzUqkkGxsbks1me7H3u62t7QRwA68HBweXQqFQxQR14GwBpg81Abh34MGycKysgKuU/v5+SafTMj09TROfwPnAPQImThCXDg4OEETdLurBMf3foQygip3jRhTe48nJyZzP56tpApO4Jp86XW/nbzMwDAwkEgmlm5iYYPxisVg+1jIB4jedL7p+ADlTh2Ggs1AoKGF3dzfjLcb8uQ4TtzpfdH0nxWZgGLjr6upSunw+z9jDUx0menS+6Po76szAMHAzPDysdJFIhPENT0Q1E9h/p/NF198gZ+owDASnpqaU8PLyUlKp1Die6PcqgdPfTAQCgV7yQRFdH+RvM1AG0MA7OjqanZmZUdrV1VXG41om5ubmyBPqqGcdlTBxUgZ0/vbOzo50dHRIGO99fHw4CZr4DiMugBN5jgczt7u7q96UfFmRTx1qbAOmj4oBuD/t6+s78ng8FRNDQ0OCqxzf39/Xzs/Pjxmx7uW4jebkU0e96e4QVAzgt6DIit1uP4rH42qszPEer6+vy8LCgjByzTzHTh751DHXCO4ZYAEWwxW99Xq92Wg0Ki6XS5mx4uPDplwzz33yyKeuUTwwwEIoegq8wIPl1DTtCM3C+Pj8ZOSaee4Dp+Q3g0cNGAXRwAusADbgFcDItdfgNBurGmi2eD36loHWBFoTaE3g6U+g1tvwDwAAAP//QxRVygAAAAZJREFUAwDr/8JQmyN9ggAAAABJRU5ErkJggg==") 10 10, not-allowed;
+  --cur-arrow: url("../assets/cursors/arrow.png") 1 1, default;
+  --cur-hand: url("../assets/cursors/hand.png") 6 1, pointer;
+  --cur-text: url("../assets/cursors/text.png") 8 10, text;
+  --cur-move: url("../assets/cursors/move.png") 11 11, move;
+  --cur-ns: url("../assets/cursors/ns.png") 11 11, ns-resize;
+  --cur-ew: url("../assets/cursors/ew.png") 11 11, ew-resize;
+  --cur-nwse: url("../assets/cursors/nwse.png") 11 11, nwse-resize;
+  --cur-nesw: url("../assets/cursors/nesw.png") 11 11, nesw-resize;
+  --cur-progress: url("../assets/cursors/progress.png") 1 1, progress;
+  --cur-wait: url("../assets/cursors/wait.png") 10 11, wait;
+  --cur-no: url("../assets/cursors/no.png") 10 10, not-allowed;
 }
 
-/* Global default XP Arrow across the entire Archive OS */
+/* Global default XP Arrow across the entire Archive OS (direct static URL avoids CSS var() cursor re-decode flicker) */
 html,
 body {
-  cursor: var(--cur-arrow);
+  cursor: url("../assets/cursors/arrow.png") 1 1, default;
 }
 
 /* Authentic Windows XP Titlebars & Window Dragging stay crisp XP Arrow (never macOS grab hand) */
@@ -27,7 +27,7 @@ body.win-dragging *,
 .agent-head,
 .xp-agent-drawer.is-dragging,
 .xp-agent-drawer.is-dragging * {
-  cursor: var(--cur-arrow) !important;
+  cursor: url("../assets/cursors/arrow.png") 1 1, default !important;
 }
 
 /* Interactive controls: Classic Windows XP Pointing Hand */
@@ -58,6 +58,9 @@ input[type="range"],
 .lm-slide-media,
 .lm-tl-photo,
 .lm-tl-card,
+.lm-tl-strip-thumb,
+.lm-tl-item,
+.lm-tl-date-btn,
 .p-tile,
 .rail-mo,
 .aim-tab,

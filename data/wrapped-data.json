@@ -3245,6 +3245,35 @@
       "camera": "us",
       "title": "2am Diner Life Reset",
       "subtitle": "Everyone swore off staying out past midnight on Jan 1, then ended up in a fluorescent Midtown booth eating pancakes at 2:30am.",
+      "takeaways": [
+        "New Year curfew promises lasted 16 days before the 2:30am Midtown diner booth reset.",
+        "M's winter subway playlist became the shared commute soundtrack across all four phones."
+      ],
+      "chapters": [
+        {
+          "date": "2026-01-17",
+          "title": "2:30am Pancake Technicality",
+          "summary": "Everyone met up in Midtown after swearing off late nights and defended diner pancakes as early breakfast.",
+          "who": "J",
+          "quote": "ordering pancakes at 2:30am is technically breakfast so the resolution still counts",
+          "reactCount": 14,
+          "photoSrcs": [
+            "media/sample/01-nyc-diner.jpg"
+          ]
+        },
+        {
+          "date": "2026-01-24",
+          "title": "Winter Commute Tape Swap",
+          "summary": "M dropped a 38-minute beat tape that sparked a two-hour rating thread over subway headphones.",
+          "who": "M",
+          "reactCount": 8,
+          "photoSrcs": [
+            "media/sample/14-airport-gate.jpg",
+            "media/sample/04-brooklyn-rooftop.jpg",
+            "media/sample/01-nyc-diner.jpg"
+          ]
+        }
+      ],
       "quote": "ordering pancakes at 2:30am is technically breakfast so the resolution still counts",
       "quoteWho": "J",
       "quoteDate": "2026-01-17",
@@ -3268,6 +3297,24 @@
       "camera": "us",
       "title": "Snowed In With Zero Oil",
       "subtitle": "Booked a cheap Tahoe cabin for Presidents Day, got snowed in for 36 hours, and lived on frozen dumplings and one deck of cards.",
+      "takeaways": [
+        "36 hours snowed in at a $140/night Tahoe cabin exposed catastrophic grocery planning.",
+        "Three Bluetooth speakers made the packing list while basic cooking oil did not."
+      ],
+      "chapters": [
+        {
+          "date": "2026-02-14",
+          "title": "Cabin Grocery Cross-Examination",
+          "summary": "Frozen dumplings met a completely dry skillet and turned Presidents Day into an inventory trial.",
+          "who": "M",
+          "quote": "who packed three bluetooth speakers and zero cooking oil",
+          "reactCount": 19,
+          "photoSrcs": [
+            "media/sample/02-tahoe-cabin.jpg",
+            "media/sample/01-nyc-diner.jpg"
+          ]
+        }
+      ],
       "quote": "who packed three bluetooth speakers and zero cooking oil",
       "quoteWho": "M",
       "quoteDate": "2026-02-14",
@@ -3291,6 +3338,34 @@
       "camera": "americas",
       "title": "Midnight Taco Audit",
       "subtitle": "Five days in CDMX turned into a fiercely defended spreadsheet ranking nineteen street taco stands by lime-to-cilantro ratio.",
+      "takeaways": [
+        "J's 5:45am Crocs sprint through JFK security set a permanent group record for cutting it too close.",
+        "Five days in Mexico City produced a 19-stand street taco spreadsheet graded on salsa heat and stool wobble."
+      ],
+      "chapters": [
+        {
+          "date": "2026-03-19",
+          "title": "Terminal 4 Crocs Sprint",
+          "summary": "Live flight tracker panic as J boarded AM 409 with ninety seconds before the gate closed.",
+          "who": "J",
+          "quote": "in the uber. 4 mins out",
+          "reactCount": 15,
+          "photoSrcs": [
+            "media/sample/03-cdmx-tacos.jpg"
+          ]
+        },
+        {
+          "date": "2026-03-21",
+          "title": "The 19-Stand Al Pastor Audit",
+          "summary": "T pinned every late-night Roma Norte and Centro street stand into a fiercely defended ranking.",
+          "who": "T",
+          "quote": "if a plastic stool does not wobble slightly i do not trust the salsa",
+          "reactCount": 21,
+          "photoSrcs": [
+            "media/sample/03-cdmx-tacos.jpg"
+          ]
+        }
+      ],
       "quote": "if a plastic stool does not wobble slightly i do not trust the salsa",
       "quoteWho": "T",
       "quoteDate": "2026-03-21",
@@ -3314,6 +3389,24 @@
       "camera": "us",
       "title": "Tar-Paper Rooftop Season",
       "subtitle": "First warm Friday in Brooklyn. Folding chairs, lukewarm pizza, and a 45-minute tribunal over whether J actually ran a 5K.",
+      "takeaways": [
+        "Brooklyn tar-paper rooftop season opened with folding chairs, lukewarm pizza, and a Strava tribunal.",
+        "Spring movie watchlists and side-project links started piling up faster than anyone finished them."
+      ],
+      "chapters": [
+        {
+          "date": "2026-04-18",
+          "title": "Rooftop Strava Tribunal",
+          "summary": "J's suspiciously paused 5K screenshot triggered 45 minutes of forensic GPS debate.",
+          "who": "J",
+          "quote": "strava paused itself at mile one, that is between me and god",
+          "reactCount": 16,
+          "photoSrcs": [
+            "media/sample/04-brooklyn-rooftop.jpg",
+            "media/sample/13-concert-pit.jpg"
+          ]
+        }
+      ],
       "quote": "strava paused itself at mile one, that is between me and god",
       "quoteWho": "J",
       "quoteDate": "2026-04-18",
@@ -3337,6 +3430,24 @@
       "camera": "world",
       "title": "Rainy Shinjuku Side Quest",
       "subtitle": "M and T missed the last train in Shinjuku, ducked into a six-seat ramen counter, and sent blurry neon updates until 4am.",
+      "takeaways": [
+        "Missing the last train in Shinjuku led to the highest-rated meal of the entire year at a six-seat counter.",
+        "Late-night Tokyo dub sets and rainy alley photos turned the chat into a 4am travel dispatch."
+      ],
+      "chapters": [
+        {
+          "date": "2026-05-16",
+          "title": "1:40am Shinjuku Alley Ramen",
+          "summary": "Stranded after last train, M and T pointed at a faded wall photo and struck gold.",
+          "who": "T",
+          "quote": "just pointed at a picture on the wall and got the best bowl of my life",
+          "reactCount": 22,
+          "photoSrcs": [
+            "media/sample/05-tokyo-izakaya.jpg",
+            "media/sample/16-seoul-bbq.jpg"
+          ]
+        }
+      ],
       "quote": "just pointed at a picture on the wall and got the best bowl of my life",
       "quoteWho": "T",
       "quoteDate": "2026-05-16",
@@ -3360,6 +3471,23 @@
       "camera": "world",
       "title": "Tram 28 Cardio Crisis",
       "subtitle": "S and J tried to climb every hill in Alfama in leather loafers, swore they were moving to Portugal by Tuesday, and lived on custard tarts.",
+      "takeaways": [
+        "Alfama cobblestones vs. smooth leather loafers became the defining physical conflict of June.",
+        "Half the group priced one-way Europe apartments after two days of custard tarts and rainy London pubs."
+      ],
+      "chapters": [
+        {
+          "date": "2026-06-19",
+          "title": "Tram 28 Loafers Incident",
+          "summary": "S and J attempted every steep hill in Lisbon without sneakers and filed formal calf grievances.",
+          "who": "S",
+          "quote": "my calves are filing a formal complaint with the city of lisbon",
+          "reactCount": 17,
+          "photoSrcs": [
+            "media/sample/06-lisbon-tram.jpg"
+          ]
+        }
+      ],
       "quote": "my calves are filing a formal complaint with the city of lisbon",
       "quoteWho": "S",
       "quoteDate": "2026-06-19",
@@ -3383,6 +3511,23 @@
       "camera": "us",
       "title": "Highway 1 Zero-Signal Run",
       "subtitle": "Rented hatchback up the California coast. Six hours with zero cell service, three spilled iced coffees, and an undefeated playlist.",
+      "takeaways": [
+        "Six hours with zero cell service on Highway 1 enforced the strictest aux-cord treaty of 2026.",
+        "The second LTE came back near Cambria, forty cached coastal photos hit the thread at once."
+      ],
+      "chapters": [
+        {
+          "date": "2026-07-12",
+          "title": "Highway 1 Fog Bank Aux Treaty",
+          "summary": "A rented hatchback, three spilled iced coffees, and an undefeated offline playlist above Big Sur.",
+          "who": "M",
+          "quote": "nobody touch the aux until we clear this fog bank",
+          "reactCount": 13,
+          "photoSrcs": [
+            "media/sample/07-bigsur-roadtrip.jpg"
+          ]
+        }
+      ],
       "quote": "nobody touch the aux until we clear this fog bank",
       "quoteWho": "M",
       "quoteDate": "2026-07-12",
@@ -3406,6 +3551,23 @@
       "camera": "us",
       "title": "Lakefront Concrete Sunset",
       "subtitle": "Late-August reunion on the Chicago seawall. Ten minutes complaining about humidity, then staying until the streetlights blinked on.",
+      "takeaways": [
+        "Chicago lakefront reunion turned humidity complaints into a sunset stay until the streetlights clicked on.",
+        "Two spare club tickets dropped 20 minutes before doors produced the sweatiest encore of the year."
+      ],
+      "chapters": [
+        {
+          "date": "2026-08-22",
+          "title": "20-Minute Basement Club Sprint",
+          "summary": "S dropped two last-minute tickets and somehow dragged everyone out of sweatpants in time for the encore.",
+          "who": "M",
+          "quote": "okay fine best set of the year, my ears are cooked",
+          "reactCount": 18,
+          "photoSrcs": [
+            "media/sample/08-chicago-lake.jpg"
+          ]
+        }
+      ],
       "quote": "lake michigan really tricks your brain into thinking it is an ocean",
       "quoteWho": "S",
       "quoteDate": "2026-08-22",
@@ -3429,6 +3591,23 @@
       "camera": "us",
       "title": "Ferry Deck Wind Advisory",
       "subtitle": "Fall arrived early on the Puget Sound ferry. M insisted on standing outside in a hoodie while everyone guarded clam chowder indoors.",
+      "takeaways": [
+        "Fall arrived on the Bainbridge ferry with M insisting sideways rain was just aggressive mist.",
+        "Everyone traded long moody watchlists and retro CRT shader links as the weather cooled down."
+      ],
+      "chapters": [
+        {
+          "date": "2026-09-14",
+          "title": "Puget Sound Deck Wind Advisory",
+          "summary": "M held the outside ferry rail alone in a hoodie while everyone guarded clam chowder indoors.",
+          "who": "M",
+          "quote": "it is not raining it is just aggressive mist, get out here",
+          "reactCount": 11,
+          "photoSrcs": [
+            "media/sample/09-seattle-ferry.jpg"
+          ]
+        }
+      ],
       "quote": "it is not raining it is just aggressive mist, get out here",
       "quoteWho": "M",
       "quoteDate": "2026-09-14",
@@ -3452,6 +3631,23 @@
       "camera": "world",
       "title": "Midnight Konbini Runs",
       "subtitle": "Autumn trip to Japan where eighty percent of the camera roll turned out to be egg sandos and glowing corner stores at midnight.",
+      "takeaways": [
+        "Eighty percent of the Kyoto camera roll turned out to be midnight 7-Eleven egg sandos and glowing corner stores.",
+        "An unpaid June Lisbon cab debt resurfaced at 1:33am over charcoal pork belly in Seoul."
+      ],
+      "chapters": [
+        {
+          "date": "2026-10-18",
+          "title": "1:33am Seoul BBQ Cab Trial",
+          "summary": "June receipts came out over Euljiro charcoal grill until J surrendered and bought the next round.",
+          "who": "J",
+          "quote": "7-eleven in japan ruined every grocery store back home for me",
+          "reactCount": 20,
+          "photoSrcs": [
+            "media/sample/10-kyoto-konbini.jpg"
+          ]
+        }
+      ],
       "quote": "7-eleven in japan ruined every grocery store back home for me",
       "quoteWho": "J",
       "quoteDate": "2026-10-18",
@@ -3475,6 +3671,23 @@
       "camera": "us",
       "title": "6am Bagel Smuggling",
       "subtitle": "Freezing November weekend in Montreal ended with T packing two dozen hot wood-fired sesame bagels into a personal-item backpack.",
+      "takeaways": [
+        "T engineered a personal-item carry-on layout to smuggle 24 hot wood-fired Montreal bagels through TSA.",
+        "Thanksgiving flight delays kept the chat running on airport gate photos and bakery rankings."
+      ],
+      "chapters": [
+        {
+          "date": "2026-11-21",
+          "title": "The 24-Bagel Carry-On Heist",
+          "summary": "6am Mile End sesame bagels packed warm into a single backpack before morning security.",
+          "who": "T",
+          "quote": "tsa is about to witness the greatest carb heist of 2026",
+          "reactCount": 16,
+          "photoSrcs": [
+            "media/sample/11-montreal-bagels.jpg"
+          ]
+        }
+      ],
       "quote": "tsa is about to witness the greatest carb heist of 2026",
       "quoteWho": "T",
       "quoteDate": "2026-11-21",
@@ -3498,6 +3711,23 @@
       "camera": "us",
       "title": "Art Deco Year-End Meltdown",
       "subtitle": "Escaped the freeze for Miami Beach. Neon palms, terrible 1am karaoke, and everyone admitting 2026 somehow went crazy.",
+      "takeaways": [
+        "Miami Beach year-end escape devolved into an unforgivable 1am karaoke playlist nobody will delete.",
+        "December closed with four timezones arguing over a $6 bagel and half-booking 2027 flights."
+      ],
+      "chapters": [
+        {
+          "date": "2026-12-27",
+          "title": "Miami 1am Karaoke & Year-End Audit",
+          "summary": "Pastel Art Deco palms, blown-out karaoke vocals, and recycled January bad takes.",
+          "who": "J",
+          "quote": "how are we somehow all in four different timezones arguing about a $6 bagel",
+          "reactCount": 24,
+          "photoSrcs": [
+            "media/sample/12-miami-neon.jpg"
+          ]
+        }
+      ],
       "quote": "how are we somehow all in four different timezones arguing about a $6 bagel",
       "quoteWho": "J",
       "quoteDate": "2026-12-27",

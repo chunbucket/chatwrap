@@ -1179,7 +1179,7 @@ def write_build_status(scratch_dir: pathlib.Path, phase: str, step: int, total_s
     if progress is not None:
         payload["progress"] = max(0, min(100, int(round(progress))))
     if year is not None:
-        payload["year"] = int(year)
+        payload["year"] = "all" if str(year).lower() == "all" else int(year)
     if final_chat_name:
         payload["chatName"] = final_chat_name
     if final_is_dm:
@@ -1588,8 +1588,15 @@ def main(argv=None):
     try:
         sel = json.loads(state_path.read_text(encoding="utf-8"))
         chat_id = int(sel["chat_id"])
-        year = int(sel["year"])
-        if year < 2008 or year > 2100 or chat_id < 0:
+        raw_year = sel["year"]
+        is_all_time = str(raw_year).strip().lower() == "all"
+        if is_all_time:
+            year = datetime.date.today().year
+        else:
+            year = int(raw_year)
+            if year < 2008 or year > 2100:
+                raise ValueError("out_of_range")
+        if chat_id < 0:
             raise ValueError("out_of_range")
     except Exception:
         emit_error("selection_state_invalid")
@@ -1736,14 +1743,18 @@ def main(argv=None):
             "m.attributedBody" if (args.include_redacted_text and has_attr_body) else "NULL",
             "m.payload_data" if (args.include_redacted_text and has_payload_data) else "NULL",
         ]
-        # Date-bounded query (padded +/-2 days, supporting both nanosecond & legacy second epochs + invalid/null dates)
-        pad_sec = 2 * 86400
-        start_sec = int(datetime.datetime(year, 1, 1, tzinfo=datetime.timezone.utc).timestamp() - APPLE_EPOCH_OFFSET) - pad_sec
-        end_sec = int(datetime.datetime(year + 1, 1, 1, tzinfo=datetime.timezone.utc).timestamp() - APPLE_EPOCH_OFFSET) + pad_sec
-        start_ns_pad = start_sec * 1_000_000_000
-        end_ns_pad = end_sec * 1_000_000_000
-        date_filter_sql = "(m.date IS NULL OR typeof(m.date) NOT IN ('integer', 'real') OR (m.date >= ? AND m.date < ?) OR (m.date >= ? AND m.date < ?))"
-        date_filter_params = (start_ns_pad, end_ns_pad, start_sec, end_sec)
+        # Date-bounded query (padded +/-2 days, or full lifespan when All Time)
+        if is_all_time:
+            date_filter_sql = "1=1"
+            date_filter_params = ()
+        else:
+            pad_sec = 2 * 86400
+            start_sec = int(datetime.datetime(year, 1, 1, tzinfo=datetime.timezone.utc).timestamp() - APPLE_EPOCH_OFFSET) - pad_sec
+            end_sec = int(datetime.datetime(year + 1, 1, 1, tzinfo=datetime.timezone.utc).timestamp() - APPLE_EPOCH_OFFSET) + pad_sec
+            start_ns_pad = start_sec * 1_000_000_000
+            end_ns_pad = end_sec * 1_000_000_000
+            date_filter_sql = "(m.date IS NULL OR typeof(m.date) NOT IN ('integer', 'real') OR (m.date >= ? AND m.date < ?) OR (m.date >= ? AND m.date < ?))"
+            date_filter_params = (start_ns_pad, end_ns_pad, start_sec, end_sec)
 
         handle_re = compile_handle_regex(raw_handle_strings)
         denylist_re = compile_denylist_regex(denylist_terms)
@@ -1759,15 +1770,17 @@ def main(argv=None):
             (chat_id, *date_filter_params),
         ).fetchall()
 
-        days_in_year = 366 if calendar.isleap(year) else 365
         daily_map = {}
-        start_date = datetime.date(year, 1, 1)
-        for i in range(days_in_year):
-            ds = (start_date + datetime.timedelta(days=i)).isoformat()
-            entry = {"date": ds, "total": 0}
-            for m in member_ids:
-                entry[m] = 0
-            daily_map[ds] = entry
+        if not is_all_time:
+            days_in_year = 366 if calendar.isleap(year) else 365
+            start_date = datetime.date(year, 1, 1)
+            for i in range(days_in_year):
+                ds = (start_date + datetime.timedelta(days=i)).isoformat()
+                entry = {"date": ds, "total": 0}
+                for m in member_ids:
+                    entry[m] = 0
+                daily_map[ds] = entry
+        ym_counts = {}
 
         month_counts = [0] * 12
         total_messages = 0
@@ -1797,11 +1810,12 @@ def main(argv=None):
             if dt is None:
                 unparsed_dates += 1
                 continue
-            if dt.year != year:
+            if not is_all_time and dt.year != year:
                 continue
             local_dt = dt.astimezone()
             ds = local_dt.date().isoformat()
             mo = local_dt.month
+            ym_key = ds[:7]
             hhmm = local_dt.strftime("%H:%M")
             ts_sec = int(dt.timestamp())
             who = me_label if is_from_me else handle_map.get(int(hid or 0), member_ids[1])
@@ -1830,10 +1844,15 @@ def main(argv=None):
                 total_threads += 1
                 tg = str(thread_guid)
                 replies_by_guid[tg] = replies_by_guid.get(tg, 0) + 1
-            if ds in daily_map:
-                daily_map[ds]["total"] += 1
-                daily_map[ds][who] = daily_map[ds].get(who, 0) + 1
+            if ds not in daily_map:
+                entry = {"date": ds, "total": 0}
+                for m_id in member_ids:
+                    entry[m_id] = 0
+                daily_map[ds] = entry
+            daily_map[ds]["total"] += 1
+            daily_map[ds][who] = daily_map[ds].get(who, 0) + 1
             month_counts[mo - 1] += 1
+            ym_counts[ym_key] = ym_counts.get(ym_key, 0) + 1
 
             if args.include_redacted_text:
                 body_str = text_val or ""
@@ -2169,65 +2188,166 @@ def main(argv=None):
                             "_bytes": abs_dst.stat().st_size if abs_dst.is_file() else 0,
                         })
 
-        # Build 12 honest month-by-month entries (Jan..Dec) with photos aligned to peak milestone days/cities
-        photos_by_month = {m: [] for m in range(1, 13)}
-        for ph in exported_photos:
-            photos_by_month[int(ph["month"][5:7])].append(ph)
+        # Fill continuous calendar days for All Time wraps so waveform spacing is linear
+        if is_all_time:
+            if daily_map:
+                min_ds = min(daily_map.keys())
+                max_ds = max(daily_map.keys())
+                start_d = datetime.date.fromisoformat(min_ds)
+                end_d = datetime.date.fromisoformat(max_ds)
+                cur_d = start_d
+                while cur_d <= end_d:
+                    ds_k = cur_d.isoformat()
+                    if ds_k not in daily_map:
+                        entry = {"date": ds_k, "total": 0}
+                        for m_id in member_ids:
+                            entry[m_id] = 0
+                        daily_map[ds_k] = entry
+                    cur_d += datetime.timedelta(days=1)
+                year = end_d.year
+                span_start_yr = start_d.year
+                span_end_yr = end_d.year
+            else:
+                span_start_yr = year
+                span_end_yr = year
+                start_date = datetime.date(year, 1, 1)
+                for i in range(365):
+                    ds = (start_date + datetime.timedelta(days=i)).isoformat()
+                    daily_map[ds] = {"date": ds, "total": 0, **{m_id: 0 for m_id in member_ids}}
+        else:
+            span_start_yr = year
+            span_end_yr = year
 
-        peak_day_by_month = {}
-        for ds, entry in daily_map.items():
-            mo_i = int(ds[5:7])
-            tot = int(entry.get("total", 0))
-            if mo_i not in peak_day_by_month or tot > peak_day_by_month[mo_i][1]:
-                peak_day_by_month[mo_i] = (ds, tot)
-
+        # Build 12 honest month/era entries with photos aligned to peak milestone days/cities
         landmarks = []
         monthly_summaries = []
-        for m in range(1, 13):
-            mo_name = MONTH_NAMES[m - 1]
-            mo_photos = photos_by_month[m]
-            mo_city_counts = {}
-            for p in mo_photos:
-                c = p.get("city")
-                if c and c != "Unmapped":
-                    mo_city_counts[c] = mo_city_counts.get(c, 0) + 1
-            mo_cities = [c for c, _ in sorted(mo_city_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
-            primary_city = mo_cities[0] if mo_cities else "Unmapped"
-            peak_ds = peak_day_by_month.get(m, (f"{year}-{m:02d}-15", 0))[0]
-            peak_day_num = int(peak_ds[8:10])
-            rep_photo = None
-            if mo_photos:
-                rep_photo = max(
-                    mo_photos,
-                    key=lambda p: (
-                        p.get("reacts", 0) * 20
-                        + (14 if (primary_city != "Unmapped" and p.get("city") == primary_city) else 0)
-                        + max(0.0, 10.0 - abs(int(p["date"][8:10]) - peak_day_num) * 0.7)
-                        + (6 if p.get("lat") is not None else 0)
-                        + min(10.0, p.get("_bytes", 0) / 30000.0)
-                    ),
-                )
-            lm_date = rep_photo["date"] if rep_photo else peak_ds
-            lm_city = rep_photo["city"] if (rep_photo and rep_photo.get("city") != "Unmapped") else primary_city
-            landmarks.append({
-                "month": f"{year}-{m:02d}",
-                "date": lm_date,
-                "dateLabel": f"{year}.{m:02d}",
-                "city": lm_city,
-                "cities": " · ".join(mo_cities[:3]),
-                "title": f"{mo_name} {year}",
-                "subtitle": "Local placeholder — edit locally on disk or fill after user-approved Option B review.",
-                "quote": "",
-                "quoteWho": "",
-                "quoteDate": "",
-                "photo": rep_photo["src"] if rep_photo else "",
-                "msgCount": month_counts[m - 1],
-                "photoDate": rep_photo["date"] if rep_photo else "",
-                "photoCity": rep_photo["city"] if rep_photo else "",
-                "photoWho": rep_photo["who"] if rep_photo else "",
-                "photoCaption": "",
-            })
-            monthly_summaries.append(f"{m:02d}/{year} — {mo_name}: {month_counts[m - 1]} messages (placeholder summary).")
+        if is_all_time and span_end_yr > span_start_yr:
+            photos_by_ym = {}
+            for ph in exported_photos:
+                photos_by_ym.setdefault(ph["month"], []).append(ph)
+            peak_day_by_ym = {}
+            for ds, entry in daily_map.items():
+                ymk = ds[:7]
+                tot = int(entry.get("total", 0))
+                if ymk not in peak_day_by_ym or tot > peak_day_by_ym[ymk][1]:
+                    peak_day_by_ym[ymk] = (ds, tot)
+            active_yms = [k for k, v in ym_counts.items() if v > 0]
+            if len(active_yms) > 12:
+                top_yms = sorted(active_yms, key=lambda k: (-ym_counts.get(k, 0), k))[:12]
+                selected_yms = sorted(top_yms)
+            else:
+                selected_yms = sorted(active_yms) or [f"{year}-{m:02d}" for m in range(1, 13)]
+            for ymk in selected_yms:
+                yr_n = int(ymk[:4])
+                mo_n = int(ymk[5:7])
+                mo_name = MONTH_NAMES[mo_n - 1]
+                mo_photos = photos_by_ym.get(ymk, [])
+                mo_city_counts = {}
+                for p in mo_photos:
+                    c = p.get("city")
+                    if c and c != "Unmapped":
+                        mo_city_counts[c] = mo_city_counts.get(c, 0) + 1
+                mo_cities = [c for c, _ in sorted(mo_city_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+                primary_city = mo_cities[0] if mo_cities else "Unmapped"
+                peak_ds = peak_day_by_ym.get(ymk, (f"{ymk}-15", 0))[0]
+                peak_day_num = int(peak_ds[8:10])
+                rep_photo = None
+                if mo_photos:
+                    rep_photo = max(
+                        mo_photos,
+                        key=lambda p: (
+                            p.get("reacts", 0) * 20
+                            + (14 if (primary_city != "Unmapped" and p.get("city") == primary_city) else 0)
+                            + max(0.0, 10.0 - abs(int(p["date"][8:10]) - peak_day_num) * 0.7)
+                            + (6 if p.get("lat") is not None else 0)
+                            + min(10.0, p.get("_bytes", 0) / 30000.0)
+                        ),
+                    )
+                lm_date = rep_photo["date"] if rep_photo else peak_ds
+                lm_city = rep_photo["city"] if (rep_photo and rep_photo.get("city") != "Unmapped") else primary_city
+                cnt_ym = ym_counts.get(ymk, 0)
+                landmarks.append({
+                    "month": ymk,
+                    "monthKey": ymk,
+                    "monthLabel": f"{mo_name[:3]} {yr_n}",
+                    "date": lm_date,
+                    "dateLabel": f"{mo_name} {yr_n}",
+                    "city": lm_city,
+                    "cities": " · ".join(mo_cities[:3]),
+                    "title": f"{mo_name} {yr_n}",
+                    "subtitle": "Local placeholder — edit locally on disk or fill after user-approved Option B review.",
+                    "takeaways": [],
+                    "chapters": [],
+                    "quote": "",
+                    "quoteWho": "",
+                    "quoteDate": "",
+                    "photo": rep_photo["src"] if rep_photo else "",
+                    "msgCount": cnt_ym,
+                    "photoDate": rep_photo["date"] if rep_photo else "",
+                    "photoCity": rep_photo["city"] if rep_photo else "",
+                    "photoWho": rep_photo["who"] if rep_photo else "",
+                    "photoCaption": "",
+                })
+                monthly_summaries.append(f"{mo_name} {yr_n}: {cnt_ym} messages (placeholder summary).")
+        else:
+            photos_by_month = {m: [] for m in range(1, 13)}
+            for ph in exported_photos:
+                photos_by_month[int(ph["month"][5:7])].append(ph)
+
+            peak_day_by_month = {}
+            for ds, entry in daily_map.items():
+                mo_i = int(ds[5:7])
+                tot = int(entry.get("total", 0))
+                if mo_i not in peak_day_by_month or tot > peak_day_by_month[mo_i][1]:
+                    peak_day_by_month[mo_i] = (ds, tot)
+
+            for m in range(1, 13):
+                mo_name = MONTH_NAMES[m - 1]
+                mo_photos = photos_by_month[m]
+                mo_city_counts = {}
+                for p in mo_photos:
+                    c = p.get("city")
+                    if c and c != "Unmapped":
+                        mo_city_counts[c] = mo_city_counts.get(c, 0) + 1
+                mo_cities = [c for c, _ in sorted(mo_city_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+                primary_city = mo_cities[0] if mo_cities else "Unmapped"
+                peak_ds = peak_day_by_month.get(m, (f"{year}-{m:02d}-15", 0))[0]
+                peak_day_num = int(peak_ds[8:10])
+                rep_photo = None
+                if mo_photos:
+                    rep_photo = max(
+                        mo_photos,
+                        key=lambda p: (
+                            p.get("reacts", 0) * 20
+                            + (14 if (primary_city != "Unmapped" and p.get("city") == primary_city) else 0)
+                            + max(0.0, 10.0 - abs(int(p["date"][8:10]) - peak_day_num) * 0.7)
+                            + (6 if p.get("lat") is not None else 0)
+                            + min(10.0, p.get("_bytes", 0) / 30000.0)
+                        ),
+                    )
+                lm_date = rep_photo["date"] if rep_photo else peak_ds
+                lm_city = rep_photo["city"] if (rep_photo and rep_photo.get("city") != "Unmapped") else primary_city
+                landmarks.append({
+                    "month": f"{year}-{m:02d}",
+                    "date": lm_date,
+                    "dateLabel": f"{year}.{m:02d}",
+                    "city": lm_city,
+                    "cities": " · ".join(mo_cities[:3]),
+                    "title": f"{mo_name} {year}",
+                    "subtitle": "Local placeholder — edit locally on disk or fill after user-approved Option B review.",
+                    "takeaways": [],
+                    "chapters": [],
+                    "quote": "",
+                    "quoteWho": "",
+                    "quoteDate": "",
+                    "photo": rep_photo["src"] if rep_photo else "",
+                    "msgCount": month_counts[m - 1],
+                    "photoDate": rep_photo["date"] if rep_photo else "",
+                    "photoCity": rep_photo["city"] if rep_photo else "",
+                    "photoWho": rep_photo["who"] if rep_photo else "",
+                    "photoCaption": "",
+                })
+                monthly_summaries.append(f"{m:02d}/{year} — {mo_name}: {month_counts[m - 1]} messages (placeholder summary).")
 
         photo_context = []
         if args.include_redacted_text and exported_photos:
@@ -2256,6 +2376,16 @@ def main(argv=None):
                         else:
                             after.append(line)
                     nearby = before[-3:] + after[:4]
+                # Attach a compact redacted narrative context snippet directly to the photo when Option B is consented
+                ctx_snippet = same_txt
+                if not ctx_snippet and nearby:
+                    for nb in nearby:
+                        body = nb.split(": ", 1)[1] if ": " in nb else nb
+                        if body and not body.lower().startswith("http") and len(body) >= 6:
+                            ctx_snippet = body[:140]
+                            break
+                if ctx_snippet:
+                    ph["context"] = ctx_snippet
                 photo_context.append({
                     "src": ph["src"],
                     "date": ph["date"],
@@ -2283,14 +2413,18 @@ def main(argv=None):
             clean_title = f"{member_ids[0]}, {member_ids[1]} & {member_ids[2]}"[:48]
         else:
             clean_title = "GROUP CHAT"
+        meta_obj = {
+            "title": clean_title,
+            "year": year,
+            "closingQuote": "Local archive generated on this machine.",
+            "closingAttr": "",
+            "members": [{"id": m} for m in member_ids],
+        }
+        if is_all_time:
+            meta_obj["scope"] = "all_time"
+            meta_obj["yearLabel"] = f"{span_start_yr}–{span_end_yr}" if span_end_yr > span_start_yr else str(year)
         wrapped_data = {
-            "meta": {
-                "title": clean_title,
-                "year": year,
-                "closingQuote": "Local archive generated on this machine.",
-                "closingAttr": "",
-                "members": [{"id": m} for m in member_ids],
-            },
+            "meta": meta_obj,
             "totals": {
                 "messages": total_messages,
                 "tapbacks": total_tapbacks,

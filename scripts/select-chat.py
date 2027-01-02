@@ -56,10 +56,25 @@ def launch_browser(url: str) -> bool:
         return False
 
 
-def year_apple_ns_bounds(year: int):
+def parse_year_val(raw, fallback=2026):
+    s = str(raw if raw is not None else fallback).strip().lower()
+    if s == "all":
+        return "all"
+    try:
+        yr = int(s)
+        if 2008 <= yr <= 2100:
+            return yr
+    except ValueError:
+        pass
+    return fallback
+
+
+def year_apple_ns_bounds(year):
     """Return local-time (start_ns, end_ns) bounds in Apple CoreData epoch nanoseconds."""
-    start_dt = datetime.datetime(year, 1, 1, 0, 0, 0).astimezone()
-    end_dt = datetime.datetime(year + 1, 1, 1, 0, 0, 0).astimezone()
+    if year == "all":
+        return -(10**18), 10**18
+    start_dt = datetime.datetime(int(year), 1, 1, 0, 0, 0).astimezone()
+    end_dt = datetime.datetime(int(year) + 1, 1, 1, 0, 0, 0).astimezone()
     start_ns = int((start_dt.timestamp() - 978307200) * 1_000_000_000)
     end_ns = int((end_dt.timestamp() - 978307200) * 1_000_000_000)
     return start_ns, end_ns
@@ -470,7 +485,7 @@ def write_selection(
 
     payload = {
         "chat_id": int(chat_id),
-        "year": int(year),
+        "year": "all" if year == "all" else int(year),
         "mode": "full_consented" if (mode == "full_consented" and consent) else "metadata_only",
         "consent": bool(mode == "full_consented" and consent),
         "export_media": bool(export_media),
@@ -526,6 +541,11 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
         span = f"{c['first_day']} .. {c['last_day']}"
         dm_pill = '<span class="dm-pill">DM</span>' if c.get("is_dm") else ""
         row_ico = dm_icon_uri if c.get("is_dm") else grp_icon_uri
+        meta_line = (
+            f"{c['members']} members · {c['total_msgs']:,} msgs all-time · {html.escape(span)}"
+            if year == "all"
+            else f"{c['members']} members · {c['year_msgs']:,} msgs in {year} ({c['total_msgs']:,} total) · {html.escape(span)}"
+        )
         rows_html.append(
             f"""
             <label class="row" data-search="{html.escape((c['name'] + (' dm direct message' if c.get('is_dm') else '') + ' ' + str(c['members']) + ' members ' + span).lower())}">
@@ -533,7 +553,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
               <img class="row-ico" src="{row_ico}" width="18" height="18" alt="">
               <span class="row-main">
                 <span class="row-name">{html.escape(c['name'])}{dm_pill}</span>
-                <span class="row-meta">{c['members']} members · {c['year_msgs']:,} msgs in {year} ({c['total_msgs']:,} total) · {html.escape(span)}</span>
+                <span class="row-meta">{meta_line}</span>
               </span>
             </label>
             """
@@ -543,7 +563,8 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
         list_body = "\n".join(rows_html)
         submit_attr = ""
     else:
-        list_body = f'<div class="empty">No chats with messages found for {year}. Try another year above.</div>'
+        yr_lbl = "All Time" if year == "all" else str(year)
+        list_body = f'<div class="empty">No chats with messages found for {yr_lbl}. Try another year above.</div>'
         submit_attr = " disabled"
 
     back_link_html = (
@@ -551,9 +572,11 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
         if back_url
         else ""
     )
-    year_choices = sorted(set(range(min(year, 2016), max(year, 2026) + 1)), reverse=True)
-    year_options_html = "\n".join(
-        f'<option value="{y}"{" selected" if y == year else ""}>{y}</option>' for y in year_choices
+    ref_yr = 2026 if year == "all" else int(year)
+    year_choices = sorted(set(range(min(ref_yr, 2016), max(ref_yr, 2026) + 1)), reverse=True)
+    year_options_html = (
+        f'<option value="all"{" selected" if year == "all" else ""}>All Time</option>\n'
+        + "\n".join(f'<option value="{y}"{" selected" if y == year else ""}>{y}</option>' for y in year_choices)
     )
     norm_base = base_path.rstrip("/") if base_path else ""
     year_action = norm_base or "/"
@@ -572,7 +595,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
   <title>Chatwrap</title>
   <link rel="icon" type="image/svg+xml" href="/assets/xp-computer.svg?v=2">
   <link rel="stylesheet" href="/styles/crt.css">
-  <link rel="stylesheet" href="/styles/xp-cursors.css?v=2">
+  <link rel="stylesheet" href="/styles/xp-cursors.css?v=3">
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -1124,7 +1147,7 @@ def main(argv=None):
         description="Local-only 127.0.0.1 browser chooser for macOS iMessage group chats (no URL, token, or metadata printed to stdout)."
     )
     parser.add_argument("--db", default=os.path.expanduser("~/Library/Messages/chat.db"), help="Path to chat.db")
-    parser.add_argument("--year", type=int, default=2026, help="Initial calendar year to display")
+    parser.add_argument("--year", default="2026", help="Initial calendar year to display (YYYY or 'all')")
     parser.add_argument("--limit", type=int, default=50, help="Max chats to display in browser UI")
     parser.add_argument("--state", default=str(DEFAULT_STATE), help="Ignored local JSON file to write selection")
     parser.add_argument("--port", type=int, default=4741, help="Localhost port (0 for ephemeral)")
@@ -1286,6 +1309,17 @@ def main(argv=None):
             "/assets/texture-grain.jpg": ("assets/texture-grain.jpg", "image/jpeg"),
             "/styles/crt.css": ("styles/crt.css", "text/css; charset=utf-8"),
             "/styles/xp-cursors.css": ("styles/xp-cursors.css", "text/css; charset=utf-8"),
+            "/assets/cursors/arrow.png": ("assets/cursors/arrow.png", "image/png"),
+            "/assets/cursors/hand.png": ("assets/cursors/hand.png", "image/png"),
+            "/assets/cursors/text.png": ("assets/cursors/text.png", "image/png"),
+            "/assets/cursors/move.png": ("assets/cursors/move.png", "image/png"),
+            "/assets/cursors/ns.png": ("assets/cursors/ns.png", "image/png"),
+            "/assets/cursors/ew.png": ("assets/cursors/ew.png", "image/png"),
+            "/assets/cursors/nwse.png": ("assets/cursors/nwse.png", "image/png"),
+            "/assets/cursors/nesw.png": ("assets/cursors/nesw.png", "image/png"),
+            "/assets/cursors/progress.png": ("assets/cursors/progress.png", "image/png"),
+            "/assets/cursors/wait.png": ("assets/cursors/wait.png", "image/png"),
+            "/assets/cursors/no.png": ("assets/cursors/no.png", "image/png"),
             "/js/crt-warp.js": ("js/crt-warp.js", "text/javascript; charset=utf-8"),
         }
 
@@ -1319,12 +1353,7 @@ def main(argv=None):
             if not secrets.compare_digest(req_token, token):
                 self.send_html(403, render_done_page("Forbidden", "Invalid or missing local chooser token.", back_url=back_url))
                 return
-            try:
-                yr = int((qs.get("year") or [str(args.year)])[0])
-                if yr < 2008 or yr > 2100:
-                    yr = args.year
-            except ValueError:
-                yr = args.year
+            yr = parse_year_val((qs.get("year") or [str(args.year)])[0], parse_year_val(args.year))
             embed_mode = (qs.get("embed") or [""])[0] == "1"
             try:
                 page_bytes = get_cached_page(yr, embed=embed_mode)
@@ -1380,7 +1409,10 @@ def main(argv=None):
                 if not chat_ids:
                     raise ValueError("empty")
                 chat_id = chat_ids[0]
-                yr = int((form.get("year") or [str(args.year)])[0])
+                raw_yr = (form.get("year") or [str(args.year)])[0]
+                yr = parse_year_val(raw_yr, None)
+                if yr is None:
+                    raise ValueError("bad_year")
             except ValueError:
                 self.send_html(400, render_done_page("Invalid Input", "Please select at least one valid chat and year."))
                 return

@@ -723,6 +723,23 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
   const meta = data.meta || {};
   CHAT_TITLE = meta.title || 'Group Chat';
   WRAP_YEAR = Number(meta.year || (daily[0]?.date ? daily[0].date.slice(0, 4) : 2026));
+  const spanYears = [...new Set(daily.map(d => String(d.date || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y)))].sort();
+  const IS_ALL_TIME = meta.scope === 'all_time' || spanYears.length > 1;
+  const YEAR_LABEL = meta.yearLabel || (IS_ALL_TIME && spanYears.length > 1 ? `${spanYears[0]}–${spanYears[spanYears.length - 1]}` : String(WRAP_YEAR));
+  const dateIdxMap = new Map(daily.map((d, i) => [d.date, i]));
+  const dayIndexForDate = (iso) => {
+    if (!daily.length) return 0;
+    const clean = String(iso || '').slice(0, 10);
+    if (dateIdxMap.has(clean)) return dateIdxMap.get(clean);
+    if (!IS_ALL_TIME) return Math.max(0, Math.min(daily.length - 1, dayOfYear(clean)));
+    let lo = 0, hi = daily.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((daily[mid].date || '') < clean) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
   const inferredIds = Object.keys(daily[0] || {}).filter(k => k !== 'date' && k !== 'total');
   const members = (Array.isArray(meta.members) && meta.members.length)
     ? meta.members.map((m, i) => ({
@@ -739,9 +756,9 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
   COLORS = Object.fromEntries(members.map(m => [m.id, m.color]));
   injectMemberStyles(members);
 
-  const photos = (data.photos || []).map((p, i) => ({ ...p, idx: i, dayIdx: dayOfYear(p.date) }));
-  const landmarks = (data.landmarks || []).map(l => ({ ...l, dayIdx: dayOfYear(l.date) }));
-  const arcs = (data.travelArcs || []).map(a => ({ ...a, dayIdx: dayOfYear(a.date) }));
+  const photos = (data.photos || []).map((p, i) => ({ ...p, idx: i, dayIdx: dayIndexForDate(p.date) }));
+  const landmarks = (data.landmarks || []).map(l => ({ ...l, dayIdx: dayIndexForDate(l.date) }));
+  const arcs = (data.travelArcs || []).map(a => ({ ...a, dayIdx: dayIndexForDate(a.date) }));
   const peakMoments = data.peakMoments || [];
   const principles = data.principles || [];
 
@@ -911,7 +928,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
   const maxDailyTotal = Math.max(20, ...daily.map(d => Number(d.total || 0)));
 
   const smTitle = document.getElementById('xp-sm-title');
-  if (smTitle) smTitle.textContent = `${CHAT_TITLE} ${WRAP_YEAR}`;
+  if (smTitle) smTitle.textContent = `${CHAT_TITLE} ${YEAR_LABEL}`;
   const smSub = document.getElementById('xp-sm-sub');
   if (smSub) smSub.textContent = `${fmtNum(data.totals?.messages ?? acc)} msgs · ${photos.length} photos`;
 
@@ -1076,8 +1093,180 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     }
   });
 
-  function switchView(viewId) {
+  // ── Authentic Windows XP Explorer Back / Forward History Stack ──
+  const navPrevBtn = document.getElementById('btn-view-prev');
+  const navNextBtn = document.getElementById('btn-view-next');
+  const navBackStack = [];
+  const navForwardStack = [];
+  let isRestoringNav = false;
+
+  function describeNavPoint(pt) {
+    const viewNames = { map: '01 Map', photos: '02 Photos', vault: '03 Vault', aim: '04 Highlights', principles: '05 Principles', share: '06 Share', picker: 'Pick a Chat' };
+    let lbl = viewNames[pt.view] || pt.view;
+    if (pt.view === 'map' && pt.lmTimelineOpen) {
+      const lm = landmarks[pt.activeLmIdx];
+      const mo = lm?.monthLabel || MONTHS[pt.activeLmIdx] || '';
+      lbl = mo ? `01 Map (${mo} timeline)` : '01 Map (timeline)';
+    } else if (pt.view === 'vault' && pt.vaultQuery) {
+      lbl = `03 Vault ("${pt.vaultQuery.slice(0, 18)}")`;
+    } else if (pt.view === 'aim' && peakMoments[pt.activeAimIdx]?.tab) {
+      lbl = `04 Highlights (${peakMoments[pt.activeAimIdx].tab})`;
+    }
+    return lbl;
+  }
+
+  function captureNavPoint() {
+    const pt = {
+      view: pickerInlineOpen ? 'picker' : activeView,
+      currentDay,
+      activeLmIdx,
+      mapTimeScope,
+      lmTimelineOpen,
+      lmTimelineScrollTop: lmTlScroll ? lmTlScroll.scrollTop : 0,
+      activeAimIdx,
+      vaultCat,
+      vaultWho,
+      vaultMonth,
+      vaultDom,
+      vaultQuery,
+      vaultSort,
+      vaultViewMode,
+      vaultScrollTop: vaultWrapEl ? vaultWrapEl.scrollTop : 0,
+      photosScrollTop: photosScroll ? photosScroll.scrollTop : 0,
+    };
+    pt.label = describeNavPoint(pt);
+    return pt;
+  }
+
+  function navPointsEqual(a, b) {
+    if (!a || !b) return false;
+    return a.view === b.view
+      && a.currentDay === b.currentDay
+      && a.lmTimelineOpen === b.lmTimelineOpen
+      && a.activeAimIdx === b.activeAimIdx
+      && a.vaultCat === b.vaultCat
+      && a.vaultMonth === b.vaultMonth
+      && a.vaultDom === b.vaultDom
+      && a.vaultQuery === b.vaultQuery;
+  }
+
+  function syncNavArrows() {
+    if (navPrevBtn) {
+      const top = navBackStack[navBackStack.length - 1];
+      navPrevBtn.disabled = !top;
+      navPrevBtn.title = top ? `Back to ${top.label} (Alt+←)` : 'Back';
+    }
+    if (navNextBtn) {
+      const top = navForwardStack[navForwardStack.length - 1];
+      navNextBtn.disabled = !top;
+      navNextBtn.title = top ? `Forward to ${top.label} (Alt+→)` : 'Forward';
+    }
+  }
+
+  function pushNavHistory() {
+    if (isRestoringNav) return;
+    const pt = captureNavPoint();
+    const prev = navBackStack[navBackStack.length - 1];
+    if (navPointsEqual(prev, pt)) {
+      if (prev) {
+        prev.lmTimelineScrollTop = pt.lmTimelineScrollTop;
+        prev.vaultScrollTop = pt.vaultScrollTop;
+        prev.photosScrollTop = pt.photosScrollTop;
+      }
+      syncNavArrows();
+      return;
+    }
+    navBackStack.push(pt);
+    if (navBackStack.length > 40) navBackStack.shift();
+    navForwardStack.length = 0;
+    syncNavArrows();
+  }
+
+  function restoreNavPoint(pt) {
+    if (!pt) return;
+    isRestoringNav = true;
+    try {
+      if (pt.view === 'picker') {
+        openInlinePicker({ recordHistory: false });
+        return;
+      }
+      if (typeof pt.currentDay === 'number' && daily.length) {
+        currentDay = Math.max(0, Math.min(daily.length - 1, Math.floor(pt.currentDay)));
+        daySlider.value = String(currentDay);
+      }
+      if (pt.mapTimeScope === 'month' || pt.mapTimeScope === 'ytd') {
+        mapTimeScope = pt.mapTimeScope;
+        document.querySelectorAll('#time-scope-pills button').forEach(b => {
+          const isOn = b.dataset.scope === mapTimeScope;
+          b.classList.toggle('on', isOn);
+          b.setAttribute('aria-pressed', String(isOn));
+        });
+      }
+      vaultCat = pt.vaultCat || 'all';
+      vaultWho = pt.vaultWho || 'all';
+      vaultMonth = pt.vaultMonth || 'all';
+      vaultDom = pt.vaultDom || '';
+      vaultQuery = pt.vaultQuery || '';
+      if (vaultSearchEl) vaultSearchEl.value = vaultQuery;
+      vaultSort = pt.vaultSort || 'top';
+      if (vaultSortEl) vaultSortEl.value = vaultSort;
+      vaultViewMode = pt.vaultViewMode || 'gallery';
+      document.querySelectorAll('#vault-view-toggle button').forEach(b => b.classList.toggle('on', b.dataset.mode === vaultViewMode));
+      document.querySelectorAll('#vault-who button').forEach(b => b.classList.toggle('on', b.dataset.who === vaultWho));
+
+      if (typeof pt.activeAimIdx === 'number' && peakMoments.length) {
+        renderAimLog(pt.activeAimIdx);
+      }
+
+      switchView(pt.view, { recordHistory: false });
+
+      if (pt.view === 'map') {
+        updateTelemetry();
+        drawWave();
+        fitMapToSelectedTime({ snap: true });
+        setLmTimelineOpen(Boolean(pt.lmTimelineOpen), { recordHistory: false });
+        if (pt.lmTimelineOpen && lmTlScroll) {
+          const targetTop = pt.lmTimelineScrollTop || 0;
+          requestAnimationFrame(() => { if (!sig.aborted && lmTlScroll) lmTlScroll.scrollTop = targetTop; });
+        }
+      } else if (pt.view === 'vault') {
+        void ensureVaultLoaded().then(() => {
+          if (sig.aborted) return;
+          vaultRendered = true;
+          renderVaultSidebar();
+          renderVaultList();
+          const targetTop = pt.vaultScrollTop || 0;
+          requestAnimationFrame(() => { if (!sig.aborted && vaultWrapEl) vaultWrapEl.scrollTop = targetTop; });
+        });
+      } else if (pt.view === 'photos' && photosScroll) {
+        const targetTop = pt.photosScrollTop || 0;
+        requestAnimationFrame(() => { if (!sig.aborted && photosScroll) photosScroll.scrollTop = targetTop; });
+      }
+    } finally {
+      isRestoringNav = false;
+      syncNavArrows();
+    }
+  }
+
+  function navigateBack() {
+    if (!navBackStack.length) return;
+    const prev = navBackStack.pop();
+    navForwardStack.push(captureNavPoint());
+    restoreNavPoint(prev);
+  }
+
+  function navigateForward() {
+    if (!navForwardStack.length) return;
+    const next = navForwardStack.pop();
+    navBackStack.push(captureNavPoint());
+    restoreNavPoint(next);
+  }
+
+  function switchView(viewId, { recordHistory = true } = {}) {
     if (!VIEW_ORDER.includes(viewId)) return;
+    if (recordHistory && !isRestoringNav && (pickerInlineOpen || activeView !== viewId)) {
+      pushNavHistory();
+    }
     pickerInlineOpen = false;
     if (mainWinEl) mainWinEl.classList.remove('is-picker-home');
     if (pickBtnEl) pickBtnEl.classList.remove('on');
@@ -1089,7 +1278,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
       v.classList.toggle('active', isMe);
       if (isMe) {
         v.scrollTop = 0;
-        if (addrEl) addrEl.textContent = `${CHAT_TITLE} ${WRAP_YEAR} \\ ${v.dataset.label}`;
+        if (addrEl) addrEl.textContent = `${CHAT_TITLE} ${YEAR_LABEL} \\ ${v.dataset.label}`;
       }
     });
     document.querySelectorAll('.xp-tab').forEach(t => {
@@ -1124,10 +1313,11 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
         members,
         colors: COLORS,
         chatTitle: CHAT_TITLE,
-        year: WRAP_YEAR,
+        year: YEAR_LABEL,
         openViewer,
       });
     }
+    syncNavArrows();
   }
 
   document.querySelectorAll('[data-view]').forEach(el => {
@@ -1147,6 +1337,8 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     openInlinePicker: () => openInlinePicker(),
     openAddressSearch: () => openAddressSearchFn(),
     jumpToDateOnMap: (iso) => jumpToDateOnMap(iso),
+    navigateBack: () => navigateBack(),
+    navigateForward: () => navigateForward(),
     registerView: (id) => { if (id && !VIEW_ORDER.includes(id)) VIEW_ORDER.push(id); },
     unregisterView: (id) => { const idx = VIEW_ORDER.indexOf(id); if (idx !== -1) VIEW_ORDER.splice(idx, 1); },
     openPhotoBySrc: (src) => {
@@ -1154,14 +1346,9 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
       if (idx !== -1) openViewer(idx);
     },
   };
-  on(document.getElementById('btn-view-prev'), 'click', () => {
-    const idx = (VIEW_ORDER.indexOf(activeView) - 1 + VIEW_ORDER.length) % VIEW_ORDER.length;
-    switchView(VIEW_ORDER[idx]);
-  });
-  on(document.getElementById('btn-view-next'), 'click', () => {
-    const idx = (VIEW_ORDER.indexOf(activeView) + 1) % VIEW_ORDER.length;
-    switchView(VIEW_ORDER[idx]);
-  });
+  on(navPrevBtn, 'click', navigateBack);
+  on(navNextBtn, 'click', navigateForward);
+  syncNavArrows();
 
   // ── Windows Picture & Fax Viewer Lightbox (+ Show on Map!) ─────
   const viewerEl = document.getElementById('photo-viewer');
@@ -1265,21 +1452,81 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     return `${MONTHS[mo]} ${day}`;
   }
 
+  function isGenericCaption(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    return !s || s === 'unmapped' || s === 'unmapped photo' || s === 'photo' || /^unmapped\s+photo/.test(s);
+  }
+
+  function cleanCityLabel(city) {
+    const c = String(city || '').split(' / ')[0].trim();
+    return (!c || /^unmapped$/i.test(c)) ? '' : c;
+  }
+
   function buildMonthTimelineGroups(mIdx) {
-    const moKey = `${WRAP_YEAR}-${String(mIdx + 1).padStart(2, '0')}`;
     const lm = landmarks[mIdx];
+    const moKey = lm?.monthKey || (lm?.date ? String(lm.date).slice(0, 7) : `${WRAP_YEAR}-${String(mIdx + 1).padStart(2, '0')}`);
     const items = [];
     const seenQuotes = new Set();
+    const chapterPhotoSrcs = new Set();
 
     const monthPhotos = photos.filter(p => (p.month || (p.date || '').slice(0, 7)) === moKey);
-    for (const ph of monthPhotos) {
+    const photoBySrc = new Map(monthPhotos.map(p => [p.src, p]));
+
+    // 1. Key Semantic Chat Landmarks / Chapters (marrying real conversation narrative + matching photos)
+    const chapters = Array.isArray(lm?.chapters) ? lm.chapters : [];
+    for (const ch of chapters) {
+      if (!ch || !ch.title) continue;
+      const srcs = Array.isArray(ch.photoSrcs) ? ch.photoSrcs.filter(Boolean) : (ch.photo ? [ch.photo] : []);
+      const matchedPhotos = srcs.map(s => photoBySrc.get(s) || photos.find(p => p.src === s)).filter(Boolean);
+      matchedPhotos.forEach(p => chapterPhotoSrcs.add(p.src));
+      if (ch.quote) seenQuotes.add(String(ch.quote).trim().toLowerCase());
       items.push({
-        kind: 'photo',
-        date: ph.date || `${moKey}-01`,
-        priority: 2,
-        photo: ph,
+        kind: 'chapter',
+        date: ch.date || lm?.date || `${moKey}-15`,
+        priority: 0,
+        chapter: ch,
+        photos: matchedPhotos,
         monthPhotos,
       });
+    }
+
+    // 2. Remaining photos for the month (grouped into clean photo-drop strips per day+sender when uncaptioned/multi-shot!)
+    const ungroupedPhotos = monthPhotos.filter(p => !chapterPhotoSrcs.has(p.src));
+    const photoDayBuckets = new Map();
+    for (const ph of ungroupedPhotos) {
+      const dt = ph.date || `${moKey}-01`;
+      const who = ph.who || MEMBER_IDS[0] || 'A';
+      const key = `${dt}::${who}`;
+      if (!photoDayBuckets.has(key)) photoDayBuckets.set(key, []);
+      photoDayBuckets.get(key).push(ph);
+    }
+    for (const list of photoDayBuckets.values()) {
+      const hasDistinctCaptions = list.length <= 2 && list.every(p => !isGenericCaption(p.caption || p.context));
+      if (list.length >= 2 && !hasDistinctCaptions) {
+        const lead = list.find(p => !isGenericCaption(p.context || p.caption)) || list[0];
+        const totalReacts = list.reduce((s, p) => s + Number(p.reacts || 0), 0);
+        items.push({
+          kind: 'photo-strip',
+          date: lead.date || `${moKey}-01`,
+          priority: 2,
+          who: lead.who || MEMBER_IDS[0] || 'A',
+          city: cleanCityLabel(lead.city),
+          context: !isGenericCaption(lead.context) ? lead.context : (!isGenericCaption(lead.caption) ? lead.caption : ''),
+          reacts: totalReacts,
+          photos: list,
+          monthPhotos,
+        });
+      } else {
+        for (const ph of list) {
+          items.push({
+            kind: 'photo',
+            date: ph.date || `${moKey}-01`,
+            priority: 2,
+            photo: ph,
+            monthPhotos,
+          });
+        }
+      }
     }
 
     for (let ai = 0; ai < peakMoments.length; ai++) {
@@ -1377,7 +1624,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
       if (!groupMap.has(it.date)) {
         groupMap.set(it.date, {
           date: it.date,
-          dayIdx: dayOfYear(it.date),
+          dayIdx: dayIndexForDate(it.date),
           dayVol: dayVolMap.get(it.date) || 0,
           items: [],
         });
@@ -1407,46 +1654,115 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
   function renderMonthTimeline(mIdx, { resetScroll = false } = {}) {
     if (!lmTimelineEl || !lmTlScroll) return;
     const lm = landmarks[mIdx];
-    const moName = FULL_MONTHS[mIdx] || lm?.dateLabel || '';
+    const moName = lm?.dateLabel || lm?.monthLabel || FULL_MONTHS[mIdx] || '';
     const built = buildMonthTimelineGroups(mIdx);
     const curDate = daily[Math.max(0, Math.min(daily.length - 1, Math.floor(currentDay)))]?.date || '';
 
     const metaBits = [];
     if (lm && lm.msgCount) metaBits.push(`${fmtNum(lm.msgCount)} texts`);
+    if (built.photoCount) metaBits.push(`${built.photoCount} photo${built.photoCount === 1 ? '' : 's'}`);
     metaBits.push(`${built.totalItems} moment${built.totalItems === 1 ? '' : 's'}`);
     if (lmTlMeta) lmTlMeta.textContent = metaBits.join(' · ');
 
-    if (!built.groups.length) {
-      lmTlScroll.innerHTML = `<div class="lm-tl-empty">No messages, photos, or links recorded in ${esc(moName)} ${WRAP_YEAR}.</div>`;
+    const takeaways = Array.isArray(lm?.takeaways) ? lm.takeaways.filter(Boolean) : [];
+    const takeawaysHtml = takeaways.length ? `
+      <div class="lm-tl-takeaways">
+        <div class="lm-tl-tk-head">Key Takeaways · ${esc(moName)}</div>
+        <ul class="lm-tl-tk-list">
+          ${takeaways.map(t => `<li>${colorize(t)}</li>`).join('')}
+        </ul>
+      </div>
+    ` : (lm?.summary ? `
+      <div class="lm-tl-takeaways">
+        <div class="lm-tl-tk-head">Month Summary · ${esc(moName)}</div>
+        <p class="lm-tl-tk-p">${colorize(lm.summary)}</p>
+      </div>
+    ` : '');
+
+    if (!built.groups.length && !takeawaysHtml) {
+      lmTlScroll.innerHTML = `<div class="lm-tl-empty">No messages, photos, or links recorded in ${esc(moName)}.</div>`;
       return;
     }
 
     const flatItems = [];
-    const html = `<div class="lm-tl-list">${built.groups.map(g => {
-      const leadKind = g.items.some(x => x.kind === 'burst') ? 'burst'
-        : g.items.some(x => x.kind === 'photo') ? 'photo'
+    const html = `${takeawaysHtml}<div class="lm-tl-list">${built.groups.map(g => {
+      const leadKind = g.items.some(x => x.kind === 'chapter') ? 'chapter'
+        : g.items.some(x => x.kind === 'burst') ? 'burst'
+        : g.items.some(x => x.kind === 'photo' || x.kind === 'photo-strip') ? 'photo'
         : g.items.some(x => x.kind === 'quote') ? 'quote'
         : g.items.some(x => x.kind === 'vault') ? 'vault' : 'day';
       const isCur = g.date === curDate;
       const rowsHtml = g.items.map(it => {
         const itemId = flatItems.length;
         flatItems.push(it);
+        if (it.kind === 'chapter') {
+          const ch = it.chapter;
+          const strip = it.photos.length ? `
+            <div class="lm-tl-strip">
+              ${it.photos.slice(0, 6).map(ph => `
+                <button type="button" class="lm-tl-strip-thumb" data-photo-idx="${ph.idx}" title="${esc(ph.caption || ch.title)}">
+                  <img src="${esc(ph.src)}" alt="${esc(ch.title)}" loading="lazy" decoding="async">
+                  ${ph.reacts >= 1 ? `<span class="lm-tl-strip-rx">❤️ ${ph.reacts}</span>` : ''}
+                </button>
+              `).join('')}
+            </div>
+          ` : '';
+          return `
+            <div class="lm-tl-chapter" data-tl-id="${itemId}">
+              <div class="lm-tl-line1">
+                <span class="lm-tl-kind chapter">Landmark</span>
+                <span class="lm-tl-ch-title">${colorize(ch.title)}</span>
+                ${ch.who ? `<span class="c-${memberCssKey(ch.who)}">${esc(ch.who)}</span>` : ''}
+                ${ch.reactCount ? `<span class="lm-tl-react">❤️ ${ch.reactCount}</span>` : ''}
+              </div>
+              ${ch.summary ? `<div class="lm-tl-ch-sum">${colorize(ch.summary)}</div>` : ''}
+              ${ch.quote ? `<div class="lm-tl-quote-box">“${colorize(String(ch.quote).trim().replace(/^["“]+|["”]+$/g, ''))}”</div>` : ''}
+              ${strip}
+            </div>
+          `;
+        }
+        if (it.kind === 'photo-strip') {
+          const headLbl = it.city
+            ? `${esc(it.city)} · ${it.photos.length} photos`
+            : `${it.photos.length} photos shared`;
+          return `
+            <div class="lm-tl-strip-card" data-tl-id="${itemId}">
+              <div class="lm-tl-line1">
+                <span class="lm-tl-kind photo-k">Photos</span>
+                <span>${headLbl}</span>
+                <span class="c-${memberCssKey(it.who)}">${esc(it.who)}</span>
+                ${it.reacts >= 1 ? `<span class="lm-tl-react">❤️ ${it.reacts}</span>` : ''}
+              </div>
+              ${it.context ? `<div class="lm-tl-text">${colorize(it.context)}</div>` : ''}
+              <div class="lm-tl-strip">
+                ${it.photos.slice(0, 8).map(ph => `
+                  <button type="button" class="lm-tl-strip-thumb" data-photo-idx="${ph.idx}" title="${esc(!isGenericCaption(ph.caption) ? ph.caption : `${it.who} · ${g.date}`)}">
+                    <img src="${esc(ph.src)}" alt="${esc(it.city || 'Photo')}" loading="lazy" decoding="async">
+                    ${ph.reacts >= 1 ? `<span class="lm-tl-strip-rx">❤️ ${ph.reacts}</span>` : ''}
+                  </button>
+                `).join('')}
+                ${it.photos.length > 8 ? `<span class="lm-tl-strip-more">+${it.photos.length - 8}</span>` : ''}
+              </div>
+            </div>
+          `;
+        }
         if (it.kind === 'photo') {
           const ph = it.photo;
-          const city = (ph.city || 'Unmapped').split(' / ')[0];
+          const city = cleanCityLabel(ph.city);
           const who = ph.who || MEMBER_IDS[0] || 'A';
-          const cap = ph.caption ? colorize(ph.caption) : `${esc(city)} photo`;
+          const realCap = !isGenericCaption(ph.caption) ? ph.caption : (!isGenericCaption(ph.context) ? ph.context : '');
+          const head = city || 'Photo';
           return `
-            <button type="button" class="lm-tl-item" data-tl-id="${itemId}" aria-label="View photo from ${esc(city)} on ${esc(g.date)}">
+            <button type="button" class="lm-tl-item" data-tl-id="${itemId}" aria-label="View photo from ${esc(who)} on ${esc(g.date)}">
               <div class="lm-tl-body">
                 <div class="lm-tl-line1">
-                  <span>${esc(city)}</span>
+                  <span>${esc(head)}</span>
                   <span class="c-${memberCssKey(who)}">${esc(who)}</span>
                   ${ph.reacts >= 1 ? `<span class="lm-tl-react">❤️ ${ph.reacts}</span>` : ''}
                 </div>
-                <div class="lm-tl-text">${cap}</div>
+                ${realCap ? `<div class="lm-tl-text">${colorize(realCap)}</div>` : ''}
               </div>
-              <img class="lm-tl-thumb" src="${esc(ph.src)}" alt="${esc(city)}" loading="lazy" decoding="async">
+              <img class="lm-tl-thumb" src="${esc(ph.src)}" alt="${esc(head)}" loading="lazy" decoding="async">
             </button>
           `;
         }
@@ -1483,7 +1799,9 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
         if (it.kind === 'vault') {
           const vit = it.item;
           const isFile = vit.kind === 'file';
-          const label = isFile ? (vit.name || 'File') : (vit.dom || vit.url || 'Link');
+          const pv = (!vit.isPrivateLocal && !isFile) ? (localLinkPreviews[vit.url] || vit.preview || null) : null;
+          const label = isFile ? (vit.name || 'File') : (pv?.siteName || vit.dom || vit.url || 'Link');
+          const subTitle = !isFile && pv?.title ? pv.title : (vit.note || '');
           const who = vit.who || MEMBER_IDS[0] || 'A';
           return `
             <button type="button" class="lm-tl-item" data-tl-id="${itemId}" aria-label="Open ${esc(label)} in Vault">
@@ -1494,7 +1812,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
                   <span class="c-${memberCssKey(who)}">${esc(who)}</span>
                   ${vit.reacts >= 1 ? `<span class="lm-tl-react">❤️ ${vit.reacts}</span>` : ''}
                 </div>
-                ${vit.note ? `<div class="lm-tl-text">${colorize(vit.note)}</div>` : ''}
+                ${subTitle ? `<div class="lm-tl-text">${colorize(subTitle)}</div>` : ''}
               </div>
             </button>
           `;
@@ -1542,6 +1860,20 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
       });
     });
 
+    lmTlScroll.querySelectorAll('.lm-tl-strip-thumb[data-photo-idx]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pIdx = Number(btn.dataset.photoIdx);
+        const ph = photos[pIdx];
+        if (!ph) return;
+        stopTour();
+        setDay(ph.dayIdx, false);
+        if (ph.lon != null && ph.lat != null) {
+          setTargetCamera({ lon: ph.lon, lat: ph.lat, zoom: Math.max(cam.zoom, 9.5) });
+        }
+        openViewer(ph.idx, photos.filter(p => (p.month || (p.date || '').slice(0, 7)) === built.moKey));
+      });
+    });
+
     lmTlScroll.querySelectorAll('.lm-tl-item').forEach(btn => {
       btn.addEventListener('click', () => {
         const it = flatItems[Number(btn.dataset.tlId)];
@@ -1554,22 +1886,27 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
           }
           openViewer(it.photo.idx, it.monthPhotos);
         } else if (it.kind === 'burst') {
+          pushNavHistory();
           renderAimLog(it.aimIdx);
-          switchView('aim');
+          switchView('aim', { recordHistory: false });
         } else if (it.kind === 'quote') {
           if (it.principleIdx >= 0) {
-            switchView('principles');
+            pushNavHistory();
+            switchView('principles', { recordHistory: false });
           } else {
-            setDay(dayOfYear(it.date), true);
+            setDay(dayIndexForDate(it.date), true);
           }
         } else if (it.kind === 'vault') {
-          vaultMonth = built.moKey;
+          pushNavHistory();
+          vaultMonth = IS_ALL_TIME ? String(built.moKey || '').slice(0, 4) : built.moKey;
           vaultCat = 'all';
           vaultDom = '';
           vaultQuery = '';
           if (vaultSearchEl) vaultSearchEl.value = '';
-          switchView('vault');
+          switchView('vault', { recordHistory: false });
           void ensureVaultLoaded().then(() => {
+            if (sig.aborted) return;
+            vaultRendered = true;
             renderVaultSidebar();
             renderVaultList();
           });
@@ -1580,8 +1917,12 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     });
   }
 
-  function setLmTimelineOpen(open) {
-    lmTimelineOpen = Boolean(open);
+  function setLmTimelineOpen(open, { recordHistory = true } = {}) {
+    const next = Boolean(open);
+    if (recordHistory && !isRestoringNav && next !== lmTimelineOpen) {
+      pushNavHistory();
+    }
+    lmTimelineOpen = next;
     if (lmSlideshowEl) lmSlideshowEl.classList.toggle('is-timeline', lmTimelineOpen);
     if (lmTimelineEl) lmTimelineEl.hidden = !lmTimelineOpen;
     if (lmMoreBtn) lmMoreBtn.setAttribute('aria-expanded', String(lmTimelineOpen));
@@ -1590,6 +1931,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
       renderMonthTimeline(activeLmIdx, { resetScroll: true });
       lastRenderedLmTimelineKey = `${activeLmIdx}:${vaultAllItems.length}`;
     }
+    syncNavArrows();
   }
 
   if (lmMoreBtn) lmMoreBtn.addEventListener('click', () => setLmTimelineOpen(true));
@@ -2333,9 +2675,17 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     }
     ctx.globalAlpha = 1;
     ctx.font = `700 9.5px ${FONT_UI}`; ctx.fillStyle = '#4c5664'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    for (let m = 0; m < 12; m++) {
-      const mx = padL + (dayOfYear(`${WRAP_YEAR}-${String(m + 1).padStart(2, '0')}-01`) / Math.max(1, daily.length - 1)) * pw;
-      ctx.fillText(MONTHS[m], mx + 2, bot + 2);
+    if (IS_ALL_TIME && spanYears.length > 1) {
+      for (const yr of spanYears) {
+        const yIdx = dayIndexForDate(`${yr}-01-01`);
+        const mx = padL + (yIdx / Math.max(1, daily.length - 1)) * pw;
+        ctx.fillText(yr, mx + 2, bot + 2);
+      }
+    } else {
+      for (let m = 0; m < 12; m++) {
+        const mx = padL + (dayOfYear(`${WRAP_YEAR}-${String(m + 1).padStart(2, '0')}-01`) / Math.max(1, daily.length - 1)) * pw;
+        ctx.fillText(MONTHS[m], mx + 2, bot + 2);
+      }
     }
     const px = padL + (currentDay / (daily.length - 1)) * pw;
     ctx.strokeStyle = '#0054e3'; ctx.lineWidth = 2.2;
@@ -2478,15 +2828,30 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     }, 90);
   });
 
-  monthPills.innerHTML = MONTHS.map((m, i) => `<button type="button" class="xp-btn" data-m="${i}" aria-pressed="false">${m}</button>`).join('');
-  monthPills.querySelectorAll('button').forEach(btn => {
-    btn.addEventListener('click', () => {
-      stopTour();
-      const m = Number(btn.dataset.m);
-      const lm = landmarks[m];
-      setDay(lm ? lm.dayIdx : dayOfYear(`${WRAP_YEAR}-${String(m + 1).padStart(2, '0')}-15`), true);
+  if (IS_ALL_TIME && spanYears.length > 1) {
+    const scrubEdges = document.querySelectorAll('.scrub-edge');
+    if (scrubEdges[0] && daily[0]?.date) scrubEdges[0].textContent = daily[0].date.slice(0, 7);
+    if (scrubEdges[1] && daily[daily.length - 1]?.date) scrubEdges[1].textContent = daily[daily.length - 1].date.slice(0, 7);
+    monthPills.innerHTML = spanYears.map(yr => `<button type="button" class="xp-btn" data-yr="${yr}" aria-pressed="false">${yr}</button>`).join('');
+    monthPills.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        stopTour();
+        const yr = btn.dataset.yr;
+        const firstActiveInYr = daily.findIndex(d => (d.date || '').startsWith(yr) && Number(d.total || 0) > 0);
+        setDay(firstActiveInYr >= 0 ? firstActiveInYr : dayIndexForDate(`${yr}-01-01`), true);
+      });
     });
-  });
+  } else {
+    monthPills.innerHTML = MONTHS.map((m, i) => `<button type="button" class="xp-btn" data-m="${i}" aria-pressed="false">${m}</button>`).join('');
+    monthPills.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        stopTour();
+        const m = Number(btn.dataset.m);
+        const lm = landmarks[m];
+        setDay(lm ? lm.dayIdx : dayOfYear(`${WRAP_YEAR}-${String(m + 1).padStart(2, '0')}-15`), true);
+      });
+    });
+  }
 
   // ── View 02: Apple Photos-Style 2026 Timeline + Scrubber Rail ──
   const photosScroll = document.getElementById('photos-scroll');
@@ -2518,23 +2883,34 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
       return true;
     });
 
-    // Group chronologically by month (Jan -> Dec)
+    // Group chronologically by month (Jan -> Dec, or all YYYY-MM in All Time wraps)
     const byMo = new Map();
-    for (let m = 1; m <= 12; m++) byMo.set(`${WRAP_YEAR}-${String(m).padStart(2, '0')}`, []);
-    for (const p of filtered) {
-      const mk = p.month || (p.date || '').slice(0, 7);
-      if (byMo.has(mk)) byMo.get(mk).push(p);
+    if (IS_ALL_TIME) {
+      for (const p of filtered) {
+        const mk = p.month || (p.date || '').slice(0, 7);
+        if (!mk) continue;
+        if (!byMo.has(mk)) byMo.set(mk, []);
+        byMo.get(mk).push(p);
+      }
+    } else {
+      for (let m = 1; m <= 12; m++) byMo.set(`${WRAP_YEAR}-${String(m).padStart(2, '0')}`, []);
+      for (const p of filtered) {
+        const mk = p.month || (p.date || '').slice(0, 7);
+        if (byMo.has(mk)) byMo.get(mk).push(p);
+      }
     }
 
     const activeMonths = [];
     monthMetaMap = {};
     let html = '';
+    const orderedKeys = IS_ALL_TIME ? [...byMo.keys()].sort() : [...byMo.keys()];
 
-    for (let m = 0; m < 12; m++) {
-      const moKey = `${WRAP_YEAR}-${String(m + 1).padStart(2, '0')}`;
+    for (const moKey of orderedKeys) {
       const list = byMo.get(moKey) || [];
       if (!list.length) continue;
       activeMonths.push(moKey);
+      const yrStr = moKey.slice(0, 4);
+      const m = Math.max(0, Math.min(11, parseInt(moKey.slice(5, 7), 10) - 1));
 
       // Compute top mapped places in this month (ranked by photo count, neutral fallback)
       const cityCount = new Map();
@@ -2547,8 +2923,8 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
         .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
         .slice(0, 4)
         .map(x => x[0]);
-      const citiesStr = sortedCities.join(' · ') || 'Unmapped';
-      monthMetaMap[moKey] = { label: `${FULL_MONTHS[m]} ${WRAP_YEAR}`, cities: citiesStr, count: list.length };
+      const citiesStr = sortedCities.join(' · ') || 'Camera roll';
+      monthMetaMap[moKey] = { label: `${FULL_MONTHS[m]} ${yrStr}`, cities: citiesStr, count: list.length };
 
       // Pick up to 2 editorial 2x2 hero shots per month (highest-reacted, then mapped photos)
       const heroSet = new Set();
@@ -2566,7 +2942,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
         <section class="photo-month-sec" id="mo-${moKey}" data-mo="${moKey}">
           <header class="photo-month-hdr">
             <div class="pm-hdr-left">
-              <span class="pm-hdr-title">${FULL_MONTHS[m]} ${WRAP_YEAR}</span>
+              <span class="pm-hdr-title">${FULL_MONTHS[m]} ${yrStr}</span>
               <span class="pm-hdr-cities">${esc(citiesStr)}</span>
             </div>
             <div class="pm-hdr-right">
@@ -2576,14 +2952,15 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
           <div class="photo-bento-grid">
             ${list.map(p => {
               const isHero = heroSet.has(p.idx);
-              const cShort = (p.city || 'Unmapped').split(' / ')[0].replace(/^New York City$/i, 'NYC');
+              const rawCity = (p.city || '').split(' / ')[0].replace(/^New York City$/i, 'NYC');
+              const cShort = (!rawCity || /^unmapped$/i.test(rawCity)) ? '' : rawCity;
               const dtShort = `${MONTHS[m]} ${parseInt(p.date.slice(8, 10), 10)}`;
               return `
                 <button type="button" class="p-tile ${isHero ? 'hero-tile' : ''}" data-idx="${p.idx}">
-                  <img src="${esc(p.src)}" alt="${esc(cShort)}" loading="lazy" decoding="async">
+                  <img src="${esc(p.src)}" alt="${esc(cShort || dtShort)}" loading="lazy" decoding="async">
                   ${p.reacts >= 1 ? `<span class="p-tile-react">❤️ ${p.reacts}</span>` : ''}
                   <span class="p-tile-scrim">
-                    <span class="p-tile-loc">${esc(dtShort)} · ${esc(cShort)}</span>
+                    <span class="p-tile-loc">${esc(cShort ? `${dtShort} · ${cShort}` : dtShort)}</span>
                     <span class="p-tile-who m-${memberCssKey(p.who)}">${esc(p.who)}</span>
                   </span>
                 </button>
@@ -2597,12 +2974,20 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     photosBody.innerHTML = html || '<div style="padding:36px;text-align:center;color:#4c5664;">No photos match this filter.</div>';
     photosCountLbl.textContent = `${filtered.length} photos · ${activeMonths.length} month${activeMonths.length === 1 ? '' : 's'}`;
 
-    // Build right-edge Apple Photos-style Jan -> Dec scrubber rail
-    railTrack.innerHTML = MONTHS.map((m, i) => {
-      const moKey = `${WRAP_YEAR}-${String(i + 1).padStart(2, '0')}`;
-      const has = Boolean(monthMetaMap[moKey]);
-      return `<button type="button" class="rail-mo ${has ? '' : 'empty'}" data-mo="${moKey}">${m}</button>`;
-    }).join('');
+    // Build right-edge Apple Photos-style scrubber rail (Jan..Dec or Years for All Time)
+    if (IS_ALL_TIME && spanYears.length > 1) {
+      railTrack.innerHTML = spanYears.map(yr => {
+        const firstMo = activeMonths.find(k => k.startsWith(yr)) || `${yr}-01`;
+        const has = activeMonths.some(k => k.startsWith(yr));
+        return `<button type="button" class="rail-mo ${has ? '' : 'empty'}" data-mo="${firstMo}">${yr}</button>`;
+      }).join('');
+    } else {
+      railTrack.innerHTML = MONTHS.map((m, i) => {
+        const moKey = `${WRAP_YEAR}-${String(i + 1).padStart(2, '0')}`;
+        const has = Boolean(monthMetaMap[moKey]);
+        return `<button type="button" class="rail-mo ${has ? '' : 'empty'}" data-mo="${moKey}">${m}</button>`;
+      }).join('');
+    }
 
     updateActiveRailMonth();
   }
@@ -3795,10 +4180,12 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
 
     const hasOlder = vaultAllItems.some(x => x.isArchive);
     vaultMonthsEl.innerHTML = `<button type="button" class="xp-btn ${vaultMonth === 'all' ? 'on' : ''}" data-mo="all">All</button>` +
-      MONTHS.map((m, i) => {
-        const key = `${WRAP_YEAR}-${String(i + 1).padStart(2, '0')}`;
-        return `<button type="button" class="xp-btn ${vaultMonth === key ? 'on' : ''}" data-mo="${key}">${m}</button>`;
-      }).join('') +
+      (IS_ALL_TIME && spanYears.length > 1
+        ? spanYears.map(yr => `<button type="button" class="xp-btn ${vaultMonth === yr ? 'on' : ''}" data-mo="${yr}">${yr}</button>`).join('')
+        : MONTHS.map((m, i) => {
+            const key = `${WRAP_YEAR}-${String(i + 1).padStart(2, '0')}`;
+            return `<button type="button" class="xp-btn ${vaultMonth === key ? 'on' : ''}" data-mo="${key}">${m}</button>`;
+          }).join('')) +
       (hasOlder ? `<button type="button" class="xp-btn ${vaultMonth === 'older' ? 'on' : ''}" data-mo="older">Older</button>` : '');
     vaultMonthsEl.querySelectorAll('button').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -4082,8 +4469,9 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
       if (vaultWho !== 'all' && it.who !== vaultWho) return false;
       if (vaultMonth === 'older') {
         if (!it.isArchive) return false;
-      } else if (vaultMonth !== 'all' && it.month !== vaultMonth) {
-        return false;
+      } else if (vaultMonth !== 'all') {
+        const im = it.month || (it.date || '').slice(0, 7);
+        if (vaultMonth.length === 4 ? !im.startsWith(vaultMonth) : im !== vaultMonth) return false;
       }
       if (vaultDom && it.dom !== vaultDom) return false;
       if (q) {
@@ -4684,6 +5072,8 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
       openAddressSearch();
       return;
     }
+    if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); navigateBack(); return; }
+    if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); navigateForward(); return; }
     if (e.key === '1') switchView('map');
     else if (e.key === '2') switchView('photos');
     else if (e.key === '3') switchView('vault');
