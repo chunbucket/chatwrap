@@ -404,26 +404,143 @@ function initWindowControls() {
       sync(true);
     } else {
       deskIcon.classList.add('selected');
+      syncInactiveChrome();
     }
   });
   deskIcon?.addEventListener('dblclick', () => {
     winState = 'normal';
+    deskIcon.classList.remove('selected');
     sync(true);
+    syncInactiveChrome();
   });
-  document.addEventListener('pointerdown', (e) => {
-    if (deskIcon && !e.target.closest('#xp-desk-chatwrap')) {
-      deskIcon.classList.remove('selected');
+
+  // Authentic Windows XP 2-Column Start Menu + Keyboard Shortcuts Dialog + Inactive Titlebar Dimming
+  const mainWin = document.getElementById('main-window');
+  const startMenu = document.getElementById('xp-start-menu');
+  const shortcutsModal = document.getElementById('shortcuts-modal');
+  const closeShortcuts = () => {
+    if (shortcutsModal) shortcutsModal.hidden = true;
+    syncInactiveChrome();
+  };
+  const openShortcuts = () => {
+    if (shortcutsModal) shortcutsModal.hidden = false;
+    syncInactiveChrome();
+  };
+  document.getElementById('shortcuts-close')?.addEventListener('click', closeShortcuts);
+  document.getElementById('shortcuts-ok')?.addEventListener('click', closeShortcuts);
+  shortcutsModal?.addEventListener('click', (e) => { if (e.target === shortcutsModal) closeShortcuts(); });
+
+  const syncInactiveChrome = () => {
+    if (!mainWin) return;
+    const modalOpen = ['photo-viewer', 'vault-modal', 'photos-help-modal', 'shortcuts-modal']
+      .some(id => { const el = document.getElementById(id); return el && !el.hidden; });
+    const menuOpen = Boolean(startMenu && !startMenu.hidden);
+    const deskSel = Boolean(deskIcon && deskIcon.classList.contains('selected'));
+    mainWin.classList.toggle('is-inactive', modalOpen || menuOpen || deskSel);
+  };
+
+  const modalObs = new MutationObserver(syncInactiveChrome);
+  ['photo-viewer', 'vault-modal', 'photos-help-modal', 'shortcuts-modal', 'xp-start-menu'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) modalObs.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+  });
+
+  const setStartMenuOpen = (open) => {
+    if (!startMenu || !startBtn) return;
+    startMenu.hidden = !open;
+    startBtn.classList.toggle('on', open);
+    startBtn.setAttribute('aria-expanded', String(open));
+    syncInactiveChrome();
+  };
+
+  startBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!startMenu) {
+      if (winState !== 'normal') { winState = 'normal'; sync(true); }
+      return;
+    }
+    setStartMenuOpen(startMenu.hidden);
+  });
+
+  startMenu?.addEventListener('click', (e) => {
+    const viewBtn = e.target.closest('[data-sm-view]');
+    if (viewBtn) {
+      setStartMenuOpen(false);
+      if (winState !== 'normal') { winState = 'normal'; sync(true); }
+      window.__chatwrapApp?.switchView?.(viewBtn.dataset.smView);
+      return;
+    }
+    const chatBtn = e.target.closest('[data-sm-chat-id]');
+    if (chatBtn) {
+      setStartMenuOpen(false);
+      if (winState !== 'normal') { winState = 'normal'; sync(true); }
+      const targetTab = document.querySelector(`#xp-chat-tabs .xp-chat-tab[data-chat-id="${CSS.escape(chatBtn.dataset.smChatId)}"]`);
+      targetTab?.click();
+      return;
+    }
+    const actBtn = e.target.closest('[data-sm-act]');
+    if (!actBtn) return;
+    const act = actBtn.dataset.smAct;
+    setStartMenuOpen(false);
+    if (act === 'minimize') {
+      winState = 'minimized';
+      sync(false);
+    } else if (act === 'close') {
+      winState = 'closed';
+      maximized = false;
+      winDx = 0; winDy = 0; customW = null; customH = null;
+      sync(false);
+    } else if (act === 'picker') {
+      if (winState !== 'normal') { winState = 'normal'; sync(true); }
+      window.__chatwrapApp?.openInlinePicker?.();
+    } else if (act === 'search') {
+      if (winState !== 'normal') { winState = 'normal'; sync(true); }
+      window.__chatwrapApp?.openAddressSearch?.();
+    } else if (act === 'merlin') {
+      if (winState !== 'normal') { winState = 'normal'; sync(true); }
+      document.getElementById('btn-agent-drawer')?.click();
+    } else if (act === 'shortcuts') {
+      openShortcuts();
+    } else if (act === 'missing-photos') {
+      const m = document.getElementById('photos-help-modal');
+      if (m) m.hidden = false;
+      syncInactiveChrome();
+    } else if (act === 'check-update') {
+      const ub = document.getElementById('xp-update-btn');
+      if (ub && !ub.hidden) {
+        ub.click();
+      } else {
+        window.open('https://github.com/chunbucket/chatwrap', '_blank', 'noopener,noreferrer');
+      }
     }
   });
 
-  startBtn?.addEventListener('click', () => {
-    if (winState !== 'normal') {
-      winState = 'normal';
-      sync(true);
+  document.addEventListener('pointerdown', (e) => {
+    if (deskIcon && !e.target.closest('#xp-desk-chatwrap')) {
+      if (deskIcon.classList.contains('selected')) {
+        deskIcon.classList.remove('selected');
+        syncInactiveChrome();
+      }
+    }
+    if (startMenu && !startMenu.hidden && !e.target.closest('#xp-start-menu, #xp-start-btn')) {
+      setStartMenuOpen(false);
+    }
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (startMenu && !startMenu.hidden) {
+        setStartMenuOpen(false);
+        return;
+      }
+      if (shortcutsModal && !shortcutsModal.hidden) {
+        closeShortcuts();
+      }
     }
   });
 
   sync(false);
+  syncInactiveChrome();
 }
 
 let cachedLandGeo = null;
@@ -708,6 +825,24 @@ async function mountChatSession({ preserveView = null } = {}) {
         const showStrip = Boolean(info.canPick || info.chats.length > 1);
         stripEl.hidden = !showStrip;
         try { sessionStorage.setItem('cw-chat-strip-vis', showStrip ? '1' : '0'); } catch {}
+        // Sync wrapped chats into Start Menu quick-switcher
+        const smChats = document.getElementById('xp-sm-chats');
+        const smDiv = document.getElementById('xp-sm-chats-div');
+        if (smChats && smDiv) {
+          if (info.chats.length > 1) {
+            smDiv.hidden = false;
+            smChats.hidden = false;
+            smChats.innerHTML = `<div class="xp-sm-sec-lbl">Wrapped Chats</div>` + info.chats.slice(0, 6).map(c => `
+              <button type="button" class="xp-sm-chat${c.id === info.activeId ? ' on' : ''}" data-sm-chat-id="${esc(c.id)}" role="menuitem">
+                <span>${esc(c.title)}</span>
+                <small>${esc(c.year)}</small>
+              </button>
+            `).join('');
+          } else {
+            smDiv.hidden = true;
+            smChats.hidden = true;
+          }
+        }
       })
       .catch(() => {});
   }
@@ -743,18 +878,36 @@ async function mountChatSession({ preserveView = null } = {}) {
   }
   const maxDailyTotal = Math.max(20, ...daily.map(d => Number(d.total || 0)));
 
+  const smTitle = document.getElementById('xp-sm-title');
+  if (smTitle) smTitle.textContent = `${CHAT_TITLE} ${WRAP_YEAR}`;
+  const smSub = document.getElementById('xp-sm-sub');
+  if (smSub) smSub.textContent = `${fmtNum(data.totals?.messages ?? acc)} msgs · ${photos.length} photos`;
+
   // Hydrate AIM Buddy List & chrome from actual totals
   const aimWarnEl = document.getElementById('aim-warn-lbl');
   if (aimWarnEl) aimWarnEl.textContent = `Warning Level: 0% · ${MEMBER_IDS.length} buddies online`;
   const aimBuddyHead = document.getElementById('aim-buddy-head');
   if (aimBuddyHead) aimBuddyHead.textContent = `Buddy List — ${CHAT_TITLE} (${MEMBER_IDS.length}/${MEMBER_IDS.length})`;
   const aimBuddyList = document.getElementById('aim-buddy-list');
-  if (aimBuddyList) {
+  let aimFilterWho = null;
+  function renderAimBuddyList() {
+    if (!aimBuddyList) return;
     const sortedMems = [...MEMBER_IDS].sort((a, b) => (runningBy[b] || 0) - (runningBy[a] || 0));
-    aimBuddyList.innerHTML = sortedMems.map(id => `
-      <div><span class="b-dot"></span><strong class="c-${memberCssKey(id)}">${esc(id)}</strong> <span class="b-stat">${fmtNum(runningBy[id] || 0)} msgs</span></div>
-    `).join('');
+    aimBuddyList.innerHTML = sortedMems.map(id => {
+      const sel = aimFilterWho === id;
+      const dim = aimFilterWho && !sel;
+      return `<button type="button" class="aim-buddy-btn${sel ? ' is-selected' : ''}${dim ? ' is-dimmed' : ''}" data-buddy="${esc(id)}" title="Click to highlight ${esc(id)}'s lines (click again to clear)"><span class="b-dot"></span><strong class="c-${memberCssKey(id)}">${esc(id)}</strong> <span class="b-stat">${fmtNum(runningBy[id] || 0)} msgs</span></button>`;
+    }).join('');
   }
+  renderAimBuddyList();
+  aimBuddyList?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.aim-buddy-btn');
+    if (!btn) return;
+    const who = btn.dataset.buddy;
+    aimFilterWho = aimFilterWho === who ? null : who;
+    renderAimBuddyList();
+    renderAimLog(activeAimIdx);
+  });
   const aimComposeBox = document.getElementById('aim-compose-box');
   if (aimComposeBox) aimComposeBox.innerHTML = `Type message to ${esc(CHAT_TITLE)}...<span class="aim-cursor">|</span>`;
 
@@ -788,6 +941,7 @@ async function mountChatSession({ preserveView = null } = {}) {
   let activeLmIdx = firstActiveLm >= 0 ? firstActiveLm : 0;
   let currentDay = landmarks[activeLmIdx] ? landmarks[activeLmIdx].dayIdx : 0;
   let tourPlaying = false;
+  let mapFilterWho = null;
   let photoFilterWho = 'all';
   let photoDensity = 'medium';
   let activeAimIdx = 0;
@@ -948,7 +1102,8 @@ async function mountChatSession({ preserveView = null } = {}) {
     on(el, 'click', () => switchView(el.dataset.view));
   });
 
-  // Expose read-only in-memory archive & view hooks for Merlin's 0ms actions & custom tabs
+  // Expose read-only in-memory archive & view hooks for Merlin's 0ms actions, Start Menu & custom tabs
+  let openAddressSearchFn = () => {};
   window.__chatwrapApp = {
     data,
     members,
@@ -957,6 +1112,9 @@ async function mountChatSession({ preserveView = null } = {}) {
     getVault: () => vaultData,
     ensureVaultLoaded: () => ensureVaultLoaded(),
     switchView: (id) => switchView(id),
+    openInlinePicker: () => openInlinePicker(),
+    openAddressSearch: () => openAddressSearchFn(),
+    jumpToDateOnMap: (iso) => jumpToDateOnMap(iso),
     registerView: (id) => { if (id && !VIEW_ORDER.includes(id)) VIEW_ORDER.push(id); },
     unregisterView: (id) => { const idx = VIEW_ORDER.indexOf(id); if (idx !== -1) VIEW_ORDER.splice(idx, 1); },
     openPhotoBySrc: (src) => {
@@ -1532,14 +1690,16 @@ async function mountChatSession({ preserveView = null } = {}) {
     lbBars.innerHTML = rows.map((r, i) => {
       const pct = Math.round((r.val / Math.max(1, tot)) * 100);
       const wPct = Math.max(3, (r.val / maxV) * 100).toFixed(1);
+      const sel = mapFilterWho === r.who;
+      const dim = mapFilterWho && !sel;
       return `
-        <div class="lb-row">
+        <button type="button" class="lb-row${sel ? ' is-selected' : ''}${dim ? ' is-dimmed' : ''}" data-who="${esc(r.who)}" aria-pressed="${sel ? 'true' : 'false'}" title="${sel ? `Showing ${esc(r.who)} — click to show everyone` : `Filter map & waveform to ${esc(r.who)}`}">
           <span class="lb-rank">#${i + 1}</span>
           <span class="lb-badge m-${memberCssKey(r.who)}" title="${esc(r.who)}">${esc(r.who)}</span>
           <div class="lb-track"><div class="lb-fill m-${memberCssKey(r.who)}" style="width:${wPct}%"></div></div>
           <span class="lb-num">${fmtNum(r.val)}</span>
           <span class="lb-pct">${pct}%</span>
-        </div>
+        </button>
       `;
     }).join('');
 
@@ -2130,7 +2290,12 @@ async function mountChatSession({ preserveView = null } = {}) {
       for (const who of MEMBER_IDS) {
         const v = d[who] || 0; if (!v) continue;
         const bh = (v / maxDailyTotal) * ph; y -= bh;
-        ctx.fillStyle = COLORS[who] || '#0054e3'; ctx.globalAlpha = past ? 0.92 : 0.22;
+        ctx.fillStyle = COLORS[who] || '#0054e3';
+        if (mapFilterWho) {
+          ctx.globalAlpha = who === mapFilterWho ? (past ? 0.98 : 0.42) : 0.12;
+        } else {
+          ctx.globalAlpha = past ? 0.92 : 0.22;
+        }
         ctx.fillRect(x - barW * 0.5, y, barW, Math.max(1, bh));
       }
     }
@@ -2152,10 +2317,42 @@ async function mountChatSession({ preserveView = null } = {}) {
 
   function getVisibleTimePhotos() {
     const activeMo = getActiveMonthKey();
+    const whoOk = p => !mapFilterWho || p.who === mapFilterWho;
     if (mapTimeScope === 'month') {
-      return photos.filter(p => p.lat != null && p.lon != null && (p.month || (p.date || '').slice(0, 7)) === activeMo);
+      return photos.filter(p => p.lat != null && p.lon != null && whoOk(p) && (p.month || (p.date || '').slice(0, 7)) === activeMo);
     }
-    return photos.filter(p => p.lat != null && p.lon != null && p.dayIdx <= currentDay);
+    return photos.filter(p => p.lat != null && p.lon != null && whoOk(p) && p.dayIdx <= currentDay);
+  }
+
+  lbBars.addEventListener('click', (e) => {
+    const row = e.target.closest('.lb-row[data-who]');
+    if (!row) return;
+    const who = row.dataset.who;
+    mapFilterWho = mapFilterWho === who ? null : who;
+    closeAreaTray({ keepStack: false });
+    updateTelemetry();
+    drawWave();
+    fitMapToSelectedTime();
+    scheduleMapDraw();
+  });
+
+  function jumpToDateOnMap(isoDate) {
+    if (!isoDate || !daily.length) return;
+    const clean = String(isoDate).slice(0, 10);
+    let idx = daily.findIndex(d => d.date === clean);
+    if (idx < 0) idx = dayOfYear(clean);
+    idx = Math.max(0, Math.min(daily.length - 1, idx));
+    stopTour();
+    closeAreaTray({ keepStack: false });
+    mapTimeScope = 'month';
+    document.querySelectorAll('#time-scope-pills button').forEach(b => {
+      const isOn = b.dataset.scope === 'month';
+      b.classList.toggle('on', isOn);
+      b.setAttribute('aria-pressed', String(isOn));
+    });
+    switchView('map');
+    setDay(idx, true);
+    fitMapToSelectedTime();
   }
 
   function fitMapToSelectedTime({ snap = false } = {}) {
@@ -2487,9 +2684,11 @@ async function mountChatSession({ preserveView = null } = {}) {
     activeAimIdx = ((idx % peakMoments.length) + peakMoments.length) % peakMoments.length;
     const m = peakMoments[activeAimIdx];
     aimTitleEl.innerHTML = colorize(m.title);
-    aimSubEl.innerHTML = colorize(`${m.date} · ${m.stat}`);
+    aimSubEl.innerHTML = `<button type="button" class="xp-date-jump" data-jump-date="${esc(m.date)}" title="Jump to ${esc(m.date)} on 01 Map &amp; Timeline">${esc(m.date)}</button> · ${colorize(m.stat)}`;
     aimWinTitleEl.textContent = `${CHAT_TITLE} — ${m.title} — Instant Message`;
-    aimTypingEl.textContent = `${m.lines[m.lines.length - 1]?.who || MEMBER_IDS[0] || 'A'} was last active in room`;
+    aimTypingEl.textContent = aimFilterWho
+      ? `Highlighting ${aimFilterWho} in room · click buddy again to clear`
+      : `${m.lines[m.lines.length - 1]?.who || MEMBER_IDS[0] || 'A'} was last active in room`;
 
     aimTabsEl.innerHTML = peakMoments.map((mo, i) => `
       <button type="button" class="aim-tab ${i === activeAimIdx ? 'on' : ''}" data-idx="${i}" role="tab" aria-selected="${i === activeAimIdx}">
@@ -2502,8 +2701,11 @@ async function mountChatSession({ preserveView = null } = {}) {
 
     aimTransEl.innerHTML = `
       <div class="aim-sys">*** Topic: "${colorize(m.title)}" (${esc(m.date)})</div>
-      ${m.lines.map(ln => `
-        <div class="aim-line">
+      ${m.lines.map(ln => {
+        const hi = aimFilterWho && ln.who === aimFilterWho;
+        const dim = aimFilterWho && ln.who !== aimFilterWho;
+        return `
+        <div class="aim-line${hi ? ' is-hi' : ''}${dim ? ' is-dim' : ''}">
           <div class="aim-who-col">
             <span class="aim-handle m-${memberCssKey(ln.who)}">${esc(ln.who)}:</span>
             <span class="aim-ts">${esc(ln.time || '')}</span>
@@ -2511,7 +2713,8 @@ async function mountChatSession({ preserveView = null } = {}) {
           <div class="aim-txt">${colorize(ln.text)}</div>
           ${ln.react ? `<span class="aim-react">${esc(ln.react)}</span>` : '<span></span>'}
         </div>
-      `).join('')}
+      `;
+      }).join('')}
     `;
 
     if (m.photo) {
@@ -2544,6 +2747,10 @@ async function mountChatSession({ preserveView = null } = {}) {
     }
   }
   if (aimNextBtn) aimNextBtn.addEventListener('click', () => { if (peakMoments.length) renderAimLog(activeAimIdx + 1); });
+  aimSubEl?.addEventListener('click', (e) => {
+    const jb = e.target.closest('.xp-date-jump[data-jump-date]');
+    if (jb) jumpToDateOnMap(jb.dataset.jumpDate);
+  });
   renderAimLog(0);
 
   const initHash = (location.hash || '').replace(/^#/, '').toLowerCase();
@@ -2572,7 +2779,7 @@ async function mountChatSession({ preserveView = null } = {}) {
       const topEl = boxEl.querySelector('.pr-cite-top');
       if (topEl) {
         topEl.innerHTML = `
-          <span><strong class="c-${c.who}">[${esc(c.date)}] &nbsp; ${esc(c.who)}:</strong></span>
+          <span><button type="button" class="xp-date-jump c-${memberCssKey(c.who)}" data-jump-date="${esc(c.date)}" title="Jump to ${esc(c.date)} on 01 Map &amp; Timeline">[${esc(c.date)}]</button> &nbsp; <strong class="c-${memberCssKey(c.who)}">${esc(c.who)}:</strong></span>
           <span class="pr-cite-badge">${esc(c.badge)}</span>
         `;
       }
@@ -2625,7 +2832,7 @@ async function mountChatSession({ preserveView = null } = {}) {
             ${c ? `
               <div class="pr-cite-box ${altCls}">
                 <div class="pr-cite-top">
-                  <span><strong class="c-${memberCssKey(c.who)}">[${esc(c.date)}] &nbsp; ${esc(c.who)}:</strong></span>
+                  <span><button type="button" class="xp-date-jump c-${memberCssKey(c.who)}" data-jump-date="${esc(c.date)}" title="Jump to ${esc(c.date)} on 01 Map &amp; Timeline">[${esc(c.date)}]</button> &nbsp; <strong class="c-${memberCssKey(c.who)}">${esc(c.who)}:</strong></span>
                   <span class="pr-cite-badge">${esc(c.badge)}</span>
                 </div>
                 <div class="pr-cite-q">“${colorize(String(c.quote || '').trim().replace(/^["“]+|["”]+$/g, ''))}”</div>
@@ -2686,6 +2893,10 @@ async function mountChatSession({ preserveView = null } = {}) {
     }
   }
   renderPrinciples();
+  principlesEl?.addEventListener('click', (e) => {
+    const jb = e.target.closest('.xp-date-jump[data-jump-date]');
+    if (jb) jumpToDateOnMap(jb.dataset.jumpDate);
+  });
 
   // ── View 03: Vault (Visual Gallery + Inline Playback + Wide XP Lightbox) ──
   const vaultSearchEl = document.getElementById('vault-search');
@@ -4180,8 +4391,229 @@ async function mountChatSession({ preserveView = null } = {}) {
     });
   });
 
-  // Global keyboard shortcuts (1-5 views, ←/→ for viewer / vault modal / map slideshow / principles!)
+  // ── Interactive XP Explorer Address Bar Instant Archive Search (/) ──
+  const addrSearchEl = document.getElementById('xp-addr-search');
+  const addrKbdEl = document.getElementById('xp-addr-kbd');
+  const addrResultsEl = document.getElementById('xp-addr-results');
+  let addrSearchOpen = false;
+  let addrMatches = [];
+  let addrSelIdx = 0;
+
+  function buildAddressMatches(rawQ) {
+    const q = String(rawQ || '').trim().toLowerCase();
+    const out = [];
+    if (!q) {
+      // Quick jump defaults when empty: months/cities + top highlights
+      landmarks.slice(0, 4).forEach((lm, idx) => {
+        if (!lm.title) return;
+        out.push({
+          kind: 'Map',
+          title: `${lm.monthLabel || MONTHS[idx]} — ${lm.title}`,
+          sub: lm.city || '',
+          run: () => { switchView('map'); jumpToLandmark(idx); },
+        });
+      });
+      peakMoments.slice(0, 3).forEach((pm, idx) => {
+        out.push({
+          kind: 'AIM',
+          title: pm.title,
+          sub: pm.date || '',
+          run: () => { switchView('aim'); renderAimLog(idx); },
+        });
+      });
+      return out.slice(0, 8);
+    }
+
+    // 1. Months & Cities (landmarks + worldCities)
+    landmarks.forEach((lm, idx) => {
+      const hay = `${lm.monthLabel || ''} ${FULL_MONTHS[idx] || ''} ${lm.title || ''} ${lm.city || ''} ${lm.summary || ''} ${lm.quote || ''}`.toLowerCase();
+      if (hay.includes(q)) {
+        out.push({
+          kind: 'Map',
+          title: `${lm.monthLabel || FULL_MONTHS[idx]} — ${lm.title || lm.city || ''}`,
+          sub: lm.city || lm.date || '',
+          run: () => { switchView('map'); jumpToLandmark(idx); },
+        });
+      }
+    });
+    (data.worldCities || []).forEach(c => {
+      if (out.length >= 12) return;
+      if (String(c.name || '').toLowerCase().includes(q) && !out.some(x => x.kind === 'Map' && x.sub === c.name)) {
+        out.push({
+          kind: 'City',
+          title: c.name,
+          sub: `${c.count || 0} mapped photos`,
+          run: () => {
+            switchView('map');
+            mapTimeScope = 'ytd';
+            document.querySelectorAll('#time-scope-pills button').forEach(b => {
+              const isOn = b.dataset.scope === 'ytd';
+              b.classList.toggle('on', isOn);
+              b.setAttribute('aria-pressed', String(isOn));
+            });
+            setDay(daily.length - 1, false);
+            setTargetCamera({ lon: c.lon, lat: c.lat, zoom: 7.2 });
+          },
+        });
+      }
+    });
+
+    // 2. Highlights
+    peakMoments.forEach((pm, idx) => {
+      const linesTxt = (pm.lines || []).map(l => `${l.who} ${l.text}`).join(' ');
+      if (`${pm.title} ${pm.tab} ${pm.date} ${linesTxt}`.toLowerCase().includes(q)) {
+        out.push({
+          kind: 'AIM',
+          title: pm.title,
+          sub: `${pm.date || ''} · ${pm.stat || ''}`,
+          run: () => { switchView('aim'); renderAimLog(idx); },
+        });
+      }
+    });
+
+    // 3. Principles
+    principles.forEach((pr, idx) => {
+      const citesTxt = (pr.citations || []).map(c => `${c.who} ${c.quote}`).join(' ');
+      if (`${pr.rule} ${pr.detail} ${citesTxt}`.toLowerCase().includes(q)) {
+        out.push({
+          kind: 'Rule',
+          title: `${pr.num} · ${pr.rule}`,
+          sub: pr.detail || '',
+          run: () => { switchView('principles'); },
+        });
+      }
+    });
+
+    // 4. Vault links & files
+    let vaultHits = 0;
+    for (const it of vaultAllItems) {
+      if (it.isPrivateLocal || vaultHits >= 4) continue;
+      const pv = localLinkPreviews[it.url] || it.preview || null;
+      const hay = `${it.name || ''} ${it.dom || ''} ${it.note || ''} ${pv?.title || ''} ${pv?.siteName || ''} ${pv?.summary || ''}`.toLowerCase();
+      if (hay.includes(q)) {
+        vaultHits++;
+        out.push({
+          kind: 'Vault',
+          title: pv?.title || it.name || it.dom || it.url,
+          sub: `${pv?.siteName || it.dom || it.ftype || ''} · ${it.date || ''}`,
+          run: () => {
+            vaultQuery = rawQ.trim();
+            if (vaultSearchEl) vaultSearchEl.value = vaultQuery;
+            vaultCat = 'all';
+            vaultDom = '';
+            switchView('vault');
+            void ensureVaultLoaded().then(() => {
+              if (sig.aborted) return;
+              vaultRendered = true;
+              renderVaultSidebar();
+              renderVaultList();
+            });
+          },
+        });
+      }
+    }
+
+    // 5. Photos
+    let photoHits = 0;
+    for (let i = 0; i < photos.length; i++) {
+      if (photoHits >= 4) break;
+      const ph = photos[i];
+      if (`${ph.city || ''} ${ph.caption || ''} ${ph.who || ''} ${ph.date || ''}`.toLowerCase().includes(q)) {
+        photoHits++;
+        out.push({
+          kind: 'Photo',
+          title: ph.caption || ph.city || `Photo · ${ph.date}`,
+          sub: `${ph.who || ''} · ${ph.date || ''}${ph.city ? ' · ' + ph.city : ''}`,
+          run: () => openViewer(i),
+        });
+      }
+    }
+
+    return out.slice(0, 10);
+  }
+
+  function renderAddressResults() {
+    if (!addrResultsEl || !addrSearchEl) return;
+    addrMatches = buildAddressMatches(addrSearchEl.value);
+    addrSelIdx = Math.max(0, Math.min(addrSelIdx, Math.max(0, addrMatches.length - 1)));
+    if (!addrMatches.length) {
+      addrResultsEl.innerHTML = `<div class="xp-addr-empty">No matches for "${esc(addrSearchEl.value.trim())}"</div>`;
+      addrResultsEl.hidden = false;
+      return;
+    }
+    addrResultsEl.innerHTML = addrMatches.map((m, i) => `
+      <button type="button" class="xp-addr-res${i === addrSelIdx ? ' on' : ''}" data-ri="${i}" role="option" aria-selected="${i === addrSelIdx}">
+        <span class="xp-addr-tag k-${m.kind.toLowerCase()}">${esc(m.kind)}</span>
+        <span class="xp-addr-res-txt">
+          <strong>${esc(m.title)}</strong>
+          ${m.sub ? `<small>${esc(m.sub)}</small>` : ''}
+        </span>
+      </button>
+    `).join('');
+    addrResultsEl.hidden = false;
+  }
+
+  function openAddressSearch() {
+    if (!addrSearchEl || !addrEl) return;
+    addrSearchOpen = true;
+    addrEl.hidden = true;
+    if (addrKbdEl) addrKbdEl.hidden = true;
+    addrSearchEl.hidden = false;
+    addrSearchEl.value = '';
+    addrSelIdx = 0;
+    addrSearchEl.focus();
+    renderAddressResults();
+  }
+
+  function closeAddressSearch() {
+    if (!addrSearchOpen) return;
+    addrSearchOpen = false;
+    if (addrSearchEl) addrSearchEl.hidden = true;
+    if (addrResultsEl) addrResultsEl.hidden = true;
+    if (addrEl) addrEl.hidden = false;
+    if (addrKbdEl) addrKbdEl.hidden = false;
+  }
+  openAddressSearchFn = openAddressSearch;
+
+  on(addrEl, 'click', openAddressSearch);
+  on(addrSearchEl, 'input', () => { addrSelIdx = 0; renderAddressResults(); });
+  on(addrSearchEl, 'keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeAddressSearch();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (addrMatches.length) { addrSelIdx = (addrSelIdx + 1) % addrMatches.length; renderAddressResults(); }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (addrMatches.length) { addrSelIdx = (addrSelIdx - 1 + addrMatches.length) % addrMatches.length; renderAddressResults(); }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const pick = addrMatches[addrSelIdx];
+      closeAddressSearch();
+      if (pick) pick.run();
+    }
+  });
+  on(addrResultsEl, 'pointerdown', (e) => {
+    const btn = e.target.closest('.xp-addr-res[data-ri]');
+    if (!btn) return;
+    e.preventDefault();
+    const pick = addrMatches[Number(btn.dataset.ri)];
+    closeAddressSearch();
+    if (pick) pick.run();
+  });
+  on(document, 'pointerdown', (e) => {
+    if (addrSearchOpen && !e.target.closest('#xp-address-bar')) {
+      closeAddressSearch();
+    }
+  });
+
+  // Global keyboard shortcuts (1-6 views, / search, ←/→ for viewer / vault modal / map slideshow / principles!)
   on(window, 'keydown', e => {
+    if (addrSearchOpen) {
+      if (e.key === 'Escape') closeAddressSearch();
+      return;
+    }
     if (vaultAutoScrolling && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Escape', ' '].includes(e.key)) {
       stopVaultAutoScroll('Auto-scroll paused.');
       if (e.key === 'Escape') return;
@@ -4215,11 +4647,17 @@ async function mountChatSession({ preserveView = null } = {}) {
       return;
     }
     if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+    if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      openAddressSearch();
+      return;
+    }
     if (e.key === '1') switchView('map');
     else if (e.key === '2') switchView('photos');
     else if (e.key === '3') switchView('vault');
     else if (e.key === '4') switchView('aim');
     else if (e.key === '5') switchView('principles');
+    else if (e.key === '6') switchView('share');
     else if (e.key === 'ArrowLeft') {
       if (activeView === 'principles') stepAllPrinciples(-1);
       else if (activeView === 'map') jumpToLandmark(activeLmIdx - 1);

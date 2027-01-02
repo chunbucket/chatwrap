@@ -572,7 +572,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
   <title>Chatwrap</title>
   <link rel="icon" type="image/svg+xml" href="/assets/xp-computer.svg?v=2">
   <link rel="stylesheet" href="/styles/crt.css">
-  <link rel="stylesheet" href="/styles/xp-cursors.css?v=1">
+  <link rel="stylesheet" href="/styles/xp-cursors.css?v=2">
   <style>
     * {{ box-sizing: border-box; }}
     body {{
