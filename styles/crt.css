@@ -366,7 +366,7 @@ html[data-crt="deep"] .lm-slide-title {
 /* Native Windows XP System Tray CRT Toggle Button */
 .xp-crt-btn {
   appearance: none;
-  cursor: var(--cur-hand, pointer);
+  cursor: url("../assets/cursors/hand.png") 6 1, pointer;
   display: inline-flex;
   align-items: center;
   gap: 4px;

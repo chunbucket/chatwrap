@@ -96,7 +96,7 @@ button.lb-row,
 .aim-buddy-btn,
 .row,
 .mode {
-  cursor: var(--cur-hand);
+  cursor: url("../assets/cursors/hand.png") 6 1, pointer;
 }
 
 /* Text inputs & editable fields: Classic Windows XP I-Beam */
@@ -111,23 +111,23 @@ textarea,
 .agent-input,
 .vault-search,
 .picker-search {
-  cursor: var(--cur-text);
+  cursor: url("../assets/cursors/text.png") 8 10, text;
 }
 
 /* MapQuest Interactive Canvas: XP Arrow at rest, Hand on pin, 4-Way Move while panning */
 #map-canvas {
-  cursor: var(--cur-arrow);
+  cursor: url("../assets/cursors/arrow.png") 1 1, default;
 }
 #map-canvas.is-pin-hover {
-  cursor: var(--cur-hand);
+  cursor: url("../assets/cursors/hand.png") 6 1, pointer;
 }
 #map-canvas.is-panning {
-  cursor: var(--cur-move);
+  cursor: url("../assets/cursors/move.png") 11 11, move;
 }
 
 /* Timeline Waveform Scrubber: Classic XP Horizontal Resize Arrow */
 #wave-canvas {
-  cursor: var(--cur-ew);
+  cursor: url("../assets/cursors/ew.png") 11 11, ew-resize;
 }
 
 /* 3D STL Interactive Viewers: Classic XP 4-Way Move Arrow */
@@ -137,25 +137,25 @@ textarea,
 .vm-stl-stage canvas:active,
 .vp-stl-canvas,
 .vp-stl-canvas:active {
-  cursor: var(--cur-move);
+  cursor: url("../assets/cursors/move.png") 11 11, move;
 }
 
 /* Windows XP Edge & Corner Resize Handles */
 .xp-rh-n,
 .xp-rh-s {
-  cursor: var(--cur-ns);
+  cursor: url("../assets/cursors/ns.png") 11 11, ns-resize;
 }
 .xp-rh-e,
 .xp-rh-w {
-  cursor: var(--cur-ew);
+  cursor: url("../assets/cursors/ew.png") 11 11, ew-resize;
 }
 .xp-rh-nw,
 .xp-rh-se {
-  cursor: var(--cur-nwse);
+  cursor: url("../assets/cursors/nwse.png") 11 11, nwse-resize;
 }
 .xp-rh-ne,
 .xp-rh-sw {
-  cursor: var(--cur-nesw);
+  cursor: url("../assets/cursors/nesw.png") 11 11, nesw-resize;
 }
 
 /* Lock cursor across the whole OS during an active edge/corner resize so it never flickers */
@@ -163,43 +163,43 @@ body.win-resizing[data-resize-dir="n"],
 body.win-resizing[data-resize-dir="n"] *,
 body.win-resizing[data-resize-dir="s"],
 body.win-resizing[data-resize-dir="s"] * {
-  cursor: var(--cur-ns) !important;
+  cursor: url("../assets/cursors/ns.png") 11 11, ns-resize !important;
 }
 body.win-resizing[data-resize-dir="e"],
 body.win-resizing[data-resize-dir="e"] *,
 body.win-resizing[data-resize-dir="w"],
 body.win-resizing[data-resize-dir="w"] * {
-  cursor: var(--cur-ew) !important;
+  cursor: url("../assets/cursors/ew.png") 11 11, ew-resize !important;
 }
 body.win-resizing[data-resize-dir="nw"],
 body.win-resizing[data-resize-dir="nw"] *,
 body.win-resizing[data-resize-dir="se"],
 body.win-resizing[data-resize-dir="se"] * {
-  cursor: var(--cur-nwse) !important;
+  cursor: url("../assets/cursors/nwse.png") 11 11, nwse-resize !important;
 }
 body.win-resizing[data-resize-dir="ne"],
 body.win-resizing[data-resize-dir="ne"] *,
 body.win-resizing[data-resize-dir="sw"],
 body.win-resizing[data-resize-dir="sw"] * {
-  cursor: var(--cur-nesw) !important;
+  cursor: url("../assets/cursors/nesw.png") 11 11, nesw-resize !important;
 }
 
 /* Busy / Loading / Disabled States */
 body.xp-loading-busy {
-  cursor: var(--cur-progress);
+  cursor: url("../assets/cursors/progress.png") 1 1, progress;
 }
 .vg-fetch-btn:disabled {
-  cursor: var(--cur-wait);
+  cursor: url("../assets/cursors/wait.png") 10 11, wait;
 }
 button:disabled,
 [aria-disabled="true"],
 .xp-btn:disabled,
 .agent-send-btn:disabled {
-  cursor: var(--cur-no);
+  cursor: url("../assets/cursors/no.png") 10 10, not-allowed;
 }
 .xp-titlebar .xp-cap {
-  cursor: var(--cur-hand) !important;
+  cursor: url("../assets/cursors/hand.png") 6 1, pointer !important;
 }
 .agent-head button {
-  cursor: var(--cur-hand) !important;
+  cursor: url("../assets/cursors/hand.png") 6 1, pointer !important;
 }

@@ -688,7 +688,18 @@ function initUpdateChecker() {
   }, 900);
 }
 
+const preloadedCursorImgs = [];
+function preloadXpCursors() {
+  if (preloadedCursorImgs.length) return;
+  for (const name of ['arrow', 'hand', 'text', 'move', 'ns', 'ew', 'nwse', 'nesw', 'progress', 'wait', 'no']) {
+    const im = new Image();
+    im.src = `assets/cursors/${name}.png`;
+    preloadedCursorImgs.push(im);
+  }
+}
+
 async function boot() {
+  preloadXpCursors();
   initCrtOptics();
   initWindowControls();
   startClock();

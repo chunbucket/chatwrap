@@ -595,7 +595,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
   <title>Chatwrap</title>
   <link rel="icon" type="image/svg+xml" href="/assets/xp-computer.svg?v=2">
   <link rel="stylesheet" href="/styles/crt.css">
-  <link rel="stylesheet" href="/styles/xp-cursors.css?v=3">
+  <link rel="stylesheet" href="/styles/xp-cursors.css?v=4">
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -659,7 +659,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
       box-shadow: 0 -1px 4px rgba(0, 14, 48, 0.45);
     }}
     .xp-start-btn {{
-      appearance: none; border: 0; cursor: var(--cur-hand, pointer); text-decoration: none;
+      appearance: none; border: 0; cursor: url("/assets/cursors/hand.png") 6 1, pointer; text-decoration: none;
       height: 100%; padding: 0 15px 0 10px;
       display: flex; align-items: center; gap: 6px; color: #ffffff;
       font: italic 700 14.5px/1 "Trebuchet MS", Tahoma, sans-serif; text-shadow: 1px 1px 2px rgba(8, 52, 4, 0.85);
@@ -669,7 +669,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     }}
     .xp-tb-items {{ display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow: hidden; padding: 0 6px 0 4px; }}
     .xp-tb-pill {{
-      appearance: none; cursor: var(--cur-arrow, default);
+      appearance: none; cursor: url("/assets/cursors/arrow.png") 1 1, default;
       height: 25px; width: 196px; max-width: 100%; padding: 0 10px 0 8px; border-radius: 3px;
       display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px;
       color: #ffffff; font: 700 11px/1 Tahoma, sans-serif; white-space: nowrap; overflow: hidden;
@@ -697,7 +697,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     .yearbar select, .yearbar input[type="number"], .yearbar input[type="search"], .field input[type="text"], .field textarea {{
       padding: 5px 7px; border: 1px solid #7f9db9; background: #fff; font: inherit; border-radius: 2px;
     }}
-    .yearbar select {{ min-width: 82px; font-weight: 700; color: #0a246a; cursor: var(--cur-hand, pointer); }}
+    .yearbar select {{ min-width: 82px; font-weight: 700; color: #0a246a; cursor: url("/assets/cursors/hand.png") 6 1, pointer; }}
     .year-loading {{ font-size: 11px; color: #4d5970; font-style: italic; }}
     .year-loading[hidden] {{ display: none; }}
     .filter-input {{ flex: 1; min-width: 180px; }}
@@ -709,12 +709,12 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     }}
     .row {{
       display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px;
-      border-bottom: 1px solid #eceef4; cursor: var(--cur-hand, pointer);
+      border-bottom: 1px solid #eceef4; cursor: url("/assets/cursors/hand.png") 6 1, pointer;
     }}
     .row:last-child {{ border-bottom: 0; }}
     .row:hover {{ background: #eef4ff; }}
     .row:has(input:checked) {{ background: #e6f0ff; }}
-    .row input {{ margin-top: 3px; cursor: var(--cur-hand, pointer); }}
+    .row input {{ margin-top: 3px; cursor: url("/assets/cursors/hand.png") 6 1, pointer; }}
     .sel-count {{
       font-size: 11px; font-weight: 700; color: #1d52c4;
       background: #e8f1ff; border: 1px solid #b4c9e8; border-radius: 3px;
@@ -742,7 +742,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     .field small {{ font-size: 11px; color: #546176; }}
     .mode-card {{
       background: #fff; border: 1px solid #7f9db9; border-radius: 3px;
-      padding: 8px 10px; display: flex; gap: 8px; align-items: flex-start; cursor: var(--cur-hand, pointer);
+      padding: 8px 10px; display: flex; gap: 8px; align-items: flex-start; cursor: url("/assets/cursors/hand.png") 6 1, pointer;
     }}
     .mode-card:hover {{ background: #f2f7ff; }}
     .mode-card strong {{ color: #0a246a; }}
@@ -754,7 +754,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     .chk-row {{ display: flex; gap: 8px; align-items: center; font-size: 12.5px; font-weight: 600; }}
     .actions {{ display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }}
     button {{
-      font: inherit; font-weight: 600; padding: 6px 14px; cursor: var(--cur-hand, pointer);
+      font: inherit; font-weight: 600; padding: 6px 14px; cursor: url("/assets/cursors/hand.png") 6 1, pointer;
       background: linear-gradient(180deg, #fff 0%, #e4e0d0 100%);
       border: 1px solid #003c74; border-radius: 3px; color: #162238;
     }}
@@ -762,7 +762,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
       background: linear-gradient(180deg, #3c8df0 0%, #1d5bc4 100%);
       color: #fff; border-color: #0e3885;
     }}
-    button:disabled {{ opacity: 0.5; cursor: var(--cur-no, not-allowed); }}
+    button:disabled {{ opacity: 0.5; cursor: url("/assets/cursors/no.png") 10 10, not-allowed; }}
     .foot {{ font-size: 11px; color: #4d5970; margin-top: 10px; }}
 
     /* Seamless In-Window Embed Mode (inside Chatwrap's main XP stage) */
@@ -909,7 +909,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
   <!-- Authentic Windows XP Blue Taskbar (single active app slot inside Archive OS) -->
   <footer class="xp-taskbar" aria-label="Windows XP Taskbar">
     <a class="xp-start-btn" href="{html.escape(back_url or '/')}" title="Archive OS Start">
-      <img src="/assets/xp-flag.svg" alt="" width="18" height="18">
+      <img src="/assets/start-logo.svg" alt="" width="18" height="18">
       <span>start</span>
     </a>
     <div class="xp-tb-items">
@@ -1302,7 +1302,7 @@ def main(argv=None):
 
         STATIC_ASSETS = {
             "/assets/xp-bliss.jpg": ("assets/xp-bliss.jpg", "image/jpeg"),
-            "/assets/xp-flag.svg": ("assets/xp-flag.svg", "image/svg+xml"),
+            "/assets/start-logo.svg": ("assets/start-logo.svg", "image/svg+xml"),
             "/assets/xp-chat.svg": ("assets/xp-chat.svg", "image/svg+xml"),
             "/assets/chatwrap-icon.svg": ("assets/chatwrap-icon.svg", "image/svg+xml"),
             "/assets/xp-computer.svg": ("assets/xp-computer.svg", "image/svg+xml"),
@@ -1336,7 +1336,10 @@ def main(argv=None):
                     data = asset_path.read_bytes()
                     self.send_response(200)
                     self.send_header("Content-Type", ctype)
-                    self.send_header("Cache-Control", "public, max-age=3600")
+                    self.send_header(
+                        "Cache-Control",
+                        "public, max-age=31536000, immutable" if req_path.startswith("/assets/cursors/") else "public, max-age=3600",
+                    )
                     self.send_header("X-Content-Type-Options", "nosniff")
                     self.send_header("Connection", "close")
                     self.send_header("Content-Length", str(len(data)))
