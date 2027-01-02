@@ -308,6 +308,7 @@ function initWindowControls() {
       };
       wrap.classList.add('is-resizing');
       document.body.classList.add('win-resizing');
+      document.body.dataset.resizeDir = handle.dataset.dir || '';
       try { handle.setPointerCapture(e.pointerId); } catch {}
     });
     handle.addEventListener('pointermove', (e) => {
@@ -367,6 +368,7 @@ function initWindowControls() {
       resizeState = null;
       wrap.classList.remove('is-resizing');
       document.body.classList.remove('win-resizing');
+      delete document.body.dataset.resizeDir;
       if (resizeRaf) { cancelAnimationFrame(resizeRaf); resizeRaf = 0; }
       clampWinOffset();
       window.dispatchEvent(new Event('resize'));
@@ -2011,7 +2013,8 @@ async function mountChatSession({ preserveView = null } = {}) {
       lastPinchMidY = pm.midY;
     }
     try { mapCv.setPointerCapture(e.pointerId); } catch {}
-    mapCv.style.cursor = 'grabbing';
+    mapCv.classList.add('is-panning');
+    mapCv.classList.remove('is-pin-hover');
   });
 
   mapCv.addEventListener('pointermove', e => {
@@ -2053,7 +2056,7 @@ async function mountChatSession({ preserveView = null } = {}) {
     }
 
     const hit = mapHitPins.some(p => cx >= p.x && cx <= p.x + p.w && cy >= p.y && cy <= p.y + p.h);
-    mapCv.style.cursor = hit ? 'pointer' : 'grab';
+    mapCv.classList.toggle('is-pin-hover', hit);
   });
 
   const finishMapDrag = e => {
@@ -2065,7 +2068,8 @@ async function mountChatSession({ preserveView = null } = {}) {
     const r = mapCv.getBoundingClientRect();
     const cx = e.clientX - r.left, cy = e.clientY - r.top;
     const hit = mapHitPins.some(p => cx >= p.x && cx <= p.x + p.w && cy >= p.y && cy <= p.y + p.h);
-    mapCv.style.cursor = activePointers.size > 0 ? 'grabbing' : (hit ? 'pointer' : 'grab');
+    mapCv.classList.toggle('is-panning', activePointers.size > 0);
+    mapCv.classList.toggle('is-pin-hover', activePointers.size === 0 && hit);
     if (wasSingleClick) {
       for (let i = mapHitPins.length - 1; i >= 0; i--) {
         const p = mapHitPins[i];
@@ -2080,7 +2084,7 @@ async function mountChatSession({ preserveView = null } = {}) {
   mapCv.addEventListener('pointercancel', e => {
     activePointers.delete(e.pointerId);
     if (activePointers.size < 2) lastPinchDist = 0;
-    if (activePointers.size === 0) mapCv.style.cursor = 'grab';
+    if (activePointers.size === 0) mapCv.classList.remove('is-panning');
   });
 
   document.getElementById('map-zoom-in').addEventListener('click', () => zoomMapBy(1.45));
@@ -3994,7 +3998,7 @@ async function mountChatSession({ preserveView = null } = {}) {
           });
         });
         if (card.classList.contains('is-unavail')) {
-          card.style.cursor = 'pointer';
+          card.classList.add('is-clickable');
           card.addEventListener('click', () => openVaultModal(it, vaultFilteredItems));
         }
       });

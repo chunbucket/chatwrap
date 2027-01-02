@@ -34,7 +34,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48);
   transition: filter 140ms ease, box-shadow 140ms ease;
 }
@@ -127,12 +127,12 @@
   font: 700 11.5px/1 var(--font-ui, Tahoma, sans-serif);
   text-shadow: 0 1px 1px rgba(0, 16, 56, 0.78);
   border-bottom: 1px solid #0d368b;
-  cursor: grab;
+  cursor: var(--cur-arrow, default);
   user-select: none;
   touch-action: none;
 }
 .xp-agent-drawer.is-dragging .agent-head {
-  cursor: grabbing;
+  cursor: var(--cur-arrow, default);
 }
 .agent-head-left {
   display: inline-flex;
@@ -155,7 +155,7 @@
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(12, 54, 134, 0.35) 100%);
   color: #ffffff;
   font: 700 10px/1 var(--font-ui, Tahoma, sans-serif);
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .agent-mini-btn:hover {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.36) 0%, rgba(18, 72, 168, 0.45) 100%);
@@ -172,7 +172,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .agent-close-btn:hover {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.42) 0%, rgba(20, 76, 178, 0.54) 100%);
@@ -295,7 +295,7 @@
   background: linear-gradient(180deg, #ffffff 0%, #edf4ff 100%);
   color: #0f3d8a;
   font: 600 10.5px/1.2 var(--font-ui, Tahoma, sans-serif);
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
   text-align: left;
 }
 .agent-chip:hover {
@@ -501,7 +501,7 @@
   background: linear-gradient(180deg, #ffffff 0%, #e7e2cf 100%);
   color: #1c3560;
   font: 700 10px/1 var(--font-ui, Tahoma, sans-serif);
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .agent-attach-btn:hover {
   border-color: #0054e3;
@@ -551,7 +551,7 @@
   font: 700 10px/1 var(--font-ui, Tahoma, sans-serif);
   display: grid;
   place-items: center;
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .agent-attach-rm:hover {
   background: #c8281c;
@@ -611,7 +611,7 @@
   background: linear-gradient(180deg, #ffffff 0%, #e7e2cf 100%);
   color: #233654;
   font: 600 10.5px/1 var(--font-ui, Tahoma, sans-serif);
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .agent-copy-btn:hover {
   border-color: #0054e3;
@@ -628,14 +628,14 @@
   color: #ffffff;
   font: 700 11px/1 var(--font-ui, Tahoma, sans-serif);
   text-shadow: 0 1px 0 rgba(0, 18, 64, 0.65);
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .agent-send-btn:hover:not(:disabled) {
   filter: brightness(1.06);
 }
 .agent-send-btn:disabled {
   opacity: 0.55;
-  cursor: not-allowed;
+  cursor: var(--cur-no, not-allowed);
 }
 .agent-send-btn.is-stop {
   border-color: #8f1414;
@@ -670,7 +670,7 @@
   background: linear-gradient(180deg, #ffffff 0%, #e7e2cf 100%);
   color: #0a246a;
   font: 700 10px/1 var(--font-ui, Tahoma, sans-serif);
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .agent-undo-btn:hover:not(:disabled) {
   border-color: #0054e3;
@@ -678,7 +678,7 @@
 }
 .agent-undo-btn:disabled {
   opacity: 0.6;
-  cursor: default;
+  cursor: var(--cur-arrow, default);
 }
 
 .agent-widgets {
@@ -732,7 +732,7 @@
   background: #ffffff;
   color: #1c2c4a;
   font: 600 10px/1.1 var(--font-ui, Tahoma, sans-serif);
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .mw-preset:hover {
   border-color: #0054e3;
@@ -760,7 +760,7 @@
   width: 100%;
   height: 14px;
   margin: 0;
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
   accent-color: var(--xp-blue, #0054e3);
 }
 .mw-hue-track {
@@ -779,7 +779,7 @@
   background: #ffffff;
   border: 1px solid #0a246a;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 
 .mw-actions {
@@ -797,7 +797,7 @@
   background: linear-gradient(180deg, #ffffff 0%, #e4dfd0 100%);
   color: #162238;
   font: 600 10.5px/1 var(--font-ui, Tahoma, sans-serif);
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .mw-btn:hover {
   border-color: #0054e3;
@@ -878,7 +878,7 @@
   flex-direction: column;
   gap: 3px;
   text-align: left;
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .mw-photo-tile:hover {
   border-color: #0054e3;
@@ -934,7 +934,7 @@
   background: #ffffff;
   color: #233654;
   font: 600 10px/1 var(--font-ui, Tahoma, sans-serif);
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .mw-seg.on {
   border-color: var(--xp-blue, #0054e3);
@@ -1183,7 +1183,7 @@
   flex-direction: column;
   gap: 4px;
   text-align: left;
-  cursor: pointer;
+  cursor: var(--cur-hand, pointer);
 }
 .cw-ph-card:hover {
   border-color: var(--xp-blue, #0054e3);

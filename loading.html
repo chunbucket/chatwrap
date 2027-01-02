@@ -6,6 +6,7 @@
   <title>Chatwrap</title>
   <link rel="icon" href="assets/xp-computer.svg?v=2" type="image/svg+xml">
   <link rel="stylesheet" href="styles/crt.css">
+  <link rel="stylesheet" href="styles/xp-cursors.css?v=1">
   <style>
     * { box-sizing: border-box; }
     body {
@@ -107,7 +108,7 @@
       box-shadow: 0 -1px 4px rgba(0, 14, 48, 0.45);
     }
     .xp-start-btn {
-      appearance: none; border: 0; cursor: pointer; text-decoration: none;
+      appearance: none; border: 0; cursor: var(--cur-hand, pointer); text-decoration: none;
       height: 100%; padding: 0 15px 0 10px;
       display: flex; align-items: center; gap: 6px; color: #ffffff;
       font: italic 700 14.5px/1 "Trebuchet MS", Tahoma, sans-serif; text-shadow: 1px 1px 2px rgba(8, 52, 4, 0.85);
@@ -117,7 +118,7 @@
     }
     .xp-tb-items { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow: hidden; padding: 0 6px 0 4px; }
     .xp-tb-pill {
-      appearance: none; cursor: default;
+      appearance: none; cursor: var(--cur-arrow, default);
       height: 25px; width: 196px; max-width: 100%; padding: 0 10px 0 8px; border-radius: 3px;
       display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px;
       color: #ffffff; font: 700 11px/1 Tahoma, sans-serif; white-space: nowrap; overflow: hidden;
@@ -316,7 +317,7 @@
       border-radius: 3px;
       color: #162238;
       text-decoration: none;
-      cursor: pointer;
+      cursor: var(--cur-hand, pointer);
     }
     .xp-btn.primary {
       background: linear-gradient(180deg, #3c8df0 0%, #1d5bc4 100%);
@@ -518,7 +519,7 @@
     }
   </style>
 </head>
-<body>
+<body class="xp-loading-busy">
   <!-- Live Progressive Chatwrap Assembly Backdrop (visible behind progress dialog when embedded) -->
   <div class="build-stage-bg" id="build-stage-bg" aria-hidden="true">
     <div class="bg-col-main">
@@ -1228,6 +1229,7 @@
       const total = Math.max(1, Number(st.totalSteps) || 5);
       const step = Math.max(1, Math.min(total, Number(st.step) || 1));
       const nextReady = st.phase === 'ready';
+      document.body.classList.toggle('xp-loading-busy', !nextReady && st.phase !== 'error');
       const nextError = st.phase === 'error';
       activeStep = step;
       activeTotal = total;
