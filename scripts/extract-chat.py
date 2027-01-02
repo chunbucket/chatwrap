@@ -341,7 +341,7 @@ def ensure_compiled_swift_bin(swift_src: pathlib.Path, bin_name: str, modcache_d
         res = subprocess.run(
             [
                 swiftc_bin,
-                "-O",
+                "-Onone",
                 "-module-cache-path",
                 str(modcache_dir),
                 str(swift_src),
@@ -763,14 +763,15 @@ def build_analysis_brief(
             "memberCounts": mo_member[m],
             "topQuotes": [
                 {
+                    "qid": f"m{m}_{qi}",
                     "date": q.get("date", ""),
                     "time": q.get("time", ""),
                     "who": q.get("who", ""),
                     "reacts": q.get("reacts", 0),
                     "replies": q.get("replies", 0),
-                    "text": (q.get("text") or "")[:200],
+                    "text": (q.get("text") or "")[:165],
                 }
-                for q in (monthly_top_quotes.get(mo_key) or [])[:12]
+                for qi, q in enumerate((monthly_top_quotes.get(mo_key) or [])[:8])
             ],
             "topPhotoContexts": [
                 {
@@ -779,14 +780,14 @@ def build_analysis_brief(
                     "who": p.get("who", ""),
                     "city": p.get("city", ""),
                     "reacts": p.get("reacts", 0),
-                    "sameMsgText": p.get("sameMsgText", ""),
-                    "nearby": (p.get("nearby") or [])[:3],
+                    "sameMsgText": (p.get("sameMsgText") or "")[:120],
+                    "nearby": [(nb or "")[:110] for nb in (p.get("nearby") or [])[:2]],
                 }
-                for p in mo_photos[:4]
+                for p in mo_photos[:3]
             ],
         })
 
-    # Deduplicate global top quotes and trim bursts compactly
+    # Deduplicate global top quotes (with compact qid references) and trim bursts compactly
     seen_q = set()
     global_quotes = []
     for q in top_reacted_quotes:
@@ -795,20 +796,22 @@ def build_analysis_brief(
             continue
         seen_q.add(norm)
         global_quotes.append({
+            "qid": f"g{len(global_quotes)}",
             "date": q.get("date", ""),
             "time": q.get("time", ""),
             "who": q.get("who", ""),
             "reacts": q.get("reacts", 0),
             "replies": q.get("replies", 0),
-            "text": (q.get("text") or "")[:220],
+            "text": (q.get("text") or "")[:200],
         })
-        if len(global_quotes) >= 60:
+        if len(global_quotes) >= 36:
             break
 
     compact_bursts = []
-    for b in peak_bursts[:14]:
+    for bi, b in enumerate(peak_bursts[:8]):
         lines = b.get("lines") or []
         compact_bursts.append({
+            "burstId": bi,
             "date": b.get("date", ""),
             "month": str(b.get("date", ""))[:7],
             "stat": b.get("stat", ""),
@@ -817,7 +820,7 @@ def build_analysis_brief(
                 {
                     "who": ln.get("who", ""),
                     "time": ln.get("time", ""),
-                    "text": (ln.get("text") or "")[:180],
+                    "text": (ln.get("text") or "")[:160],
                     "react": ln.get("react", ""),
                 }
                 for ln in lines[:12]
@@ -825,29 +828,30 @@ def build_analysis_brief(
         })
 
     excl = set(member_ids) | {c.get("city", "") for c in world_cities}
-    proper_nouns = extract_proper_noun_candidates(clean_excerpts, excl, limit=35)
+    proper_nouns = extract_proper_noun_candidates(clean_excerpts, excl, limit=25)
 
     compact_by_member = {}
-    for m, lst in (quotes_by_member or {}).items():
+    for mi, (m, lst) in enumerate((quotes_by_member or {}).items()):
         compact_by_member[m] = [
             {
+                "qid": f"u{mi}_{qi}",
                 "date": q.get("date", ""),
                 "time": q.get("time", ""),
                 "who": q.get("who", m),
                 "reacts": q.get("reacts", 0),
                 "replies": q.get("replies", 0),
-                "text": (q.get("text") or "")[:220],
+                "text": (q.get("text") or "")[:200],
             }
-            for q in (lst or [])[:12]
+            for qi, q in enumerate((lst or [])[:10])
         ]
 
     return {
-        "schema": "analysis-brief-v1",
+        "schema": "analysis-brief-v2",
         "year": year,
         "members": member_ids,
         "totals": totals,
-        "topCities": [{"city": c["city"], "count": c["count"]} for c in world_cities[:12]],
-        "topVaultDomains": [{"dom": d, "count": cnt} for d, cnt in top_domains[:10]],
+        "topCities": [{"city": c["city"], "count": c["count"]} for c in world_cities[:10]],
+        "topVaultDomains": [{"dom": d, "count": cnt} for d, cnt in top_domains[:8]],
         "months": months_brief,
         "globalTopQuotes": global_quotes,
         "quotesByMember": compact_by_member,
@@ -2260,6 +2264,13 @@ def main(argv=None):
                         break
                 image_candidates = sorted(picked, key=lambda c: (c[5], c[0], c[1]))
 
+            if args.export_media and image_candidates:
+                # Pre-compile both Swift helpers in parallel on cold start (~2x faster!)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    f_gps = pool.submit(ensure_compiled_gps_bin, scratch_dir / "swift-modcache")
+                    f_exp = pool.submit(ensure_compiled_swift_bin, EXPORT_MEDIA_SWIFT, "export-media-bin", scratch_dir / "swift-modcache")
+                    f_gps.result()
+                    f_exp.result()
             if args.export_media:
                 for mid, aid, src_p, mime_l, who, ds, mo in image_candidates:
                     gps_manifest.append({
@@ -2287,6 +2298,13 @@ def main(argv=None):
                 write_json_atomic(manifest_path, gps_manifest, mode=0o600)
                 gps_by_att, gps_status = run_coarse_gps(manifest_path, gps_out_path, scratch_dir / "swift-modcache")
 
+            if args.export_media and image_candidates:
+                # Pre-compile both Swift helpers in parallel on cold start (~2x faster!)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    f_gps = pool.submit(ensure_compiled_gps_bin, scratch_dir / "swift-modcache")
+                    f_exp = pool.submit(ensure_compiled_swift_bin, EXPORT_MEDIA_SWIFT, "export-media-bin", scratch_dir / "swift-modcache")
+                    f_gps.result()
+                    f_exp.result()
             if args.export_media:
                 total_imgs = len(image_candidates)
                 prog_start = 24 if args.include_redacted_text else 36
@@ -2704,7 +2722,13 @@ def main(argv=None):
                 peak_bursts=peak_bursts,
                 photo_context=photo_context,
             )
-            write_json_atomic(scratch_dir / "analysis-brief.json", analysis_brief, mode=0o600)
+            # Write analysis-brief.json compactly (~28-38 KB) so agents read it in ONE single read_file call!
+            brief_path = scratch_dir / "analysis-brief.json"
+            tmp_brief = brief_path.with_suffix(".json.tmp")
+            tmp_brief.write_text(json.dumps(analysis_brief, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+            os.chmod(tmp_brief, 0o600)
+            os.replace(tmp_brief, brief_path)
+            os.chmod(brief_path, 0o600)
             files_written.append("scratch/analysis-brief.json")
 
         if local_vault_manifest:

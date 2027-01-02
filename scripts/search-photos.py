@@ -369,7 +369,7 @@ def ensure_contact_sheet_bin(scratch_dir: pathlib.Path):
     tmp_bin = scratch_dir / f"contact-sheet-bin.{os.getpid()}.tmp"
     try:
         r = subprocess.run(
-            [swiftc, "-O", "-module-cache-path", str(modcache), str(CONTACT_SHEET_SWIFT), "-o", str(tmp_bin)],
+            [swiftc, "-Onone", "-module-cache-path", str(modcache), str(CONTACT_SHEET_SWIFT), "-o", str(tmp_bin)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=60,
         )
         if r.returncode == 0 and tmp_bin.is_file():

@@ -18,7 +18,7 @@ import { spawn } from 'node:child_process';
 
 let activeProc = null;
 let activeAbort = null;
-let activeSynthProc = null;
+const activeSynthProcs = new Set();
 const undoStack = new Map();
 const MAX_UNDO_ENTRIES = 12;
 
@@ -799,17 +799,180 @@ export function isAgentJobRunning() {
 }
 
 export function stopActiveSynthesisJob() {
-  if (activeSynthProc && activeSynthProc.exitCode === null) {
-    try { activeSynthProc.kill('SIGTERM'); } catch {}
-    activeSynthProc = null;
-    return true;
+  let stopped = false;
+  for (const proc of activeSynthProcs) {
+    if (proc && proc.exitCode === null) {
+      try { proc.kill('SIGTERM'); stopped = true; } catch {}
+    }
   }
-  activeSynthProc = null;
-  return false;
+  activeSynthProcs.clear();
+  return stopped;
 }
 
 export function isSynthesisRunning() {
-  return Boolean(activeSynthProc && activeSynthProc.exitCode === null);
+  for (const proc of activeSynthProcs) {
+    if (proc && proc.exitCode === null) return true;
+  }
+  return false;
+}
+
+const SYNTH_VOICE_RULES = [
+  '- Plain, dry, specific prose in this chat\'s actual voice. NO em-dashes (—), NO "Not X, but Y" or "Half the chat... the other half..." contrasts, NO rule-of-three wrap-ups, NO Substack/LinkedIn headlines, NO spliced "..." quotes.',
+  '- Natural English grammar for "You": write "your laptop", "you shipped", "you were" — NEVER write "You\'s", "You is", or "You was".',
+  '- Do NOT auto-redact workplaces, employers, or participant names (redaction happens later on 06 Share Studio). Keep only any ████ already present.',
+  '- Output ONLY valid raw JSON matching the schema below. No markdown fences, no commentary.',
+].join('\n');
+
+function buildSliceLandmarksPrompt(monthsSlice, members, year) {
+  return [
+    `You are synthesizing monthly story cards for a ${year} Chatwrap archive (members: ${members.join(', ')}).`,
+    'For EACH month in the input JSON below, produce a landmark object marrying what the chat actually discussed with the photos dropped in that month (using the exact `src` paths from `topPhotoContexts` and exact `qid` references from `topQuotes`).',
+    '',
+    'OUTPUT JSON SCHEMA (strict):',
+    '{"landmarks":[{"month":"YYYY-MM","title":"2-5 words","subtitle":"1-2 plain factual sentences","takeaways":["bullet 1","bullet 2","bullet 3"],"chapters":[{"date":"YYYY-MM-DD","title":"2-5 words","summary":"1-2 sentences","who":"Name","qid":"m1_0","photoSrcs":["media/extracted/p-0001.jpg"]}],"qid":"m1_0","photo":"media/extracted/p-0001.jpg","photoCaption":"short factual caption"}]}',
+    '(For months with msgCount == 0, keep takeaways:[], chapters:[], quote:"", photo:"" and a brief quiet-month subtitle. Always use real `qid` from that month\'s `topQuotes` and real `src` from `topPhotoContexts` or "" if none fits.)',
+    '',
+    'VOICE RULES:',
+    SYNTH_VOICE_RULES,
+    '',
+    'INPUT BRIEF SLICE:',
+    JSON.stringify({ year, members, months: monthsSlice }),
+  ].join('\n');
+}
+
+function buildCoreSynthesisPrompt(brief) {
+  const coreInput = {
+    year: brief.year,
+    members: brief.members,
+    totals: brief.totals,
+    topCities: brief.topCities,
+    topVaultDomains: brief.topVaultDomains,
+    globalTopQuotes: brief.globalTopQuotes,
+    quotesByMember: brief.quotesByMember,
+    peakBursts: brief.peakBursts,
+  };
+  return [
+    `You are synthesizing Highlights (AIM bursts), 5 Core Principles, and closing metadata for a ${brief.year} Chatwrap archive.`,
+    '- For `peakMoments`, pick 5-6 distinct bursts from `peakBursts` and reference each by its integer `burstId` (do NOT re-type the lines — the patcher copies exact verbatim lines from `burstId`!).',
+    '- For `principles`, write 5 sharp unwritten rules backed by 2-3 `qid` citations from `quotesByMember` + `globalTopQuotes`. BALANCE VOICES across all active members: never let one person\'s tapbacks dominate all 5 cards (especially leading citation #1 on each card — rotate speakers across the 5 rules!).',
+    '- For `meta.closingQid`, pick one funny or earnest `qid` from the chat.',
+    '',
+    'OUTPUT JSON SCHEMA (strict):',
+    '{"meta":{"title":"Optional short chat title (omit if DM already has good names)","closingQid":"g0"},"peakMoments":[{"burstId":0,"tab":"2-3 words","title":"3-6 words","photo":"","photoLabel":""}],"principles":[{"num":"01","rule":"3-6 words","detail":"1 plain factual sentence","citations":[{"qid":"u0_0","badge":"short context tag"},{"qid":"u1_0","badge":"short context tag"}]}]}',
+    '',
+    'VOICE RULES:',
+    SYNTH_VOICE_RULES,
+    '',
+    'INPUT BRIEF CORE:',
+    JSON.stringify(coreInput),
+  ].join('\n');
+}
+
+function spawnHeadlessJsonWorker({ bin, engineId, rootDir, prompt, timeoutMs = 150_000 }) {
+  return new Promise((resolve) => {
+    let cmdArgs = [];
+    let useStdin = false;
+    if (engineId === 'agy') {
+      cmdArgs = [
+        '--mode', 'plan',
+        '--effort', 'medium',
+        '--disable-slash-commands',
+        '--output-format', 'stream-json',
+        '--print', prompt,
+      ];
+      useStdin = false;
+    } else if (engineId === 'claude') {
+      cmdArgs = [
+        '-p',
+        '--tools', '',
+        '--output-format', 'stream-json',
+        '--verbose',
+      ];
+      useStdin = true;
+    } else if (engineId === 'codex') {
+      cmdArgs = ['exec', '--sandbox', 'read-only', '--json', '--color', 'never', '-C', rootDir, '-'];
+      useStdin = true;
+    } else {
+      resolve({ ok: false, reason: 'unsupported_engine' });
+      return;
+    }
+
+    const env = { ...process.env };
+    delete env.CLAUDECODE;
+    const child = spawn(bin, cmdArgs, { cwd: rootDir, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    activeSynthProcs.add(child);
+
+    let settled = false;
+    let stdoutBuf = '';
+    let streamedText = '';
+    let resultText = '';
+
+    const finish = (out) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      activeSynthProcs.delete(child);
+      resolve(out);
+    };
+
+    const timer = setTimeout(() => {
+      try { child.kill('SIGTERM'); } catch {}
+      finish({ ok: false, reason: 'timeout' });
+    }, timeoutMs);
+
+    const handleLine = (raw) => {
+      const line = raw.trim();
+      if (!line) return;
+      try {
+        const obj = JSON.parse(line);
+        if (engineId === 'agy') {
+          if (obj.event === 'step_update' && obj.step_update?.step_type === 'agent_response' && obj.step_update.text_delta) {
+            streamedText += obj.step_update.text_delta;
+          } else if (obj.event === 'result' && obj.result?.response) {
+            resultText = String(obj.result.response);
+          }
+        } else if (engineId === 'claude') {
+          if (obj.type === 'assistant' && Array.isArray(obj.message?.content)) {
+            for (const blk of obj.message.content) {
+              if (blk.type === 'text' && blk.text) streamedText += blk.text;
+            }
+          } else if (obj.type === 'result' && obj.result) {
+            resultText = String(obj.result);
+          }
+        } else if (engineId === 'codex') {
+          if (obj.type === 'item.completed' && obj.item?.type === 'agent_message' && obj.item.text) {
+            resultText = String(obj.item.text);
+          }
+        }
+      } catch {}
+    };
+
+    child.stdout.on('data', (chunk) => {
+      stdoutBuf += chunk.toString('utf8');
+      let nl;
+      while ((nl = stdoutBuf.indexOf('\n')) !== -1) {
+        handleLine(stdoutBuf.slice(0, nl));
+        stdoutBuf = stdoutBuf.slice(nl + 1);
+      }
+    });
+    child.stderr.on('data', () => {});
+    child.on('error', () => finish({ ok: false, reason: 'spawn_error' }));
+    child.on('close', (code) => {
+      if (stdoutBuf.trim()) handleLine(stdoutBuf);
+      const rawText = (resultText || streamedText).trim();
+      if (code !== 0 || !rawText) {
+        finish({ ok: false, reason: 'worker_failed', code });
+        return;
+      }
+      finish({ ok: true, text: rawText });
+    });
+
+    if (useStdin) {
+      try { child.stdin.write(prompt); child.stdin.end(); } catch {}
+    } else {
+      try { child.stdin.end(); } catch {}
+    }
+  });
 }
 
 function buildOptionBSynthesisPrompt() {
@@ -817,22 +980,17 @@ function buildOptionBSynthesisPrompt() {
     'You are running Step 4 (Option B consented semantic & photo synthesis) for a freshly extracted local Chatwrap archive.',
     'The user already opted into Full Wrapped and gave explicit consent in scratch/chat-selection.json.',
     '',
-    'STEPS (execute cleanly and exit when done):',
-    '1. Read scratch/analysis-brief.json (and scratch/redacted-excerpts.json only if you need extra verbatim receipts). NEVER touch ~/Library/Messages/chat.db.',
-    '2. Run: python3 scripts/search-photos.py --from-wrapped --top 4 --contact-sheet scratch/contact-sheets',
-    '   Match real photos from data/wrapped-data.json photos[] to each active month and peak burst so every landmark and chapter connects photos to what the chat was actually discussing.',
-    '3. Update data/wrapped-data.json in ONE single atomic Python/Node script (never 12 separate file edits — much faster!), replacing every "Local placeholder" string with grounded prose in this chat\'s actual voice:',
-    '   - landmarks[0..11]: concise title (2-5 words), plain subtitle (1-2 sentences), takeaways (2-3 crisp bullets of what defined the month), chapters (1-3 narrative landmarks with date, title, summary, who, optional verbatim quote, quoteWho, and photoSrcs[] paths from that month), verbatim quote/quoteWho/quoteDate, and matched photo.',
-    '   - monthlySummaries[0..11]: mirror each month\'s title, subtitle, quote, quoteWho, quoteDate, photo.',
-    '   - peakMoments (5-6 AIM bursts): tab, title, date, stat, verbatim single-message lines[{who, time, text, react}], and matched photo/photoLabel.',
-    '   - principles (5 unwritten rules): num "01".."05", 3-6 word rule, 1-2 plain factual sentence detail, and 2-3 verbatim citations[{who, date, badge, quote}]. BALANCE VOICES across all active members using quotesByMember + globalTopQuotes: never let one speaker\'s tapbacks dominate all 5 cards (especially leading citation #1 on each card — alternate/mix You and the other participant(s) using each person\'s sharpest, funniest, or most defining lines).',
-    '   - meta.closingQuote and meta.closingAttr: one real funny/earnest line from the chat.',
-    '4. Run: node scripts/validate-data.mjs and fix any schema or privacy error until it passes with exit code 0.',
+    'FAST STEPS (execute cleanly and exit when done):',
+    '1. Read scratch/analysis-brief.json in ONE read (it has compact balanced monthly topQuotes + topPhotoContexts, speaker-balanced globalTopQuotes + quotesByMember with `qid`, and peakBursts with `burstId`). NEVER touch ~/Library/Messages/chat.db.',
+    '2. Write a compact JSON patch file `scratch/synth-all.json` containing:',
+    '   - `meta`: `{ title?, closingQid }`',
+    '   - `landmarks`: 12 objects (by `month`: "YYYY-MM") with `title` (2-5 words), `subtitle` (1-2 sentences), `takeaways` (2-3 bullets), `chapters` (1-3 `{date, title, summary, who, qid, photoSrcs}`), `qid`, `photo` (exact `src` from `topPhotoContexts`), and `photoCaption`.',
+    '   - `peakMoments`: 5-6 objects referencing `burstId` (`{burstId, tab, title, photo?, photoLabel?}`) — do NOT re-type burst lines!',
+    '   - `principles`: 5 objects (`{num, rule, detail, citations:[{qid, badge}]}`) balancing speakers across all 5 cards using `quotesByMember` + `globalTopQuotes`.',
+    '3. Apply and validate in ONE command: `python3 scripts/apply-synthesis.py scratch/synth-all.json` (must exit 0).',
     '',
     'STRICT VOICE & PRIVACY RULES:',
-    '- Plain, dry, specific prose. NO em-dashes (—), NO "Not X, but Y" or "Half the chat... the other half..." contrasts, NO rule-of-three wrap-ups, NO Substack/LinkedIn headlines, NO spliced "..." quotes.',
-    '- Natural English grammar for "You": ALWAYS write "your laptop", "you shipped", "you were" — NEVER write awkward third-person "You\'s", "You is", or "You was".',
-    '- Do NOT auto-redact workplaces, employers, or participant names during local build (keep them natural for the user\'s private 127.0.0.1 view; redaction happens on 06 Share Studio before exporting). Only preserve any explicit denylist ████ markers already in the excerpts.',
+    SYNTH_VOICE_RULES,
     '- Do NOT edit scratch/build-status.json, do NOT run git commands, and do NOT print personal names, phone numbers, emails, or quotes in your final summary.',
   ].join('\n');
 }
@@ -846,16 +1004,12 @@ function buildDeltaSynthesisPrompt(deltaInfo) {
     `ONLY these month(s) received new messages or photos: [${dirtyList}].`,
     '',
     'FAST DELTA STEPS (do NOT rewrite unchanged months):',
-    `1. Read scratch/analysis-brief.json focusing ONLY on the dirty month(s) [${dirtyList}] (plus globalTopQuotes / peakBursts to see if anything new in [${dirtyList}] beats an existing highlight or principle). NEVER touch ~/Library/Messages/chat.db.`,
-    `2. If new photos arrived in [${dirtyList}], run: python3 scripts/search-photos.py --from-wrapped --top 4 --contact-sheet scratch/contact-sheets and match photos ONLY for [${dirtyList}].`,
-    `3. Update ONLY landmarks[] and monthlySummaries[] entries matching [${dirtyList}] in data/wrapped-data.json (refreshing title, subtitle, takeaways, chapters with photoSrcs & quoteWho, quote, and hero photo as needed to incorporate the new messages). Leave all other months completely untouched!`,
-    `4. Only add/update a peakMoment or principle citation if a new message from [${dirtyList}] genuinely outperforms an existing one.`,
-    '5. Run: node scripts/validate-data.mjs and confirm exit code 0.',
+    `1. Read scratch/analysis-brief.json focusing ONLY on [${dirtyList}]. NEVER touch ~/Library/Messages/chat.db.`,
+    `2. Write a compact patch file scratch/synth-delta.json updating ONLY the landmarks matching [${dirtyList}] (using exact qid + photo src from topPhotoContexts). Leave all other months untouched!`,
+    '3. Apply and validate in ONE command: `python3 scripts/apply-synthesis.py scratch/synth-delta.json` (must exit 0).',
     '',
     'STRICT VOICE & PRIVACY RULES:',
-    '- Plain, dry, specific prose. NO em-dashes (—), NO "Not X, but Y", NO rule-of-three wrap-ups, NO spliced "..." quotes.',
-    '- Natural English grammar for "You": write "your laptop", "you built", NEVER "You\'s" or "You is".',
-    '- Do NOT auto-redact workplaces, employers, or participant names during local build (redaction happens on 06 Share Studio).',
+    SYNTH_VOICE_RULES,
     '- Do NOT edit scratch/build-status.json, do NOT run git commands, and do NOT print personal names or quotes.',
   ].join('\n');
 }
@@ -871,8 +1025,10 @@ export async function runAutoOptionBSynthesis({ rootDir, onProgress, deltaInfo =
     return { ok: false, reason: 'missing_inputs' };
   }
   let sel;
+  let brief;
   try {
     sel = JSON.parse(fs.readFileSync(selPath, 'utf8'));
+    brief = JSON.parse(fs.readFileSync(briefPath, 'utf8'));
   } catch {
     return { ok: false, reason: 'invalid_selection' };
   }
@@ -895,18 +1051,122 @@ export async function runAutoOptionBSynthesis({ rootDir, onProgress, deltaInfo =
   stopActiveSynthesisJob();
 
   const isDelta = Boolean(deltaInfo && Array.isArray(deltaInfo.dirtyMonths) && deltaInfo.dirtyMonths.length > 0);
+  const applyScript = path.join(rootDir, 'scripts', 'apply-synthesis.py');
+
+  // FAST PATH: 3-way parallel zero-tool JSON synthesis (~20-40s wall-clock instead of 3-4 min!)
+  if (fs.existsSync(applyScript) && Array.isArray(brief.months) && brief.months.length > 0) {
+    const members = Array.isArray(brief.members) ? brief.members : [];
+    const year = Number(brief.year || 2026);
+    const scratchDir = path.join(rootDir, 'scratch');
+
+    const jobs = [];
+    if (isDelta) {
+      const dirtySet = new Set(deltaInfo.dirtyMonths);
+      const dirtySlice = brief.months.filter(m => dirtySet.has(m.month));
+      if (dirtySlice.length) {
+        jobs.push({
+          file: path.join(scratchDir, 'synth-delta.json'),
+          prompt: buildSliceLandmarksPrompt(dirtySlice, members, year),
+          tag: 'delta',
+        });
+      }
+    } else {
+      const mid = Math.ceil(brief.months.length / 2);
+      const h1 = brief.months.slice(0, mid);
+      const h2 = brief.months.slice(mid);
+      if (h1.length) {
+        jobs.push({
+          file: path.join(scratchDir, 'synth-h1.json'),
+          prompt: buildSliceLandmarksPrompt(h1, members, year),
+          tag: 'h1',
+        });
+      }
+      if (h2.length) {
+        jobs.push({
+          file: path.join(scratchDir, 'synth-h2.json'),
+          prompt: buildSliceLandmarksPrompt(h2, members, year),
+          tag: 'h2',
+        });
+      }
+      jobs.push({
+        file: path.join(scratchDir, 'synth-core.json'),
+        prompt: buildCoreSynthesisPrompt(brief),
+        tag: 'core',
+      });
+    }
+
+    if (jobs.length) {
+      onProgress?.({
+        progress: 50,
+        label: isDelta
+          ? `Updating ${deltaInfo.dirtyMonths.join(', ')} (+${Number(deltaInfo.addedMessages || 0).toLocaleString('en-US')} new msgs) via ${chosen.label}...`
+          : `Running ${jobs.length}-way parallel semantic analysis via ${chosen.label}...`,
+      });
+      let doneCount = 0;
+      const results = await Promise.all(
+        jobs.map(async (job) => {
+          const res = await spawnHeadlessJsonWorker({ bin, engineId: chosen.id, rootDir, prompt: job.prompt });
+          doneCount += 1;
+          const pctNow = Math.min(90, 50 + Math.round((doneCount / jobs.length) * 38));
+          onProgress?.({
+            progress: pctNow,
+            label: doneCount < jobs.length
+              ? `Synthesizing stories, bursts & principles (${doneCount} / ${jobs.length} passes done)...`
+              : 'Merging stories, verbatim quotes & running privacy checks...',
+          });
+          return { job, res };
+        })
+      );
+
+      const writtenFiles = [];
+      let allWorkersOk = true;
+      for (const { job, res } of results) {
+        if (!res.ok || !res.text) {
+          allWorkersOk = false;
+          continue;
+        }
+        try {
+          fs.writeFileSync(job.file, res.text + '\n', { mode: 0o600 });
+          writtenFiles.push(job.file);
+        } catch {
+          allWorkersOk = false;
+        }
+      }
+
+      if (allWorkersOk && writtenFiles.length === jobs.length) {
+        const applyOk = await new Promise((resolveApply) => {
+          const ap = spawn('python3', [applyScript, '--root', rootDir, ...writtenFiles], {
+            cwd: rootDir,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+          ap.on('error', () => resolveApply(false));
+          ap.on('close', (code) => resolveApply(code === 0));
+        });
+        if (applyOk) {
+          try {
+            const raw = fs.readFileSync(wrappedPath, 'utf8');
+            if (!raw.includes('Local placeholder')) {
+              return { ok: true, engine: chosen.id, mode: 'parallel_fast' };
+            }
+          } catch {}
+        }
+      }
+    }
+  }
+
+  // Fallback: single compact agent pass using apply-synthesis.py
   const prompt = isDelta ? buildDeltaSynthesisPrompt(deltaInfo) : buildOptionBSynthesisPrompt();
   let cmdArgs = [];
   let useStdin = false;
   if (chosen.id === 'agy') {
-    cmdArgs = ['--mode', 'auto', '--sandbox', '--disable-slash-commands', '--output-format', 'stream-json', '--print', prompt];
+    cmdArgs = ['--mode', 'auto', '--sandbox', '--effort', 'medium', '--disable-slash-commands', '--output-format', 'stream-json', '--print', prompt];
     useStdin = false;
   } else if (chosen.id === 'claude') {
     cmdArgs = [
       '-p',
       '--permission-mode', 'acceptEdits',
       '--allowedTools',
-      'Read,Edit,Write,Glob,Grep,Bash(python3 scripts/search-photos.py *),Bash(python3 scripts/query-archive.py *),Bash(node scripts/validate-data.mjs *)',
+      'Read,Edit,Write,Glob,Grep,Bash(python3 scripts/apply-synthesis.py *),Bash(python3 scripts/search-photos.py *),Bash(python3 scripts/query-archive.py *),Bash(node scripts/validate-data.mjs *)',
       '--output-format', 'stream-json',
       '--verbose',
     ];
@@ -924,7 +1184,7 @@ export async function runAutoOptionBSynthesis({ rootDir, onProgress, deltaInfo =
   const startLabel = isDelta
     ? `Updating ${deltaInfo.dirtyMonths.join(', ')} (+${Number(deltaInfo.addedMessages || 0).toLocaleString('en-US')} new msgs) via ${chosen.label}...`
     : `Running semantic & photo analysis via ${chosen.label}...`;
-  onProgress?.({ progress: 48, label: startLabel });
+  onProgress?.({ progress: 52, label: startLabel });
 
   return new Promise((resolve) => {
     const child = spawn(bin, cmdArgs, {
@@ -932,20 +1192,19 @@ export async function runAutoOptionBSynthesis({ rootDir, onProgress, deltaInfo =
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    activeSynthProc = child;
+    activeSynthProcs.add(child);
 
-    let pct = 48;
+    let pct = 52;
     let settled = false;
     let stdoutBuf = '';
     const finish = (result) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeoutId);
-      if (activeSynthProc === child) activeSynthProc = null;
+      activeSynthProcs.delete(child);
       resolve(result);
     };
 
-    // Guardrail timeout: 6 minutes max for large chats
     const timeoutId = setTimeout(() => {
       try { child.kill('SIGTERM'); } catch {}
       finish({ ok: false, reason: 'timeout', engine: chosen.id });
@@ -958,11 +1217,11 @@ export async function runAutoOptionBSynthesis({ rootDir, onProgress, deltaInfo =
         const obj = JSON.parse(line);
         const rawStr = JSON.stringify(obj).toLowerCase();
         if (rawStr.includes('search-photos')) {
-          pct = Math.max(pct, 64);
+          pct = Math.max(pct, 66);
           onProgress?.({ progress: pct, label: 'Matching photos to monthly stories & bursts...' });
-        } else if (rawStr.includes('wrapped-data.json')) {
-          pct = Math.max(pct, 78);
-          onProgress?.({ progress: pct, label: 'Writing monthly takeaways, bursts & core principles...' });
+        } else if (rawStr.includes('apply-synthesis') || rawStr.includes('wrapped-data.json')) {
+          pct = Math.max(pct, 82);
+          onProgress?.({ progress: pct, label: 'Merging monthly stories, bursts & core principles...' });
         } else if (rawStr.includes('validate-data')) {
           pct = Math.max(pct, 92);
           onProgress?.({ progress: pct, label: 'Running final privacy & schema checks...' });
@@ -986,7 +1245,6 @@ export async function runAutoOptionBSynthesis({ rootDir, onProgress, deltaInfo =
         finish({ ok: false, reason: 'agent_failed', engine: chosen.id, code });
         return;
       }
-      // Verify placeholders were actually replaced
       try {
         const raw = fs.readFileSync(wrappedPath, 'utf8');
         if (raw.includes('Local placeholder')) {
@@ -1001,10 +1259,7 @@ export async function runAutoOptionBSynthesis({ rootDir, onProgress, deltaInfo =
     });
 
     if (useStdin) {
-      try {
-        child.stdin.write(prompt);
-        child.stdin.end();
-      } catch {}
+      try { child.stdin.write(prompt); child.stdin.end(); } catch {}
     } else {
       try { child.stdin.end(); } catch {}
     }
