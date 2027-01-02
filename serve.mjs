@@ -1331,6 +1331,9 @@ function startLocalExtraction() {
         ...baseSel,
         chat_id: Number(item.chat_id),
         title: '',
+        chat_name: String(item.chat_name || ''),
+        is_dm: Boolean(item.is_dm),
+        resolved_handles: (item.resolved_handles && typeof item.resolved_handles === 'object') ? item.resolved_handles : {},
       };
       delete nextSel.queue;
       try {

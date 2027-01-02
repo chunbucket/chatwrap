@@ -1212,16 +1212,16 @@
         const bands = [
           [4, 24],
           [26, 76],
-          [78, 95],
+          [78, 97],
         ];
         return bands[Math.max(0, Math.min(bands.length - 1, step - 1))];
       }
       const bands = [
-        [4, 17],
-        [18, 58],
-        [60, 69],
-        [70, 93],
-        [94, 98],
+        [4, 14],
+        [15, 32],
+        [33, 42],
+        [43, 98.5],
+        [98.5, 99.2],
       ];
       return bands[Math.max(0, Math.min(bands.length - 1, step - 1))];
     }
@@ -1374,9 +1374,11 @@
           setSubtitleSmooth(list[0]);
         }
       }
-      const nextFloor = hasExplicit ? Math.max(bandLo, Math.min(98, explicitPct)) : bandLo;
+      const nextFloor = hasExplicit
+        ? Math.max(bandLo, Math.min(step === 4 ? 92 : 98, explicitPct))
+        : bandLo;
       floorPct = Math.max(floorPct, nextFloor);
-      ceilingPct = Math.max(floorPct, Math.min(98, bandHi));
+      ceilingPct = Math.max(floorPct, Math.min(99.2, bandHi));
     }
 
     function rotateQuip() {
@@ -1406,10 +1408,21 @@
       } else if (!isError && ceilingPct > floorPct) {
         const elapsedStepSec = Math.max(0, (now - stepStartedAt) / 1000);
         const span = ceilingPct - floorPct;
-        targetPct = floorPct + span * (1 - Math.exp(-elapsedStepSec / 15));
+        if (activeTotal > 3 && activeStep === 4) {
+          // Two-phase gradual climb for Step 4 synthesis so the bar keeps moving smoothly
+          // instead of racing to 93% and stalling during multi-minute AI passes.
+          const primarySpan = Math.max(0, Math.min(span, 94 - floorPct));
+          const tailSpan = Math.max(0, span - primarySpan);
+          const primary = primarySpan * (1 - Math.exp(-elapsedStepSec / 72));
+          const tail = tailSpan * (1 - Math.exp(-Math.max(0, elapsedStepSec - 45) / 180));
+          targetPct = floorPct + primary + tail;
+        } else {
+          const tau = activeStep === 2 ? 22 : 16;
+          targetPct = floorPct + span * (1 - Math.exp(-elapsedStepSec / tau));
+        }
       }
 
-      const speed = isReady ? 0.16 : 0.085;
+      const speed = isReady ? 0.16 : 0.06;
       displayedPct = reducedMotion ? targetPct : (displayedPct + (targetPct - displayedPct) * speed);
       if (Math.abs(targetPct - displayedPct) < 0.08) displayedPct = targetPct;
 

@@ -977,8 +977,6 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
   const maxDailyTotal = Math.max(20, ...daily.map(d => Number(d.total || 0)));
 
   let aimFilterWho = null;
-  const aimComposeBox = document.getElementById('aim-compose-box');
-  if (aimComposeBox) aimComposeBox.innerHTML = `Type message to ${esc(CHAT_TITLE)}...<span class="aim-cursor">|</span>`;
 
   // Lazy image cache for MapQuest Polaroids (DO NOT eagerly preload 997 photos on boot!)
   const imgCache = new Map();

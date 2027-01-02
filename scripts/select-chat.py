@@ -450,6 +450,39 @@ def write_text_atomic(path: pathlib.Path, content: str, mode: int = 0o600):
     os.chmod(path, mode)
 
 
+def resolve_chat_handle_names(db_path: str, chat_id: int, contact_book: dict) -> dict:
+    """Resolve { str(handle_id): [first, last, full] } for a selected chat strictly in memory."""
+    out = {}
+    if not contact_book:
+        return out
+    try:
+        uri = f"file:{urllib.parse.quote(db_path, safe='/')}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True)
+    except sqlite3.Error:
+        return out
+    try:
+        cur = conn.cursor()
+        rows = cur.execute(
+            """
+            SELECT h.ROWID, h.id
+            FROM chat_handle_join chj
+            JOIN handle h ON h.ROWID = chj.handle_id
+            WHERE chj.chat_id = ?
+            ORDER BY h.ROWID ASC
+            """,
+            (int(chat_id),),
+        ).fetchall()
+        for hid, raw_h in rows:
+            info = lookup_handle_name(str(raw_h or ""), contact_book)
+            if info and info[2]:
+                out[str(int(hid))] = [info[0], info[1], info[2]]
+    except sqlite3.Error:
+        pass
+    finally:
+        conn.close()
+    return out
+
+
 def write_selection(
     state_path: pathlib.Path,
     chat_id: int,
@@ -464,6 +497,7 @@ def write_selection(
     label_self_as_you: bool = False,
     chat_name: str = "",
     is_dm: bool = False,
+    resolved_handles=None,
     queue=None,
 ):
     clean_title = re.sub(r"[\r\n\t]+", " ", (title or "").strip())[:48]
@@ -496,6 +530,12 @@ def write_selection(
         "has_denylist": has_denylist,
         "selected_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
     }
+    if clean_chat_name:
+        payload["chat_name"] = clean_chat_name
+    if is_dm:
+        payload["is_dm"] = True
+    if resolved_handles and isinstance(resolved_handles, dict):
+        payload["resolved_handles"] = resolved_handles
     if queue and len(queue) > 1:
         payload["queue"] = queue
     write_text_atomic(state_path, json.dumps(payload, indent=2) + "\n", mode=0o600)
@@ -1562,10 +1602,17 @@ def main(argv=None):
                 if cname in ("(Direct message)",) or cname.startswith("(Unnamed group"):
                     cname = ""
                 c_is_dm = bool(is_dm_by_year.get(yr, {}).get(cid, False)) and not bool(title.strip() if len(chat_ids) == 1 else False)
-                valid_queue.append({"chat_id": cid, "chat_name": cname, "is_dm": c_is_dm})
+                c_handles = resolve_chat_handle_names(args.db, cid, contact_book)
+                valid_queue.append({
+                    "chat_id": cid,
+                    "chat_name": cname,
+                    "is_dm": c_is_dm,
+                    "resolved_handles": c_handles,
+                })
 
             chosen_name = valid_queue[0]["chat_name"]
             chosen_is_dm = valid_queue[0]["is_dm"]
+            chosen_handles = valid_queue[0]["resolved_handles"]
 
             saved = write_selection(
                 state_path,
@@ -1581,6 +1628,7 @@ def main(argv=None):
                 label_self_as_you=label_self_as_you,
                 chat_name=chosen_name,
                 is_dm=chosen_is_dm,
+                resolved_handles=chosen_handles,
                 queue=valid_queue if len(valid_queue) > 1 else None,
             )
             result["status"] = "selected"

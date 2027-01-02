@@ -825,7 +825,7 @@ function buildOptionBSynthesisPrompt() {
     '   - landmarks[0..11]: concise title (2-5 words), plain subtitle (1-2 sentences), takeaways (2-3 crisp bullets of what defined the month), chapters (1-3 narrative landmarks with date, title, summary, who, optional verbatim quote, quoteWho, and photoSrcs[] paths from that month), verbatim quote/quoteWho/quoteDate, and matched photo.',
     '   - monthlySummaries[0..11]: mirror each month\'s title, subtitle, quote, quoteWho, quoteDate, photo.',
     '   - peakMoments (5-6 AIM bursts): tab, title, date, stat, verbatim single-message lines[{who, time, text, react}], and matched photo/photoLabel.',
-    '   - principles (5 unwritten rules): num "01".."05", 3-6 word rule, 1-2 plain factual sentence detail, and 2-3 verbatim citations[{who, date, badge, quote}].',
+    '   - principles (5 unwritten rules): num "01".."05", 3-6 word rule, 1-2 plain factual sentence detail, and 2-3 verbatim citations[{who, date, badge, quote}]. BALANCE VOICES across all active members using quotesByMember + globalTopQuotes: never let one speaker\'s tapbacks dominate all 5 cards (especially leading citation #1 on each card — alternate/mix You and the other participant(s) using each person\'s sharpest, funniest, or most defining lines).',
     '   - meta.closingQuote and meta.closingAttr: one real funny/earnest line from the chat.',
     '4. Run: node scripts/validate-data.mjs and fix any schema or privacy error until it passes with exit code 0.',
     '',
@@ -924,7 +924,7 @@ export async function runAutoOptionBSynthesis({ rootDir, onProgress, deltaInfo =
   const startLabel = isDelta
     ? `Updating ${deltaInfo.dirtyMonths.join(', ')} (+${Number(deltaInfo.addedMessages || 0).toLocaleString('en-US')} new msgs) via ${chosen.label}...`
     : `Running semantic & photo analysis via ${chosen.label}...`;
-  onProgress?.({ progress: 74, label: startLabel });
+  onProgress?.({ progress: 48, label: startLabel });
 
   return new Promise((resolve) => {
     const child = spawn(bin, cmdArgs, {
@@ -934,7 +934,7 @@ export async function runAutoOptionBSynthesis({ rootDir, onProgress, deltaInfo =
     });
     activeSynthProc = child;
 
-    let pct = 74;
+    let pct = 48;
     let settled = false;
     let stdoutBuf = '';
     const finish = (result) => {
@@ -958,13 +958,13 @@ export async function runAutoOptionBSynthesis({ rootDir, onProgress, deltaInfo =
         const obj = JSON.parse(line);
         const rawStr = JSON.stringify(obj).toLowerCase();
         if (rawStr.includes('search-photos')) {
-          pct = Math.max(pct, 81);
+          pct = Math.max(pct, 64);
           onProgress?.({ progress: pct, label: 'Matching photos to monthly stories & bursts...' });
         } else if (rawStr.includes('wrapped-data.json')) {
-          pct = Math.max(pct, 88);
+          pct = Math.max(pct, 78);
           onProgress?.({ progress: pct, label: 'Writing monthly takeaways, bursts & core principles...' });
         } else if (rawStr.includes('validate-data')) {
-          pct = Math.max(pct, 95);
+          pct = Math.max(pct, 92);
           onProgress?.({ progress: pct, label: 'Running final privacy & schema checks...' });
         }
       } catch {}

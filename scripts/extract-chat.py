@@ -34,6 +34,7 @@ import datetime
 import glob
 import hashlib
 import json
+import math
 import os
 import pathlib
 import plistlib
@@ -552,6 +553,155 @@ def extract_proper_noun_candidates(excerpts: list, exclude_words: set, limit: in
     return [{"term": term, "count": cnt} for term, cnt in ranked[:limit]]
 
 
+GENERIC_QUOTE_RE = re.compile(
+    r"^(?:ok(?:ay)?|k+|yep|yup|yeah+|yea|nah|nope|lol+|lmao+|haha+|sounds good|for sure|"
+    r"bet|word|nice|cool|true|facts|same|omg|wait|what|idk|ty|thx|thanks|thank you|"
+    r"np|no problem|omw|on my way|here|coming|see you|see u|good morning|gm|gn|good night|"
+    r"happy birthday|congrats|love you|miss you)[\s!?.~]*$",
+    re.I,
+)
+
+
+def rank_balanced_quotes(
+    quotable: list,
+    member_ids: list,
+    limit: int = 150,
+    per_member_cap: int = 0,
+) -> tuple:
+    """
+    Balance message volume, tapback asymmetry, and standalone quote quality across speakers:
+    - Normalizes reactions relative to each speaker's own tapback rate so asymmetric tapbacking
+      in a DM or group chat never lets one person monopolize all top quotes.
+    - Combines normalized reactions + replies + standalone lexical substance (sweet-spot length,
+      unique non-trivial words, penalizing bare logistics/acknowledgments).
+    - Interleaves speakers with sublinear sqrt(volume) quotas (with a ~40% floor per active
+      member in 2-person DMs) so higher-volume voices still contribute where they have deeper
+      material while every active member is strongly represented.
+    Returns (balanced_list, by_member_dict).
+    """
+    if not quotable:
+        return [], {m: [] for m in member_ids}
+
+    vol_by = {}
+    reacts_by = {}
+    for x in quotable:
+        w = x.get("who") or ""
+        vol_by[w] = vol_by.get(w, 0) + 1
+        reacts_by[w] = reacts_by.get(w, 0) + int(x.get("reacts", 0))
+
+    avg_react_rate = (sum(reacts_by.values()) / max(1, sum(vol_by.values())))
+
+    def quality_score(x: dict) -> float:
+        txt = (x.get("text") or "").strip()
+        if not txt or GENERIC_QUOTE_RE.match(txt):
+            return -10.0
+        w = x.get("who") or ""
+        r = int(x.get("reacts", 0))
+        rep = int(x.get("replies", 0))
+        # Within-speaker normalized reaction boost: if a speaker rarely gets tapbacks,
+        # each tapback they DO receive carries extra weight (clamped to [0.6, 2.5]).
+        sp_rate = (reacts_by.get(w, 0) + 0.5) / (vol_by.get(w, 0) + 15.0)
+        norm_mult = max(0.6, min(2.5, (avg_react_rate + 0.02) / (sp_rate + 0.02)))
+        react_pts = (r * 3.2 * norm_mult) if r > 0 else 0.0
+        reply_pts = min(6.0, rep * 1.4)
+
+        n_chars = len(txt)
+        words = [tok for tok in re.findall(r"[a-zA-Z0-9']+", txt.lower()) if len(tok) >= 3]
+        uniq_words = len(set(words))
+        # Reward complete, readable thoughts (32-210 chars, >=5 distinct content words)
+        len_pts = 0.0
+        if 36 <= n_chars <= 210:
+            len_pts = 2.4
+        elif 24 <= n_chars < 36 or 210 < n_chars <= 260:
+            len_pts = 1.1
+        elif n_chars < 20 and r == 0:
+            len_pts = -1.5
+        lex_pts = min(2.5, uniq_words * 0.25)
+        # Penalize pure URLs/numbers/logistics
+        if txt.endswith("?") and r == 0 and n_chars < 45:
+            len_pts -= 0.8
+        return react_pts + reply_pts + len_pts + lex_pts
+
+    by_member_all = {}
+    for x in quotable:
+        w = x.get("who") or ""
+        by_member_all.setdefault(w, []).append((quality_score(x), x))
+
+    by_member_sorted = {}
+    for w, pairs in by_member_all.items():
+        pairs.sort(key=lambda kv: (-kv[0], -int(kv[1].get("reacts", 0)), -len(kv[1].get("text", ""))))
+        seen_txt = set()
+        dedup = []
+        for sc, item in pairs:
+            if sc < -5.0:
+                continue
+            norm = re.sub(r"\s+", " ", (item.get("text") or "").strip().lower())
+            if not norm or norm in seen_txt:
+                continue
+            seen_txt.add(norm)
+            dedup.append(item)
+        by_member_sorted[w] = dedup
+
+    active_members = [m for m in member_ids if by_member_sorted.get(m)]
+    for w in by_member_sorted:
+        if w not in active_members and by_member_sorted[w]:
+            active_members.append(w)
+
+    if not active_members:
+        return [], {m: [] for m in member_ids}
+
+    # Sublinear sqrt(volume) weights so quieter/less-tapbacked speakers get genuine representation
+    # without forcing a 5-message lurker to match a 500-message speaker.
+    raw_weights = {m: math.sqrt(max(1, vol_by.get(m, 1))) for m in active_members}
+    w_sum = sum(raw_weights.values()) or 1.0
+    quotas = {}
+    if len(active_members) == 2:
+        # In 2-person DMs, keep the split within [40%, 60%] whenever both have material
+        for m in active_members:
+            share = max(0.40, min(0.60, raw_weights[m] / w_sum))
+            quotas[m] = max(1, int(round(limit * share)))
+    else:
+        for m in active_members:
+            quotas[m] = max(2, int(round(limit * (raw_weights[m] / w_sum))))
+
+    # Weighted round-robin interleaving so the top slice (e.g. top 60) is ALSO balanced
+    out = []
+    idx_by = {m: 0 for m in active_members}
+    taken_by = {m: 0 for m in active_members}
+    order = sorted(active_members, key=lambda m: (-raw_weights[m], m))
+    while len(out) < limit:
+        progressed = False
+        for m in order:
+            if len(out) >= limit:
+                break
+            if taken_by[m] >= quotas[m]:
+                continue
+            lst = by_member_sorted.get(m) or []
+            if idx_by[m] < len(lst):
+                out.append(lst[idx_by[m]])
+                idx_by[m] += 1
+                taken_by[m] += 1
+                progressed = True
+        if not progressed:
+            # Fill any remaining slots from whichever speakers still have unpicked quotes
+            filled = False
+            for m in order:
+                if len(out) >= limit:
+                    break
+                lst = by_member_sorted.get(m) or []
+                if idx_by[m] < len(lst):
+                    out.append(lst[idx_by[m]])
+                    idx_by[m] += 1
+                    taken_by[m] += 1
+                    filled = True
+            if not filled:
+                break
+
+    cap = per_member_cap if per_member_cap > 0 else max(12, limit // max(1, len(active_members)))
+    by_member_out = {m: (by_member_sorted.get(m) or [])[:cap] for m in active_members}
+    return out, by_member_out
+
+
 def build_analysis_brief(
     *,
     year: int,
@@ -563,6 +713,7 @@ def build_analysis_brief(
     month_counts: list,
     clean_excerpts: list,
     top_reacted_quotes: list,
+    quotes_by_member: dict,
     monthly_top_quotes: dict,
     peak_bursts: list,
     photo_context: list,
@@ -676,6 +827,20 @@ def build_analysis_brief(
     excl = set(member_ids) | {c.get("city", "") for c in world_cities}
     proper_nouns = extract_proper_noun_candidates(clean_excerpts, excl, limit=35)
 
+    compact_by_member = {}
+    for m, lst in (quotes_by_member or {}).items():
+        compact_by_member[m] = [
+            {
+                "date": q.get("date", ""),
+                "time": q.get("time", ""),
+                "who": q.get("who", m),
+                "reacts": q.get("reacts", 0),
+                "replies": q.get("replies", 0),
+                "text": (q.get("text") or "")[:220],
+            }
+            for q in (lst or [])[:12]
+        ]
+
     return {
         "schema": "analysis-brief-v1",
         "year": year,
@@ -685,6 +850,7 @@ def build_analysis_brief(
         "topVaultDomains": [{"dom": d, "count": cnt} for d, cnt in top_domains[:10]],
         "months": months_brief,
         "globalTopQuotes": global_quotes,
+        "quotesByMember": compact_by_member,
         "peakBursts": compact_bursts,
         "properNounCandidates": proper_nouns,
     }
@@ -1698,9 +1864,20 @@ def main(argv=None):
             os.path.expanduser("~/Library/Application Support/AddressBook") if using_real_db else ""
         )
         contact_book = load_local_contact_names(contacts_source, allow_system_me=using_real_db) if contacts_source else {"phones": {}, "emails": {}, "me": None}
-        resolved_names = [contact_book.get("me")] + [
-            lookup_handle_name(raw_handle_by_id.get(hid, ""), contact_book) for hid in distinct_handle_ids
-        ]
+        sel_resolved_handles = sel.get("resolved_handles") if (args.from_selection and isinstance(sel.get("resolved_handles"), dict)) else {}
+        sel_chat_name = str(sel.get("chat_name") or "").strip() if args.from_selection else ""
+        resolved_others = []
+        for hid in distinct_handle_ids:
+            info = lookup_handle_name(raw_handle_by_id.get(hid, ""), contact_book)
+            if not info:
+                cached = sel_resolved_handles.get(str(hid))
+                if isinstance(cached, (list, tuple)) and len(cached) >= 3 and str(cached[2]).strip():
+                    info = (str(cached[0]), str(cached[1]), str(cached[2]))
+            if not info and len(distinct_handle_ids) == 1 and sel_chat_name:
+                parts = sel_chat_name.split()
+                info = _clean_display_name(parts[0], " ".join(parts[1:]) if len(parts) > 1 else "")
+            resolved_others.append(info)
+        resolved_names = [contact_book.get("me")] + resolved_others
 
         labels = make_member_labels(
             len(distinct_handle_ids) + 1,
@@ -2483,17 +2660,17 @@ def main(argv=None):
                 x for x in clean_excerpts
                 if 12 <= len(x["text"]) <= 260 and not x["text"].lower().startswith("http")
             ]
-            top_reacted_quotes = sorted(
+            top_reacted_quotes, quotes_by_member = rank_balanced_quotes(
                 quotable,
-                key=lambda x: (-(x["reacts"] * 3 + x["replies"]), -len(x["text"])),
-            )[:150]
+                member_ids,
+                limit=150,
+                per_member_cap=14,
+            )
             monthly_top_quotes = {}
             for m in range(1, 13):
                 m_items = [x for x in quotable if x["month"] == m]
-                monthly_top_quotes[f"{m:02d}"] = sorted(
-                    m_items,
-                    key=lambda x: (-(x["reacts"] * 3 + x["replies"]), x["date"]),
-                )[:20]
+                mo_ranked, _ = rank_balanced_quotes(m_items, member_ids, limit=20)
+                monthly_top_quotes[f"{m:02d}"] = mo_ranked
 
             write_json_atomic(
                 scratch_dir / "redacted-excerpts.json",
@@ -2502,6 +2679,7 @@ def main(argv=None):
                     "members": member_ids,
                     "denylistApplied": denylist_used,
                     "topReactedQuotes": top_reacted_quotes,
+                    "quotesByMember": quotes_by_member,
                     "peakBursts": peak_bursts,
                     "monthlyTopQuotes": monthly_top_quotes,
                     "photoContext": photo_context,
@@ -2521,6 +2699,7 @@ def main(argv=None):
                 month_counts=month_counts,
                 clean_excerpts=clean_excerpts,
                 top_reacted_quotes=top_reacted_quotes,
+                quotes_by_member=quotes_by_member,
                 monthly_top_quotes=monthly_top_quotes,
                 peak_bursts=peak_bursts,
                 photo_context=photo_context,
@@ -2590,7 +2769,7 @@ def main(argv=None):
                 3,
                 total_steps,
                 "Grabbing the black Sharpie for phone numbers & handles...",
-                progress=64,
+                progress=38,
                 year=year,
             )
             write_build_status(
@@ -2599,7 +2778,7 @@ def main(argv=None):
                 4,
                 total_steps,
                 "Pulling the funniest bursts, best quotes & unwritten rules...",
-                progress=72,
+                progress=44,
                 year=year,
             )
         else:
