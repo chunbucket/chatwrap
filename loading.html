@@ -56,7 +56,7 @@
     }
     .xp-dialog {
       position: relative;
-      z-index: 2;
+      z-index: 8;
       width: 100%;
       max-width: 544px;
       max-height: 100%;
@@ -65,7 +65,7 @@
       background: #ece9d8;
       border: 2px solid #0054e3;
       border-radius: 8px 8px 4px 4px;
-      box-shadow: 0 18px 44px rgba(0, 18, 56, 0.42);
+      box-shadow: 0 22px 54px rgba(0, 14, 48, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.45);
       overflow: hidden;
     }
     .xp-tb {
@@ -338,34 +338,115 @@
       box-shadow: 0 18px 46px rgba(0, 18, 56, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.55);
     }
 
-    /* Live Progressive Chatwrap Page Assembly Backdrop (embed mode) */
-    .build-stage-bg {
-      display: none;
+    /* Live Progressive Chatwrap Window Assembly Backdrop (both standalone & embed!) */
+    .build-app-shell {
       position: fixed;
-      inset: 0;
-      z-index: 1;
+      inset: 14px 18px 46px 18px;
+      z-index: 3;
+      display: flex;
+      flex-direction: column;
+      background: #ece9d8;
+      border: 2px solid #0054e3;
+      border-radius: 8px 8px 4px 4px;
+      box-shadow: 0 18px 46px rgba(0, 18, 56, 0.36);
+      overflow: hidden;
+      pointer-events: none;
+      user-select: none;
+      opacity: 0;
+      transform: translateY(14px) scale(0.985);
+      transition: opacity 720ms cubic-bezier(0.22, 1, 0.36, 1), transform 720ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .build-app-shell.is-visible {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    .build-app-tb {
+      flex: none;
+      height: 28px;
+      padding: 0 8px 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: linear-gradient(180deg, #3a83f1 0%, #245edb 18%, #1d52c4 86%, #133c9e 100%);
+      color: #ffffff;
+      font: 700 12px/1 Tahoma, sans-serif;
+      text-shadow: 0 1px 1px rgba(0, 0, 0, 0.42);
+    }
+    .build-app-tb-left { display: flex; align-items: center; gap: 6px; }
+    .build-app-tabs {
+      flex: none;
+      display: flex;
+      align-items: flex-end;
+      gap: 3px;
+      padding: 5px 10px 0;
+      background: linear-gradient(180deg, #f3f1e6 0%, #e4e1d1 100%);
+      border-bottom: 1px solid #9bb6de;
+    }
+    .build-app-tab {
+      padding: 4px 10px 5px;
+      border-radius: 4px 4px 0 0;
+      border: 1px solid #9aa8b8;
+      border-bottom: 0;
+      background: linear-gradient(180deg, #f9f8f3 0%, #e5e2d5 100%);
+      font: 700 10.5px/1 Tahoma, sans-serif;
+      color: #465872;
+      transition: background 240ms ease, color 240ms ease, border-color 240ms ease;
+    }
+    .build-app-tab.on {
+      background: #ffffff;
+      color: #003399;
+      border-color: #7f9db9;
+      box-shadow: inset 0 2px 0 #e68b2c;
+    }
+    .build-app-tab.done {
+      color: #165e2e;
+      border-color: #7ca88b;
+    }
+    .build-stage-bg {
+      flex: 1;
+      min-height: 0;
+      display: grid;
       padding: 9px 10px;
       background: #ece9d8;
       grid-template-columns: minmax(0, 1fr) 396px;
       gap: 10px;
-      pointer-events: none;
-      user-select: none;
       overflow: hidden;
     }
-    html.is-embed .build-stage-bg { display: grid; }
+    html.is-embed .build-app-shell {
+      inset: 0;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+      opacity: 1;
+      transform: none;
+    }
+    html.is-embed .build-app-tb,
+    html.is-embed .build-app-tabs { display: none; }
     @media (max-width: 960px) {
       .build-stage-bg { grid-template-columns: 1fr; }
       .bg-col-side { display: none !important; }
     }
     .build-stage-veil {
-      display: none;
       position: fixed;
       inset: 0;
-      z-index: 2;
+      z-index: 5;
       pointer-events: none;
-      background: radial-gradient(circle at 50% 50%, rgba(236, 233, 216, 0.48) 0%, rgba(236, 233, 216, 0.18) 65%, rgba(236, 233, 216, 0.08) 100%);
+      opacity: 0;
+      transition: opacity 600ms ease;
+      background: radial-gradient(circle at 50% 50%, rgba(236, 233, 216, 0.52) 0%, rgba(236, 233, 216, 0.22) 58%, rgba(236, 233, 216, 0.08) 100%);
     }
-    html.is-embed .build-stage-veil { display: block; }
+    .build-stage-veil.is-visible { opacity: 1; }
+    html.is-embed .build-stage-veil { opacity: 1; }
+    .bg-lm-photo-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transition: opacity 500ms ease;
+    }
+    .bg-lm-photo-img.loaded { opacity: 0.88; }
 
     .bg-col-main, .bg-col-side {
       display: flex; flex-direction: column; gap: 7px; min-height: 0; min-width: 0;
@@ -522,77 +603,99 @@
   </style>
 </head>
 <body class="xp-loading-busy">
-  <!-- Live Progressive Chatwrap Assembly Backdrop (visible behind progress dialog when embedded) -->
-  <div class="build-stage-bg" id="build-stage-bg" aria-hidden="true">
-    <div class="bg-col-main">
-      <div class="bg-ctrl-bar">
-        <div class="bg-pills">
-          <span class="bg-xp-btn on">Selected Month</span>
-          <span class="bg-xp-btn">Year to Date</span>
-        </div>
-        <div class="bg-pills">
-          <span class="bg-date-pill" id="bg-date-pill">2026.01.01</span>
-          <span class="bg-xp-btn">Play Tour</span>
-        </div>
+  <!-- Live Progressive Chatwrap Window Assembly Backdrop (materializes behind the progress dialog) -->
+  <div class="build-app-shell" id="build-app-shell" aria-hidden="true">
+    <div class="build-app-tb">
+      <div class="build-app-tb-left">
+        <img src="assets/chatwrap-icon.svg" alt="" width="15" height="15">
+        <span id="build-app-title">Chatwrap — Assembling Workspace...</span>
       </div>
-      <div class="bg-map-wrap">
-        <canvas id="bg-map-canvas"></canvas>
-      </div>
-      <div class="bg-infobar">
-        <span class="bg-info-ico">i</span>
-        <div class="bg-info-lines" id="bg-info-lines">
-          <span class="bg-skel" style="width:42%;height:9px;background:#dfd298;"></span>
-          <span class="bg-skel" style="width:28%;height:9px;background:#e6dbb0;"></span>
-        </div>
-      </div>
-      <div class="bg-timeline-box">
-        <div class="bg-scrub-row">
-          <span>Jan 1</span>
-          <div class="bg-scrub-track"><div class="bg-scrub-fill" id="bg-scrub-fill"></div></div>
-          <span>Dec 31</span>
-        </div>
-        <canvas id="bg-wave-canvas" width="840" height="46"></canvas>
-        <div class="bg-month-pills" id="bg-month-pills"></div>
+      <div class="xp-caption-btns">
+        <span class="xp-cap xp-min"></span>
+        <span class="xp-cap xp-max"></span>
+        <span class="xp-cap xp-cls"></span>
       </div>
     </div>
-    <div class="bg-col-side">
-      <div class="bg-panel">
-        <div class="bg-panel-head">
-          <span>Messages &amp; Leaderboard</span>
-          <span class="bg-panel-right" id="bg-odo-pace">SCANNING...</span>
-        </div>
-        <div class="bg-panel-body">
-          <div class="bg-odo">
-            <span class="bg-odo-big" id="bg-odo-total">0</span>
-            <span class="bg-odo-unit">TEXTS</span>
+    <div class="build-app-tabs" id="build-app-tabs">
+      <span class="build-app-tab on" data-tab="0">01 Map &amp; Timeline</span>
+      <span class="build-app-tab" data-tab="1">02 Photos</span>
+      <span class="build-app-tab" data-tab="2">03 Vault</span>
+      <span class="build-app-tab" data-tab="3">04 Highlights</span>
+      <span class="build-app-tab" data-tab="4">05 Principles</span>
+      <span class="build-app-tab" data-tab="5">06 Share</span>
+    </div>
+    <div class="build-stage-bg" id="build-stage-bg">
+      <div class="bg-col-main">
+        <div class="bg-ctrl-bar">
+          <div class="bg-pills">
+            <span class="bg-xp-btn on">Selected Month</span>
+            <span class="bg-xp-btn">Year to Date</span>
           </div>
-          <div class="bg-lb" id="bg-lb-rows"></div>
+          <div class="bg-pills">
+            <span class="bg-date-pill" id="bg-date-pill">2026.01.01</span>
+            <span class="bg-xp-btn">Play Tour</span>
+          </div>
+        </div>
+        <div class="bg-map-wrap">
+          <canvas id="bg-map-canvas"></canvas>
+        </div>
+        <div class="bg-infobar">
+          <span class="bg-info-ico">i</span>
+          <div class="bg-info-lines" id="bg-info-lines">
+            <span class="bg-skel" style="width:42%;height:9px;background:#dfd298;"></span>
+            <span class="bg-skel" style="width:28%;height:9px;background:#e6dbb0;"></span>
+          </div>
+        </div>
+        <div class="bg-timeline-box">
+          <div class="bg-scrub-row">
+            <span>Jan 1</span>
+            <div class="bg-scrub-track"><div class="bg-scrub-fill" id="bg-scrub-fill"></div></div>
+            <span>Dec 31</span>
+          </div>
+          <canvas id="bg-wave-canvas" width="840" height="46"></canvas>
+          <div class="bg-month-pills" id="bg-month-pills"></div>
         </div>
       </div>
-      <div class="bg-lm">
-        <div class="bg-lm-bar">
-          <span id="bg-lm-hdr">January 2026 · 1 / 12</span>
-          <span style="font-size:10px;opacity:0.85;">◀ &nbsp; ▶</span>
-        </div>
-        <div class="bg-lm-media">
-          <div class="bg-lm-photo-grid"></div>
-          <span class="bg-lm-photo-tag" id="bg-lm-photo-tag">Scanning camera roll...</span>
-        </div>
-        <div class="bg-lm-copy" id="bg-lm-copy">
-          <div class="bg-skel title" style="width:68%;"></div>
-          <div class="bg-skel" style="width:44%;height:8px;"></div>
-          <div class="bg-skel" style="width:94%;"></div>
-          <div class="bg-skel" style="width:82%;"></div>
-          <div class="bg-lm-quote">
-            <div class="bg-skel" style="width:88%;background:#d8ca7c;"></div>
-            <div class="bg-skel" style="width:52%;height:8px;background:#e0d494;"></div>
+      <div class="bg-col-side">
+        <div class="bg-panel">
+          <div class="bg-panel-head">
+            <span>Messages &amp; Leaderboard</span>
+            <span class="bg-panel-right" id="bg-odo-pace">SCANNING...</span>
+          </div>
+          <div class="bg-panel-body">
+            <div class="bg-odo">
+              <span class="bg-odo-big" id="bg-odo-total">0</span>
+              <span class="bg-odo-unit">TEXTS</span>
+            </div>
+            <div class="bg-lb" id="bg-lb-rows"></div>
           </div>
         </div>
-        <div class="bg-lm-dots" id="bg-lm-dots"></div>
+        <div class="bg-lm">
+          <div class="bg-lm-bar">
+            <span id="bg-lm-hdr">January 2026 · 1 / 12</span>
+            <span style="font-size:10px;opacity:0.85;">◀ &nbsp; ▶</span>
+          </div>
+          <div class="bg-lm-media">
+            <img class="bg-lm-photo-img" id="bg-lm-photo-img" alt="">
+            <div class="bg-lm-photo-grid"></div>
+            <span class="bg-lm-photo-tag" id="bg-lm-photo-tag">Scanning camera roll...</span>
+          </div>
+          <div class="bg-lm-copy" id="bg-lm-copy">
+            <div class="bg-skel title" style="width:68%;"></div>
+            <div class="bg-skel" style="width:44%;height:8px;"></div>
+            <div class="bg-skel" style="width:94%;"></div>
+            <div class="bg-skel" style="width:82%;"></div>
+            <div class="bg-lm-quote">
+              <div class="bg-skel" style="width:88%;background:#d8ca7c;"></div>
+              <div class="bg-skel" style="width:52%;height:8px;background:#e0d494;"></div>
+            </div>
+          </div>
+          <div class="bg-lm-dots" id="bg-lm-dots"></div>
+        </div>
       </div>
     </div>
   </div>
-  <div class="build-stage-veil" aria-hidden="true"></div>
+  <div class="build-stage-veil" id="build-stage-veil" aria-hidden="true"></div>
   <div class="xp-desktop-icons" aria-hidden="true">
     <div class="xp-desk-icon">
       <img src="assets/chatwrap-icon.svg" alt="" width="44" height="44">
@@ -728,10 +831,15 @@
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const isPreviewDemo = new URLSearchParams(location.search).get('preview') === '1';
 
-    // ── Live Assembling Chatwrap Page Backdrop (embedded mode) ────────────
+    // ── Live Assembling Chatwrap Window Backdrop (standalone + embedded) ──
     const bgStage = (function initBuildBackdrop() {
+      const shell = document.getElementById('build-app-shell');
+      const veil = document.getElementById('build-stage-veil');
       const wrap = document.getElementById('build-stage-bg');
-      if (!isEmbedLoading || !wrap) return { update: () => {} };
+      if (!wrap) return { update: () => {} };
+      const appTitleEl = document.getElementById('build-app-title');
+      const appTabsEl = document.getElementById('build-app-tabs');
+      const lmPhotoImg = document.getElementById('bg-lm-photo-img');
 
       const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
       const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -797,9 +905,12 @@
       let baseMapCache = null;
       let baseMapCacheKey = '';
       let realData = null;
-      let realFetchTried = false;
+      let lastRealFetchMs = 0;
+      let realMembersBound = false;
+      let lastPhotoSrc = '';
       let lastDrawTs = 0;
       let lastPhaseStep = -1;
+      let shellRevealed = isEmbedLoading;
 
       fetch('data/land.geojson')
         .then(r => (r.ok ? r.json() : null))
@@ -1034,21 +1145,83 @@
         waveCtx.beginPath(); waveCtx.moveTo(px, top - 2); waveCtx.lineTo(px, bot + 2); waveCtx.stroke();
       };
 
+      const bindRealLeaderboard = (wd) => {
+        if (!wd || !Array.isArray(wd.meta?.members) || !wd.meta.members.length || !lbRowsEl) return;
+        const members = wd.meta.members.slice(0, 4);
+        const daily = Array.isArray(wd.daily) ? wd.daily : [];
+        const totalsBy = members.map(m => daily.reduce((s, d) => s + Number(d?.[m.id] || 0), 0));
+        const sum = totalsBy.reduce((a, b) => a + b, 0) || 1;
+        const ranked = members.map((m, i) => ({
+          label: String(m.label || m.id || 'M').trim(),
+          color: m.color || PALETTE[i % PALETTE.length],
+          share: totalsBy[i] / sum,
+        })).sort((a, b) => b.share - a.share);
+        lbRowsEl.innerHTML = ranked.map((r, i) => {
+          const badge = r.label.slice(0, 2).toUpperCase();
+          return `
+            <div class="bg-lb-row">
+              <span>#${i + 1}</span>
+              <span class="bg-lb-badge" style="background:${r.color};">${badge}</span>
+              <div class="bg-lb-track"><div class="bg-lb-fill" data-lb="${i}" data-share="${r.share.toFixed(4)}" style="background:${r.color};width:0%;"></div></div>
+              <span data-lb-pct="${i}">0%</span>
+            </div>
+          `;
+        }).join('');
+        realMembersBound = true;
+      };
+
       const update = (pct, step, year, now) => {
-        if (now - lastDrawTs < 45) return;
+        if (now - lastDrawTs < 55) return;
         lastDrawTs = now;
 
-        // Pull real wrapped-data.json once extraction reaches Step 3+ so the real waveform & pins assemble!
-        if (!isPreviewDemo && step >= 3 && !realFetchTried) {
-          realFetchTried = true;
+        // Materialize the assembling Chatwrap window behind the dialog once we pass ~25% (or Step 3+)
+        if (!shellRevealed && (pct >= 25 || step >= 3)) {
+          shellRevealed = true;
+          shell?.classList.add('is-visible');
+          veil?.classList.add('is-visible');
+        }
+        if (!shellRevealed) return;
+
+        if (appTitleEl) {
+          const nm = (lastChatName || realData?.meta?.title || '').trim();
+          appTitleEl.textContent = nm ? `Chatwrap — Building ${nm} (${year})...` : `Chatwrap — Assembling Workspace (${year})...`;
+        }
+
+        // Highlight which of the 6 Chatwrap modules is currently assembling
+        if (appTabsEl) {
+          const activeTabIdx = step <= 1 ? 0
+            : step === 2 ? (pct < 34 ? 0 : 1)
+            : step === 3 ? 2
+            : pct < 62 ? 0
+            : pct < 72 ? 1
+            : pct < 80 ? 2
+            : pct < 88 ? 3
+            : pct < 95 ? 4 : 5;
+          appTabsEl.querySelectorAll('.build-app-tab').forEach((el, i) => {
+            el.classList.toggle('on', i === activeTabIdx);
+            el.classList.toggle('done', i < activeTabIdx);
+          });
+        }
+
+        // Pull real wrapped-data.json once extraction reaches Step 3+ so real waveform, leaderboard, pins & photos assemble live!
+        if (!isPreviewDemo && step >= 3 && (!realData || (now - lastRealFetchMs > 8000 && step >= 4))) {
+          lastRealFetchMs = now;
           fetch('data/wrapped-data.json', { cache: 'no-store' })
             .then(r => (r.ok ? r.json() : null))
-            .then(wd => { if (wd && wd.daily) realData = wd; })
+            .then(wd => {
+              if (wd && Array.isArray(wd.daily) && wd.daily.length) {
+                realData = wd;
+                if (!realMembersBound) bindRealLeaderboard(wd);
+              }
+            })
             .catch(() => {});
         }
 
-        const moIdx = Math.max(0, Math.min(11, Math.floor((pct / 100) * 12)));
-        const dayNum = Math.max(1, Math.min(28, Math.floor(((pct * 3.1) % 28) + 1)));
+        // During long Step 4 synthesis, gently cycle across months every ~4.5s so the framework feels actively alive
+        const moIdx = (step >= 4 && !isReady)
+          ? Math.floor((now / 4500) % 12)
+          : Math.max(0, Math.min(11, Math.floor((pct / 100) * 12)));
+        const dayNum = Math.max(1, Math.min(28, Math.floor(((pct * 3.1 + (now / 900)) % 28) + 1)));
         if (datePill) datePill.textContent = `${year}.${String(moIdx + 1).padStart(2, '0')}.${String(dayNum).padStart(2, '0')}`;
         if (scrubFill) scrubFill.style.width = `${Math.max(4, Math.min(100, pct)).toFixed(1)}%`;
 
@@ -1056,21 +1229,36 @@
         lmDotsEl?.querySelectorAll('.bg-lm-dot').forEach((el, i) => el.classList.toggle('on', i === moIdx));
         if (lmHdrEl) lmHdrEl.textContent = `${FULL_MONTHS[moIdx]} ${year}  ·  ${moIdx + 1} / 12`;
 
+        // Fade real extracted photos into the landmark preview pane once available
+        if (lmPhotoImg && realData && Array.isArray(realData.photos) && realData.photos.length) {
+          const moKey = `${year}-${String(moIdx + 1).padStart(2, '0')}`;
+          const moMatch = realData.photos.find(p => (p.month || String(p.date || '').slice(0, 7)) === moKey && p.src);
+          const pick = moMatch || realData.photos[moIdx % realData.photos.length];
+          if (pick && pick.src && pick.src !== lastPhotoSrc) {
+            lastPhotoSrc = pick.src;
+            lmPhotoImg.classList.remove('loaded');
+            lmPhotoImg.onload = () => lmPhotoImg.classList.add('loaded');
+            lmPhotoImg.src = pick.src;
+          }
+        }
+
         // Live odometer + leaderboard assembly
         const targetMsgs = Number(realData?.totals?.messages || 4820);
-        const shownMsgs = Math.round(targetMsgs * Math.min(1, pct / 92));
+        const shownMsgs = Math.round(targetMsgs * Math.min(1, pct / 90));
         if (odoTotalEl) odoTotalEl.textContent = shownMsgs.toLocaleString('en-US');
-        if (odoPaceEl) odoPaceEl.textContent = step <= 1 ? 'INDEXING...' : step === 2 ? 'MAPPING...' : step === 3 ? 'REDACTING...' : 'SYNTHESIZING...';
+        if (odoPaceEl) odoPaceEl.textContent = step <= 1 ? 'INDEXING...' : step === 2 ? 'MAPPING...' : step === 3 ? 'SCRUBBING...' : 'ASSEMBLING...';
 
-        const shares = [0.36, 0.29, 0.21, 0.14];
-        const barGrow = Math.min(1, pct / 75);
-        for (let i = 0; i < 4; i++) {
-          const f = lbRowsEl?.querySelector(`[data-lb="${i}"]`);
+        const defaultShares = [0.36, 0.29, 0.21, 0.14];
+        const barGrow = Math.min(1, pct / 72);
+        const fills = lbRowsEl ? [...lbRowsEl.querySelectorAll('[data-lb]')] : [];
+        const maxShare = fills.reduce((mx, el, i) => Math.max(mx, Number(el.dataset.share) || defaultShares[i] || 0.1), 0.1);
+        fills.forEach((f, i) => {
+          const share = Number(f.dataset.share) || defaultShares[i] || 0.1;
           const pEl = lbRowsEl?.querySelector(`[data-lb-pct="${i}"]`);
-          const w = Math.round((shares[i] / shares[0]) * 100 * barGrow);
-          if (f) f.style.width = `${w}%`;
-          if (pEl) pEl.textContent = `${Math.round(shares[i] * 100)}%`;
-        }
+          const w = Math.round((share / maxShare) * 100 * barGrow);
+          f.style.width = `${w}%`;
+          if (pEl) pEl.textContent = `${Math.round(share * 100)}%`;
+        });
 
         if (step !== lastPhaseStep) {
           lastPhaseStep = step;
@@ -1078,8 +1266,8 @@
             lmPhotoTag.textContent = step <= 1
               ? 'Scanning camera roll...'
               : step === 2 ? 'Stripping EXIF & pinning 0.1°...'
-              : step === 3 ? 'Redacting handles & tokens...'
-              : step === 4 ? 'Matching milestone photos...'
+              : step === 3 ? 'Indexing links & excerpts...'
+              : step === 4 ? 'Pairing photos & writing stories...'
               : 'Ready to launch';
           }
           if (lmCopyEl) {
@@ -1119,11 +1307,11 @@
       ],
       4: [
         'Finding the 5-minute bursts where everyone lost their minds...',
-        'Ranking the most-reacted one-liners of the year...',
+        'Balancing standout quotes across every voice in the chat...',
         'Writing up all 12 months without sounding like LinkedIn...',
         'Distilling the group’s 5 unwritten rules...',
-        'Redacting employer & company names with ████...',
-        'Loading the 2004 AIM buddy list & away messages...',
+        'Pairing your best photos with the exact moments they dropped...',
+        'Formatting the 2004 AIM retro chatroom log...',
         'Double-checking every quote word for word...',
       ],
       5: [
@@ -1149,11 +1337,11 @@
       ],
       4: [
         'Finding the late-night bursts where you two went off...',
-        'Ranking the best one-liners from the thread...',
+        'Balancing favorite lines from both sides of the chat...',
         'Writing up your year together without sounding like LinkedIn...',
         'Pulling the 5 recurring themes from your messages...',
-        'Redacting employer & company names with ████...',
-        'Loading the 2004 AIM log & reaction chips...',
+        'Pairing your photos with the exact moments they dropped...',
+        'Formatting the 2004 AIM retro chatroom log...',
         'Double-checking every quote word for word...',
       ],
       5: [

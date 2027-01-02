@@ -821,7 +821,7 @@ function buildOptionBSynthesisPrompt() {
     '1. Read scratch/analysis-brief.json (and scratch/redacted-excerpts.json only if you need extra verbatim receipts). NEVER touch ~/Library/Messages/chat.db.',
     '2. Run: python3 scripts/search-photos.py --from-wrapped --top 4 --contact-sheet scratch/contact-sheets',
     '   Match real photos from data/wrapped-data.json photos[] to each active month and peak burst so every landmark and chapter connects photos to what the chat was actually discussing.',
-    '3. Update data/wrapped-data.json in place, replacing every "Local placeholder" string with grounded prose in this chat\'s actual voice:',
+    '3. Update data/wrapped-data.json in ONE single atomic Python/Node script (never 12 separate file edits — much faster!), replacing every "Local placeholder" string with grounded prose in this chat\'s actual voice:',
     '   - landmarks[0..11]: concise title (2-5 words), plain subtitle (1-2 sentences), takeaways (2-3 crisp bullets of what defined the month), chapters (1-3 narrative landmarks with date, title, summary, who, optional verbatim quote, quoteWho, and photoSrcs[] paths from that month), verbatim quote/quoteWho/quoteDate, and matched photo.',
     '   - monthlySummaries[0..11]: mirror each month\'s title, subtitle, quote, quoteWho, quoteDate, photo.',
     '   - peakMoments (5-6 AIM bursts): tab, title, date, stat, verbatim single-message lines[{who, time, text, react}], and matched photo/photoLabel.',
