@@ -909,7 +909,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
   <!-- Authentic Windows XP Blue Taskbar (single active app slot inside Archive OS) -->
   <footer class="xp-taskbar" aria-label="Windows XP Taskbar">
     <a class="xp-start-btn" href="{html.escape(back_url or '/')}" title="Archive OS Start">
-      <img src="/assets/start-logo.svg" alt="" width="18" height="18">
+      <img src="/assets/start-logo.svg?v=2" alt="" width="18" height="18">
       <span>start</span>
     </a>
     <div class="xp-tb-items">

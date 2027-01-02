@@ -1202,6 +1202,126 @@ async function initAgentDrawer() {
 
   syncContextBar();
 
+  // Interactive Microsoft-Agent-style click reaction on Merlin's wizard sprite
+  const merlinAvatarEl = document.getElementById('agent-merlin-avatar');
+  const merlinBubbleWrap = document.getElementById('agent-merlin-bubble');
+  const merlinHeadIcon = drawer.querySelector('.agent-head-left img');
+  if (merlinAvatarEl) {
+    merlinAvatarEl.setAttribute('role', 'button');
+    merlinAvatarEl.setAttribute('tabindex', '0');
+    merlinAvatarEl.title = 'Click Merlin';
+    let pokeTimes = [];
+    let pokeIdx = 0;
+    let pokeTimer = 0;
+    let audioCtx = null;
+
+    const playMerlinChime = (annoyed = false) => {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!audioCtx) audioCtx = new AC();
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        const now = audioCtx.currentTime;
+        const notes = annoyed ? [330, 277] : [587.3, 880, 1174.7];
+        notes.forEach((freq, i) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = annoyed ? 'triangle' : 'sine';
+          osc.frequency.setValueAtTime(freq, now + i * 0.055);
+          gain.gain.setValueAtTime(0.0001, now + i * 0.055);
+          gain.gain.linearRampToValueAtTime(0.028, now + i * 0.055 + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.055 + 0.14);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + i * 0.055);
+          osc.stop(now + i * 0.055 + 0.16);
+        });
+      } catch {}
+    };
+
+    const spawnSparkles = (annoyed = false) => {
+      if (!merlinStage) return;
+      const glyphs = annoyed ? ['!', '?', '✦'] : ['✦', '✧', '⋆', '★'];
+      const count = annoyed ? 2 : 4;
+      for (let i = 0; i < count; i++) {
+        const sp = document.createElement('span');
+        sp.className = 'merlin-sparkle';
+        sp.textContent = glyphs[Math.floor(Math.random() * glyphs.length)];
+        sp.style.left = `${14 + Math.round(Math.random() * 34)}px`;
+        sp.style.top = `${10 + Math.round(Math.random() * 24)}px`;
+        sp.style.setProperty('--sx', `${Math.round((Math.random() - 0.35) * 32)}px`);
+        sp.style.setProperty('--sy', `${-10 - Math.round(Math.random() * 18)}px`);
+        merlinStage.appendChild(sp);
+        setTimeout(() => sp.remove(), 600);
+      }
+    };
+
+    const triggerMerlinPoke = () => {
+      const now = Date.now();
+      pokeTimes = pokeTimes.filter(t => now - t < 6000);
+      pokeTimes.push(now);
+      const annoyed = pokeTimes.length >= 4;
+      const anims = annoyed
+        ? ['is-poke-grumble']
+        : ['is-poke-hop', 'is-poke-spin', 'is-poke-tip', 'is-poke-hop'];
+      const cls = anims[pokeIdx % anims.length];
+      merlinAvatarEl.classList.remove('is-poke-hop', 'is-poke-spin', 'is-poke-grumble', 'is-poke-tip');
+      void merlinAvatarEl.offsetWidth;
+      merlinAvatarEl.classList.add(cls);
+      if (merlinBubbleWrap) {
+        merlinBubbleWrap.classList.remove('is-popping');
+        void merlinBubbleWrap.offsetWidth;
+        merlinBubbleWrap.classList.add('is-popping');
+      }
+      clearTimeout(pokeTimer);
+      pokeTimer = setTimeout(() => {
+        merlinAvatarEl.classList.remove('is-poke-hop', 'is-poke-spin', 'is-poke-grumble', 'is-poke-tip');
+      }, 560);
+
+      spawnSparkles(annoyed);
+      playMerlinChime(annoyed);
+
+      if (!streaming) {
+        const ctx = readScreenContext();
+        const viewQuips = {
+          map: 'Easy on the hat. Click any pin or ask me which month went off the rails.',
+          photos: 'Watch the beard. Ask me what was happening right before any photo.',
+          vault: 'Hands off the sleeves. Want me to dig up a link from the stacks?',
+          aim: 'Careful, the robe is dry-clean only. Want me to pull another burst?',
+          principles: 'Poke me once more and I am adding a sixth rule to the list.',
+          share: 'Ready to roll tape whenever you are.',
+        };
+        const normalQuips = [
+          viewQuips[ctx.view] || 'Yes, yes, I am awake. What are we looking for?',
+          'Mind the pointy hat. Try me on a month, a quote, or a UI tweak.',
+          'At your service. Drop a picture in here or ask me to switch the vibe.',
+          'Still here. Give me a topic and I will pull the receipts.',
+        ];
+        const annoyedQuips = [
+          'Alright, alright—the hat is not a doorbell.',
+          'I survived Windows ME. A little clicking will not rattle me.',
+          'You know I can actually answer questions too, right?',
+        ];
+        const pool = annoyed ? annoyedQuips : normalQuips;
+        const line = pool[pokeIdx % pool.length];
+        setMerlinMood(false, line);
+      }
+      pokeIdx += 1;
+    };
+
+    merlinAvatarEl.addEventListener('click', triggerMerlinPoke);
+    merlinAvatarEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        triggerMerlinPoke();
+      }
+    });
+    merlinHeadIcon?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerMerlinPoke();
+    });
+  }
+
   // GPU-composited titlebar drag (clamped inside .xp-body-split; double-click snaps home)
   const headEl = drawer.querySelector('.agent-head');
   let posX = 0;

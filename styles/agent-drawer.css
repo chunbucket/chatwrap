@@ -180,6 +180,7 @@
 
 /* Classic Windows XP Merlin Wizard Stage + Yellow Speech Balloon */
 .agent-merlin-stage {
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
@@ -196,13 +197,80 @@
   object-fit: contain;
   image-rendering: auto;
   filter: drop-shadow(0 2px 3px rgba(10, 32, 86, 0.32));
+  cursor: url("../assets/cursors/hand.png") 6 1, pointer;
+  user-select: none;
+  transform-origin: center bottom;
+  transition: filter 120ms ease;
+}
+.agent-merlin-avatar:hover {
+  filter: drop-shadow(0 3px 5px rgba(14, 58, 152, 0.45)) brightness(1.05);
 }
 .agent-merlin-stage.is-casting .agent-merlin-avatar {
   animation: merlinCast 0.72s steps(2, end) infinite;
 }
+.agent-merlin-avatar.is-poke-hop {
+  animation: merlinPokeHop 0.46s steps(4, end);
+}
+.agent-merlin-avatar.is-poke-spin {
+  animation: merlinPokeSpin 0.52s steps(5, end);
+}
+.agent-merlin-avatar.is-poke-grumble {
+  animation: merlinPokeGrumble 0.44s steps(4, end);
+}
+.agent-merlin-avatar.is-poke-tip {
+  animation: merlinPokeTip 0.42s steps(4, end);
+}
 @keyframes merlinCast {
   0%   { transform: translateY(0); }
   50%  { transform: translateY(-2px); }
+}
+@keyframes merlinPokeHop {
+  0%   { transform: translateY(0) rotate(0deg); }
+  25%  { transform: translateY(-7px) rotate(-8deg); }
+  55%  { transform: translateY(-3px) rotate(6deg); }
+  80%  { transform: translateY(1px) rotate(-2deg); }
+  100% { transform: translateY(0) rotate(0deg); }
+}
+@keyframes merlinPokeSpin {
+  0%   { transform: scaleX(1) translateY(0); }
+  30%  { transform: scaleX(-1) translateY(-5px); }
+  65%  { transform: scaleX(-1) translateY(-2px) rotate(-6deg); }
+  100% { transform: scaleX(1) translateY(0); }
+}
+@keyframes merlinPokeGrumble {
+  0%   { transform: translateX(0) rotate(0deg); }
+  20%  { transform: translateX(-4px) rotate(-7deg); }
+  45%  { transform: translateX(4px) rotate(7deg); }
+  70%  { transform: translateX(-3px) rotate(-5deg); }
+  100% { transform: translateX(0) rotate(0deg); }
+}
+@keyframes merlinPokeTip {
+  0%   { transform: rotate(0deg) translateY(0); }
+  40%  { transform: rotate(12deg) translateY(2px); }
+  75%  { transform: rotate(-5deg) translateY(-2px); }
+  100% { transform: rotate(0deg) translateY(0); }
+}
+.merlin-sparkle {
+  position: absolute;
+  pointer-events: none;
+  font: 700 12px/1 var(--font-ui, Tahoma, sans-serif);
+  color: #f4b400;
+  text-shadow: 0 0 3px #fff8c4, 0 1px 1px rgba(10, 32, 86, 0.45);
+  z-index: 4;
+  animation: merlinSparklePop 0.56s steps(6, end) forwards;
+}
+@keyframes merlinSparklePop {
+  0%   { opacity: 1; transform: translate(0, 0) scale(0.8); }
+  50%  { opacity: 1; transform: translate(var(--sx, 10px), var(--sy, -14px)) scale(1.15); }
+  100% { opacity: 0; transform: translate(calc(var(--sx, 10px) * 1.4), calc(var(--sy, -14px) * 1.5)) scale(0.6); }
+}
+.agent-bubble.is-popping {
+  animation: merlinBubblePop 0.24s steps(3, end);
+}
+@keyframes merlinBubblePop {
+  0%   { transform: scale(0.97); background: #fff9c4; }
+  60%  { transform: scale(1.015); background: #ffffe1; }
+  100% { transform: scale(1); background: #ffffe1; }
 }
 .agent-bubble {
   position: relative;
