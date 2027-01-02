@@ -1,168 +1,122 @@
 {
   "stats": {
-    "totalLinks": 16,
+    "totalLinks": 26,
     "totalFiles": 4,
     "topDomains": [
-      {
-        "dom": "maps.example.org",
-        "count": 6
-      },
-      {
-        "dom": "open.music.example",
-        "count": 3
-      },
-      {
-        "dom": "letterboxd.example",
-        "count": 2
-      },
-      {
-        "dom": "stays.example.org",
-        "count": 1
-      },
-      {
-        "dom": "flights.example.org",
-        "count": 1
-      },
-      {
-        "dom": "soundcloud.example",
-        "count": 1
-      },
-      {
-        "dom": "tickets.example.org",
-        "count": 1
-      },
-      {
-        "dom": "ferry.example.org",
-        "count": 1
-      }
+      [
+        "open.spotify.com",
+        2
+      ],
+      [
+        "theinfatuation.com",
+        2
+      ],
+      [
+        "airbnb.com",
+        1
+      ],
+      [
+        "are.na",
+        1
+      ],
+      [
+        "bandcamp.com",
+        1
+      ],
+      [
+        "ciechanow.ski",
+        1
+      ],
+      [
+        "cooking.nytimes.com",
+        1
+      ],
+      [
+        "eater.com",
+        1
+      ],
+      [
+        "en.wikipedia.org",
+        1
+      ],
+      [
+        "flightaware.com",
+        1
+      ]
     ]
   },
   "files": [
     {
       "kind": "file",
       "month": "2026-03",
-      "cat": "doc",
+      "cat": "files",
       "date": "2026-03-22",
       "who": "T",
       "name": "cdmx-taco-rankings-v4.csv",
-      "size": "48 KB",
+      "ftype": "CSV",
+      "bytes": 49152,
+      "reacts": 8,
+      "replies": 11,
       "note": "19 street stands scored on salsa heat, lime ratio, and stool wobble"
     },
     {
       "kind": "file",
       "month": "2026-06",
-      "cat": "doc",
+      "cat": "files",
       "date": "2026-06-25",
       "who": "S",
       "name": "lisbon-split-receipts.pdf",
-      "size": "182 KB",
+      "ftype": "PDF",
+      "bytes": 186368,
+      "reacts": 7,
+      "replies": 9,
       "note": "Exhibit A from the Seoul BBQ courtroom cross-examination"
     },
     {
       "kind": "file",
       "month": "2026-08",
-      "cat": "audio",
+      "cat": "files",
       "date": "2026-08-23",
       "who": "M",
       "name": "encore-voice-memo-42s.m4a",
-      "size": "1.1 MB",
+      "ftype": "AUDIO",
+      "bytes": 1153433,
+      "reacts": 6,
+      "replies": 5,
       "note": "Blown-out crowd audio from the basement club encore"
     },
     {
       "kind": "file",
       "month": "2026-11",
-      "cat": "doc",
+      "cat": "files",
       "date": "2026-11-22",
       "who": "T",
       "name": "bagel-packing-diagram.png",
-      "size": "320 KB",
+      "ftype": "IMAGE",
+      "bytes": 327680,
+      "reacts": 9,
+      "replies": 7,
       "note": "How 24 warm sesame bagels fit inside one personal-item backpack"
     }
   ],
   "links": [
     {
       "kind": "link",
-      "month": "2026-01",
-      "cat": "food",
-      "date": "2026-01-17",
-      "who": "J",
-      "dom": "maps.example.org",
-      "url": "https://maps.example.org/place/midtown-24h-diner",
-      "note": "2:30am pancake rescue spot open every night",
-      "reacts": 6,
-      "replies": 9
-    },
-    {
-      "kind": "link",
-      "month": "2026-01",
-      "cat": "music",
-      "date": "2026-01-24",
-      "who": "M",
-      "dom": "open.music.example",
-      "url": "https://open.music.example/playlist/jan-commute-2026",
-      "note": "38-track winter subway playlist everyone stole",
-      "reacts": 5,
-      "replies": 4
-    },
-    {
-      "kind": "link",
-      "month": "2026-02",
-      "cat": "travel",
-      "date": "2026-02-09",
-      "who": "S",
-      "dom": "stays.example.org",
-      "url": "https://stays.example.org/rooms/tahoe-pine-cabin",
-      "note": "The $140/night Tahoe cabin with zero cooking oil",
-      "reacts": 8,
-      "replies": 14
-    },
-    {
-      "kind": "link",
       "month": "2026-03",
-      "cat": "food",
+      "cat": "events",
       "date": "2026-03-21",
       "who": "T",
-      "dom": "maps.example.org",
-      "url": "https://maps.example.org/lists/cdmx-19-taco-audit",
-      "note": "Shared map pin list of all 19 CDMX street taco stands",
+      "dom": "maps.google.com",
+      "url": "https://maps.google.com/maps/placelists/cdmx-19-taco-audit",
+      "note": "if a plastic stool does not wobble slightly i do not trust the salsa",
       "reacts": 11,
-      "replies": 16
-    },
-    {
-      "kind": "link",
-      "month": "2026-03",
-      "cat": "travel",
-      "date": "2026-03-19",
-      "who": "J",
-      "dom": "flights.example.org",
-      "url": "https://flights.example.org/track/am409",
-      "note": "Flight tracker during the infamous 5:45am Crocs sprint",
-      "reacts": 7,
-      "replies": 11
-    },
-    {
-      "kind": "link",
-      "month": "2026-04",
-      "cat": "film",
-      "date": "2026-04-11",
-      "who": "S",
-      "dom": "letterboxd.example",
-      "url": "https://letterboxd.example/list/rainy-sunday-picks",
-      "note": "12 movies everyone swore they already watched",
-      "reacts": 4,
-      "replies": 7
-    },
-    {
-      "kind": "link",
-      "month": "2026-05",
-      "cat": "food",
-      "date": "2026-05-16",
-      "who": "M",
-      "dom": "maps.example.org",
-      "url": "https://maps.example.org/place/shinjuku-six-seat-ramen",
-      "note": "No-English-menu Shinjuku alley ramen at 1:40am",
-      "reacts": 10,
-      "replies": 12
+      "replies": 16,
+      "preview": {
+        "siteName": "Google Maps",
+        "title": "CDMX 19-Stand Street Taco Audit (Shared List)",
+        "summary": "19 Roma Norte, Condesa, and Centro late-night stands ranked by salsa heat and lime ratio.",
+        "image": "media/sample/03-cdmx-tacos.jpg"
+      }
     },
     {
       "kind": "link",
@@ -170,83 +124,17 @@
       "cat": "music",
       "date": "2026-05-23",
       "who": "T",
-      "dom": "soundcloud.example",
-      "url": "https://soundcloud.example/sets/tokyo-night-walk",
-      "note": "Bootleg house set recorded off a Shibuya bar speaker",
-      "reacts": 6,
-      "replies": 5
-    },
-    {
-      "kind": "link",
-      "month": "2026-06",
-      "cat": "travel",
-      "date": "2026-06-19",
-      "who": "S",
-      "dom": "maps.example.org",
-      "url": "https://maps.example.org/place/alfama-tram-28-viewpoint",
-      "note": "Steepest hill in Lisbon we walked in leather loafers",
-      "reacts": 8,
-      "replies": 10
-    },
-    {
-      "kind": "link",
-      "month": "2026-07",
-      "cat": "music",
-      "date": "2026-07-12",
-      "who": "M",
-      "dom": "open.music.example",
-      "url": "https://open.music.example/playlist/hwy1-fog-bank",
-      "note": "Highway 1 Big Sur road trip aux lock playlist",
-      "reacts": 9,
-      "replies": 8
-    },
-    {
-      "kind": "link",
-      "month": "2026-08",
-      "cat": "music",
-      "date": "2026-08-22",
-      "who": "S",
-      "dom": "tickets.example.org",
-      "url": "https://tickets.example.org/shows/basement-encore",
-      "note": "Last-minute club show tickets dropped 20 mins before doors",
-      "reacts": 9,
-      "replies": 13
-    },
-    {
-      "kind": "link",
-      "month": "2026-09",
-      "cat": "travel",
-      "date": "2026-09-14",
-      "who": "M",
-      "dom": "ferry.example.org",
-      "url": "https://ferry.example.org/bainbridge-schedule",
-      "note": "Puget Sound ferry timetable for aggressive mist season",
-      "reacts": 4,
-      "replies": 3
-    },
-    {
-      "kind": "link",
-      "month": "2026-10",
-      "cat": "food",
-      "date": "2026-10-18",
-      "who": "J",
-      "dom": "maps.example.org",
-      "url": "https://maps.example.org/place/seoul-late-grill",
-      "note": "1:30am charcoal pork belly table where the Lisbon cab trial happened",
+      "dom": "nts.live",
+      "url": "https://www.nts.live/shows/tokyo-midnight-dub-2026",
+      "note": "bootleg house & dub mix recorded right after we missed the last Shinjuku train",
       "reacts": 10,
-      "replies": 15
-    },
-    {
-      "kind": "link",
-      "month": "2026-11",
-      "cat": "food",
-      "date": "2026-11-21",
-      "who": "T",
-      "dom": "maps.example.org",
-      "url": "https://maps.example.org/place/mile-end-wood-bagels",
-      "note": "24-hour Montreal wood-fired sesame bagel bakery",
-      "reacts": 8,
-      "replies": 9
+      "replies": 11,
+      "preview": {
+        "siteName": "NTS Radio",
+        "title": "Tokyo Midnight Dub & City Pop Special (2hr Broadcast)",
+        "summary": "Two hours of dusty 90s Japanese dub, ambient breaks, and 2am izakaya deep cuts.",
+        "image": "media/sample/05-tokyo-izakaya.jpg"
+      }
     },
     {
       "kind": "link",
@@ -254,23 +142,421 @@
       "cat": "music",
       "date": "2026-12-27",
       "who": "J",
-      "dom": "open.music.example",
-      "url": "https://open.music.example/playlist/miami-karaoke-crimes",
-      "note": "Unforgivable 1am Miami karaoke queue from Dec 27",
+      "dom": "open.spotify.com",
+      "url": "https://open.spotify.com/playlist/miami-karaoke-crimes-2026",
+      "note": "unforgivable 1am Miami Beach karaoke queue that nobody is allowed to delete",
       "reacts": 12,
-      "replies": 18
+      "replies": 18,
+      "preview": {
+        "siteName": "Spotify",
+        "title": "Miami 1AM Karaoke Crimes · 42 tracks",
+        "summary": "Collaborative playlist by J, M, T, and S. Starts with Usher and collapses into 2004 emo by track nine.",
+        "image": "media/sample/12-miami-neon.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-08",
+      "cat": "events",
+      "date": "2026-08-22",
+      "who": "S",
+      "dom": "ra.co",
+      "url": "https://ra.co/events/basement-club-encore-2026",
+      "note": "dropped this 20 minutes before doors and somehow all four of us made it",
+      "reacts": 9,
+      "replies": 13,
+      "preview": {
+        "siteName": "Resident Advisor",
+        "title": "Secret Basement Lineup · Late-Night Warehouse Set",
+        "summary": "23:00 to 05:00. No flash photography, cash bar, two unannounced guests.",
+        "image": "media/sample/13-concert-pit.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-10",
+      "cat": "events",
+      "date": "2026-10-18",
+      "who": "J",
+      "dom": "eater.com",
+      "url": "https://www.eater.com/maps/seoul-late-night-charcoal-bbq",
+      "note": "the 1:30am pork belly table where the Lisbon airport cab trial broke out",
+      "reacts": 10,
+      "replies": 15,
+      "preview": {
+        "siteName": "Eater",
+        "title": "14 Charcoal BBQ Spots in Euljiro Open Past 2 A.M.",
+        "summary": "Plastic outdoor tables, cold cass bottles, and thick-cut samgyeopsal sizzling over briquettes.",
+        "image": "media/sample/16-seoul-bbq.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-02",
+      "cat": "events",
+      "date": "2026-02-09",
+      "who": "S",
+      "dom": "airbnb.com",
+      "url": "https://www.airbnb.com/rooms/tahoe-pine-aframe-2026",
+      "note": "who packed three bluetooth speakers and zero cooking oil for this cabin",
+      "reacts": 8,
+      "replies": 14,
+      "preview": {
+        "siteName": "Airbnb",
+        "title": "1974 Pine A-Frame Cabin · North Lake Tahoe",
+        "summary": "$140/night · Wood stove, snowed-in deck, strong Wi-Fi, suspiciously empty spice cabinet.",
+        "image": "media/sample/02-tahoe-cabin.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-04",
+      "cat": "events",
+      "date": "2026-04-18",
+      "who": "S",
+      "dom": "partiful.com",
+      "url": "https://partiful.com/e/brooklyn-tar-paper-rooftop-2026",
+      "note": "folding chairs, lukewarm pizza, and a 45-minute Strava tribunal",
+      "reacts": 8,
+      "replies": 10,
+      "preview": {
+        "siteName": "Partiful",
+        "title": "First Warm Friday Rooftop Hang · Brooklyn",
+        "summary": "BYO folding chair and one defensible opinion about movies released in 2026. 14 going.",
+        "image": "media/sample/04-brooklyn-rooftop.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-07",
+      "cat": "web",
+      "date": "2026-07-12",
+      "who": "M",
+      "dom": "en.wikipedia.org",
+      "url": "https://en.wikipedia.org/wiki/Big_Sur_coastal_fog",
+      "note": "nobody touch the aux until we clear this fog bank on Highway 1",
+      "reacts": 7,
+      "replies": 6,
+      "preview": {
+        "siteName": "Wikipedia",
+        "title": "Marine Layer & Coastal Fog Along California Route 1",
+        "summary": "How Pacific upwelling creates a wall of zero-signal summer fog right above Bixby Bridge.",
+        "image": "media/sample/07-bigsur-roadtrip.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-10",
+      "cat": "social",
+      "date": "2026-10-19",
+      "who": "J",
+      "dom": "youtube.com",
+      "url": "https://www.youtube.com/watch?v=kyoto-konbini-sando-doc",
+      "note": "7-eleven in japan ruined every grocery store back home for me",
+      "reacts": 9,
+      "replies": 12,
+      "preview": {
+        "siteName": "YouTube",
+        "title": "Inside Japan's Midnight Konbini Supply Chain (14:22)",
+        "summary": "Mini-documentary on how egg salad sandos and hot karaage stay fresh at 1:30am.",
+        "image": "media/sample/10-kyoto-konbini.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-11",
+      "cat": "events",
+      "date": "2026-11-21",
+      "who": "T",
+      "dom": "theinfatuation.com",
+      "url": "https://www.theinfatuation.com/montreal/guides/mile-end-bagels",
+      "note": "tsa is about to witness the greatest carb heist of 2026",
+      "reacts": 8,
+      "replies": 9,
+      "preview": {
+        "siteName": "The Infatuation",
+        "title": "Fairmount vs. St-Viateur: The 6 A.M. Wood-Fired Bagel Guide",
+        "summary": "Hot sesame bagels pulled straight from honey-water kettles and brick ovens in Mile End.",
+        "image": "media/sample/11-montreal-bagels.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-01",
+      "cat": "events",
+      "date": "2026-01-17",
+      "who": "J",
+      "dom": "theinfatuation.com",
+      "url": "https://www.theinfatuation.com/new-york/reviews/midtown-24h-diner",
+      "note": "ordering pancakes at 2:30am is technically breakfast so the resolution still counts",
+      "reacts": 6,
+      "replies": 9,
+      "preview": {
+        "siteName": "The Infatuation",
+        "title": "Midtown 24-Hour Booth Diner: Best Late-Night Rescue",
+        "summary": "Fluorescent lighting, bottomless diner coffee, and pancakes big enough to hang off the plate.",
+        "image": "media/sample/01-nyc-diner.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-06",
+      "cat": "social",
+      "date": "2026-06-19",
+      "who": "S",
+      "dom": "are.na",
+      "url": "https://www.are.na/wagmi/lisbon-tram-tiles-2026",
+      "note": "my calves are filing a formal complaint with the city of lisbon",
+      "reacts": 8,
+      "replies": 10,
+      "preview": {
+        "siteName": "Are.na",
+        "title": "Alfama Hills, Yellow Trams & Ceramic Facades (48 blocks)",
+        "summary": "Curated visual channel of steep Lisbon alleyways, hand-painted azulejos, and 2004 digital camera scans.",
+        "image": "media/sample/06-lisbon-tram.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-08",
+      "cat": "social",
+      "date": "2026-08-23",
+      "who": "M",
+      "dom": "instagram.com",
+      "url": "https://www.instagram.com/p/chicago-seawall-sunset-2026",
+      "note": "lake michigan really tricks your brain into thinking it is an ocean",
+      "reacts": 7,
+      "replies": 8,
+      "preview": {
+        "siteName": "Instagram",
+        "title": "Lakefront Seawall Golden Hour Dump · 9 slides",
+        "summary": "Late-August Chicago humidity, skyline silhouettes, and staying until the streetlights blinked on.",
+        "image": "media/sample/08-chicago-lake.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-09",
+      "cat": "social",
+      "date": "2026-09-14",
+      "who": "M",
+      "dom": "letterboxd.com",
+      "url": "https://letterboxd.com/wagmi/list/rainy-ferry-watchlist-2026/",
+      "note": "12 moody fall movies everyone swore they already watched",
+      "reacts": 6,
+      "replies": 7,
+      "preview": {
+        "siteName": "Letterboxd",
+        "title": "Rainy Ferry & Fog Season Watchlist · 12 Films",
+        "summary": "Chunking Express, Drive My Car, Aftersun, Cure, and eight movies J still has not finished.",
+        "image": "media/sample/09-seattle-ferry.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-06",
+      "cat": "events",
+      "date": "2026-06-24",
+      "who": "T",
+      "dom": "luma.com",
+      "url": "https://lu.ma/east-london-rainy-pub-screening",
+      "note": "rainy east london pub upstairs screening with half the chat pretending to move to europe",
+      "reacts": 5,
+      "replies": 6,
+      "preview": {
+        "siteName": "Luma",
+        "title": "16mm Short Film Night · Hackney Pub Upstairs",
+        "summary": "Doors 7:30pm. Three indie shorts, warm cider, and heated post-film arguments.",
+        "image": "media/sample/15-london-pub.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-03",
+      "cat": "web",
+      "date": "2026-03-19",
+      "who": "J",
+      "dom": "flightaware.com",
+      "url": "https://www.flightaware.com/live/flight/AMX409",
+      "note": "live flight tracker during the infamous 5:45am Crocs terminal sprint",
+      "reacts": 7,
+      "replies": 11,
+      "preview": {
+        "siteName": "FlightAware",
+        "title": "Aeromexico 409 · JFK to MEX Gate B34",
+        "summary": "Boarding final call 06:15 EST. Somehow boarded with 90 seconds to spare.",
+        "image": "media/sample/14-airport-gate.jpg"
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-01",
+      "cat": "music",
+      "date": "2026-01-24",
+      "who": "M",
+      "dom": "bandcamp.com",
+      "url": "https://bandcamp.com/album/winter-subway-tapes-vol-4",
+      "note": "38-minute lo-fi beat tape everyone stole for the January commute",
+      "reacts": 5,
+      "replies": 4,
+      "preview": {
+        "siteName": "Bandcamp",
+        "title": "Winter Subway Tapes Vol. 4 · Cassette + Digital",
+        "summary": "14 dusty SP-404 instrumentals recorded on the L train between Williamsburg and 14th St."
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-07",
+      "cat": "music",
+      "date": "2026-07-12",
+      "who": "M",
+      "dom": "open.spotify.com",
+      "url": "https://open.spotify.com/playlist/hwy1-zero-signal-aux",
+      "note": "downloaded offline before losing LTE for six hours north of Cambria",
+      "reacts": 9,
+      "replies": 8,
+      "preview": {
+        "siteName": "Spotify",
+        "title": "Highway 1 Zero-Signal Aux · 47 tracks",
+        "summary": "3 hr 12 min of coastal guitar riffs, French touch, and zero skip arguments."
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-04",
+      "cat": "tech",
+      "date": "2026-04-26",
+      "who": "M",
+      "dom": "github.com",
+      "url": "https://github.com/chunbucket/chatwrap",
+      "note": "turning our entire year of bad takes into a 2004 Windows XP desktop",
+      "reacts": 11,
+      "replies": 9,
+      "preview": {
+        "siteName": "GitHub",
+        "title": "chunbucket/chatwrap: Local-First Interactive Group Chat Archive",
+        "summary": "Windows XP / MapQuest / 2004 AIM year-in-review with zero build step, EXIF stripping, and local preview."
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-05",
+      "cat": "tech",
+      "date": "2026-05-08",
+      "who": "T",
+      "dom": "ciechanow.ski",
+      "url": "https://ciechanow.ski/mechanical-watch/",
+      "note": "lost 45 minutes at 1am clicking the little escapement spring",
+      "reacts": 8,
+      "replies": 7,
+      "preview": {
+        "siteName": "Bartosz Ciechanowski",
+        "title": "Mechanical Watch: Interactive 3D Deep Dive",
+        "summary": "Interactive browser diagrams breaking down balance wheels, mainsprings, and gear trains from scratch."
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-09",
+      "cat": "tech",
+      "date": "2026-09-03",
+      "who": "M",
+      "dom": "news.ycombinator.com",
+      "url": "https://news.ycombinator.com/item?id=41202609",
+      "note": "we are officially back to 2003 shadow-mask monitors and phosphor bloom",
+      "reacts": 6,
+      "replies": 10,
+      "preview": {
+        "siteName": "Hacker News",
+        "title": "Show HN: Emulating 2003 VGA CRT Phosphor Grain and Glass Glare in CSS",
+        "summary": "482 points · 194 comments discussing Trinitron aperture grilles, subpixel bloom, and retro OS craft."
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-11",
+      "cat": "tech",
+      "date": "2026-11-05",
+      "who": "S",
+      "dom": "jvns.ca",
+      "url": "https://jvns.ca/blog/2026/sqlite-read-only-tricks/",
+      "note": "actually readable breakdown of SQLite WAL files and immutable queries",
+      "reacts": 5,
+      "replies": 3,
+      "preview": {
+        "siteName": "Julia Evans",
+        "title": "Practical SQLite Read-Only Querying Without Locking Live DBs",
+        "summary": "Short illustrated guide to mode=ro URIs, query_only pragmas, and fast index scans."
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-02",
+      "cat": "web",
+      "date": "2026-02-15",
+      "who": "T",
+      "dom": "cooking.nytimes.com",
+      "url": "https://cooking.nytimes.com/recipes/crispy-chili-oil-dumplings",
+      "note": "step one is heat two tablespoons of neutral oil which nobody brought to Tahoe",
+      "reacts": 7,
+      "replies": 9,
+      "preview": {
+        "siteName": "NYT Cooking",
+        "title": "15-Minute Crispy Skirt Frozen Dumplings with Chili Oil",
+        "summary": "4.9 stars (3,410 ratings). Turn a freezer bag of dumplings into a crisp lacy skillet dinner."
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-06",
+      "cat": "web",
+      "date": "2026-06-18",
+      "who": "J",
+      "dom": "ssense.com",
+      "url": "https://www.ssense.com/en-us/men/product/leather-penny-loafers",
+      "note": "formally submitting these loafers as evidence for why Alfama destroyed our ankles",
+      "reacts": 6,
+      "replies": 8,
+      "preview": {
+        "siteName": "SSENSE",
+        "title": "Black Polished Calfskin Penny Loafers",
+        "summary": "Zero arch support, smooth leather sole, categorically unsuited for 18-degree Lisbon cobblestones."
+      }
+    },
+    {
+      "kind": "link",
+      "month": "2026-03",
+      "cat": "social",
+      "date": "2026-03-20",
+      "who": "T",
+      "dom": "x.com",
+      "url": "https://x.com/wagmi/status/202603200545",
+      "note": "Crocs in sport mode shaved four minutes off JFK Terminal 4",
+      "reacts": 9,
+      "replies": 11,
+      "preview": {
+        "siteName": "X",
+        "title": "Thread: Ranking Every Major Airport Security Sprint by Footwear",
+        "summary": "1. Slip-on sneakers  2. Crocs in sport mode  3. Literally barefoot  4. Lace-up boots (automatic missed flight)."
+      }
     },
     {
       "kind": "link",
       "month": "2026-12",
-      "cat": "film",
+      "cat": "music",
       "date": "2026-12-29",
       "who": "M",
-      "dom": "letterboxd.example",
-      "url": "https://letterboxd.example/list/wagmi-2026-top-10",
-      "note": "Group's chaotic ranked top 10 films of 2026",
+      "dom": "soundcloud.com",
+      "url": "https://soundcloud.com/shibuya-bar-tapes/late-december-mix",
+      "note": "best 55-minute end-of-year vinyl set to play while packing for home",
       "reacts": 6,
-      "replies": 7
+      "replies": 5,
+      "preview": {
+        "siteName": "SoundCloud",
+        "title": "Shibuya Bar Tapes · Late December Vinyl Mix (55:14)",
+        "summary": "Warm jazz-house transitions recorded live on two Technics 1200s and a rotary mixer."
+      }
     }
   ]
 }

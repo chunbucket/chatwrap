@@ -2949,6 +2949,9 @@ async function mountChatSession({ preserveView = null } = {}) {
       if (unavailableKeys.has(key)) return { mode: 'unavailable', reason: null };
       return null;
     }
+    if (it.preview && typeof it.preview === 'object') {
+      return null;
+    }
     const emb = parseEmbedInfo(it.url);
     if (emb) return { mode: emb.type, ...emb, url: it.url };
     return null;
@@ -3523,7 +3526,8 @@ async function mountChatSession({ preserveView = null } = {}) {
     });
 
     vaultClearDomBtn.hidden = !vaultDom;
-    vaultDomsEl.innerHTML = (st.topDomains || []).map(([dom, cnt]) => `
+    const normTopDoms = (st.topDomains || []).map(item => Array.isArray(item) ? item : [item?.dom, item?.count]).filter(([d]) => Boolean(d));
+    vaultDomsEl.innerHTML = normTopDoms.map(([dom, cnt]) => `
       <button type="button" class="vault-dom-pill ${vaultDom === dom ? 'on' : ''}" data-dom="${esc(dom)}">${esc(dom)} (${cnt})</button>
     `).join('');
     vaultDomsEl.querySelectorAll('.vault-dom-pill').forEach(btn => {
@@ -3576,7 +3580,7 @@ async function mountChatSession({ preserveView = null } = {}) {
       ? `<span class="vg-react-chip">${it.reacts ? `❤️ ${it.reacts}` : ''}${it.reacts && it.replies ? ' · ' : ''}${it.replies ? `💬 ${it.replies}` : ''}</span>`
       : '';
     const extraTags = `${it.dupCount > 1 ? `<span class="vault-dup-chip">×${it.dupCount}</span>` : ''}${it.isArchive ? `<span class="vault-arch-chip">PRE-${WRAP_YEAR}</span>` : ''}`;
-    const pvForFoot = (!it.isPrivateLocal && !isFile && mode === 'link') ? localLinkPreviews[it.url] : null;
+    const pvForFoot = (!it.isPrivateLocal && !isFile && mode === 'link') ? (localLinkPreviews[it.url] || it.preview || null) : null;
     const footHtml = `
       <div class="vg-foot">
         <div class="vg-foot-left">
@@ -3765,7 +3769,7 @@ async function mountChatSession({ preserveView = null } = {}) {
 
     // Rich Site Preview or Clean Bookmark Card (never auto-fetch/embed private, sensitive, or tokenized URLs!)
     const b = badgeForVault(it);
-    const pv = (!it.isPrivateLocal && !isFile) ? localLinkPreviews[it.url] : null;
+    const pv = (!it.isPrivateLocal && !isFile) ? (localLinkPreviews[it.url] || it.preview || null) : null;
     const isLocalHost = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
     const canOnDemandFetch = Boolean(isLocalHost && localVaultExtended && !it.isPrivateLocal && !isFile && !pv && isSafeOnDemandPreviewUrl(it.url));
 
@@ -3779,7 +3783,7 @@ async function mountChatSession({ preserveView = null } = {}) {
           </a>
           <div class="vg-link-body">
             ${pv.title ? `<a class="vg-link-title" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${escRedact(pv.title)}</a>` : ''}
-            ${pv.summary && !it.note ? `<div class="vg-link-summary">${escRedact(pv.summary)}</div>` : ''}
+            ${pv.summary ? `<div class="vg-link-summary">${escRedact(pv.summary)}</div>` : ''}
             ${it.note ? `<div class="vg-link-quote">${colorize(it.note)}</div>` : ''}
           </div>
           <div class="vg-meta">${footHtml}</div>
@@ -3840,7 +3844,8 @@ async function mountChatSession({ preserveView = null } = {}) {
       }
       if (vaultDom && it.dom !== vaultDom) return false;
       if (q) {
-        const hay = `${it.name || ''} ${it.url || ''} ${it.dom || ''} ${it.note || ''} ${it.ftype || ''} ${it.mtype || ''} ${it.ext || ''}`.toLowerCase();
+        const pvQ = (!it.isPrivateLocal && it.kind !== 'file') ? (localLinkPreviews[it.url] || it.preview || null) : null;
+        const hay = `${it.name || ''} ${it.url || ''} ${it.dom || ''} ${it.note || ''} ${pvQ?.title || ''} ${pvQ?.summary || ''} ${pvQ?.siteName || ''} ${it.ftype || ''} ${it.mtype || ''} ${it.ext || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
