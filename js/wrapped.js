@@ -946,9 +946,9 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
   }
 
   document.getElementById('tb-photo-count').textContent = `${photos.length} photos`;
-  document.getElementById('tab-photos-lbl').textContent = `02 Photos (${photos.length})`;
+  document.getElementById('tab-photos-lbl').textContent = '02 Photos';
   const tbPhotosPill = document.getElementById('tb-photos-pill');
-  if (tbPhotosPill) tbPhotosPill.textContent = `02 Photos (${photos.length})`;
+  if (tbPhotosPill) tbPhotosPill.textContent = '02 Photos';
 
   const photoSenders = new Set(photos.map(p => p.who).filter(Boolean));
   const filterMembers = members.length > 8
@@ -976,31 +976,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
   }
   const maxDailyTotal = Math.max(20, ...daily.map(d => Number(d.total || 0)));
 
-  // Hydrate AIM Buddy List & chrome from actual totals
-  const aimWarnEl = document.getElementById('aim-warn-lbl');
-  if (aimWarnEl) aimWarnEl.textContent = `Warning Level: 0% · ${MEMBER_IDS.length} buddies online`;
-  const aimBuddyHead = document.getElementById('aim-buddy-head');
-  if (aimBuddyHead) aimBuddyHead.textContent = `Buddy List — ${CHAT_TITLE} (${MEMBER_IDS.length}/${MEMBER_IDS.length})`;
-  const aimBuddyList = document.getElementById('aim-buddy-list');
   let aimFilterWho = null;
-  function renderAimBuddyList() {
-    if (!aimBuddyList) return;
-    const sortedMems = [...MEMBER_IDS].sort((a, b) => (runningBy[b] || 0) - (runningBy[a] || 0));
-    aimBuddyList.innerHTML = sortedMems.map(id => {
-      const sel = aimFilterWho === id;
-      const dim = aimFilterWho && !sel;
-      return `<button type="button" class="aim-buddy-btn${sel ? ' is-selected' : ''}${dim ? ' is-dimmed' : ''}" data-buddy="${esc(id)}" title="Click to highlight ${esc(id)}'s lines (click again to clear)"><span class="b-dot"></span><strong class="c-${memberCssKey(id)}">${esc(id)}</strong> <span class="b-stat">${fmtNum(runningBy[id] || 0)} msgs</span></button>`;
-    }).join('');
-  }
-  renderAimBuddyList();
-  aimBuddyList?.addEventListener('click', (e) => {
-    const btn = e.target.closest('.aim-buddy-btn');
-    if (!btn) return;
-    const who = btn.dataset.buddy;
-    aimFilterWho = aimFilterWho === who ? null : who;
-    renderAimBuddyList();
-    renderAimLog(activeAimIdx);
-  });
   const aimComposeBox = document.getElementById('aim-compose-box');
   if (aimComposeBox) aimComposeBox.innerHTML = `Type message to ${esc(CHAT_TITLE)}...<span class="aim-cursor">|</span>`;
 

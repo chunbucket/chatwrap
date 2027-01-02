@@ -1380,6 +1380,8 @@ body.win-maximized .xp-titlebar {
 }
 
 .aim-side-pane { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.aim-side-pane:has(.aim-attach[hidden]) { display: none; }
+.aim-split:has(.aim-attach[hidden]) { grid-template-columns: 1fr; }
 .aim-attach { flex: 1; min-height: 0; display: flex; }
 .aim-attach[hidden] { display: none; }
 .aim-attach-card {
