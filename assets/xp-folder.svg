@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="tabGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe78a"/>
+      <stop offset="100%" stop-color="#e2a628"/>
+    </linearGradient>
+    <linearGradient id="backGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f7ca44"/>
+      <stop offset="100%" stop-color="#cf8b17"/>
+    </linearGradient>
+    <linearGradient id="frontGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff2a8"/>
+      <stop offset="32%" stop-color="#fad054"/>
+      <stop offset="100%" stop-color="#d8921b"/>
+    </linearGradient>
+    <linearGradient id="starGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4ba3ff"/>
+      <stop offset="100%" stop-color="#0b46b5"/>
+    </linearGradient>
+  </defs>
+  <!-- Folder back & tab -->
+  <path d="M5 12.5C5 10.6 6.5 9 8.5 9H19l3.2 3.8H39.5c1.9 0 3.5 1.6 3.5 3.5v20.2c0 1.9-1.6 3.5-3.5 3.5H8.5C6.5 40 5 38.4 5 36.5V12.5z" fill="url(#backGrad)" stroke="#8b5a0b" stroke-width="1.5"/>
+  <path d="M6.5 12.5c0-1 .8-1.8 1.8-1.8h10l2.6 3.1h-14.4v-1.3z" fill="url(#tabGrad)"/>
+  <!-- Paper slip inside -->
+  <rect x="10" y="14.5" width="28" height="10" rx="1.2" fill="#ffffff" stroke="#b9c6db" stroke-width="1"/>
+  <line x1="13.5" y1="17.8" x2="29" y2="17.8" stroke="#7d95c2" stroke-width="1.2" stroke-linecap="round"/>
+  <!-- Folder front -->
+  <path d="M4.2 19.2c-.3-1.4.8-2.7 2.2-2.7h35.2c1.4 0 2.5 1.3 2.2 2.7l-2.6 17.8c-.2 1.7-1.7 3-3.4 3H10.2c-1.7 0-3.2-1.3-3.4-3L4.2 19.2z" fill="url(#frontGrad)" stroke="#8b5a0b" stroke-width="1.5"/>
+  <path d="M6.6 18.2h34.8" stroke="#fff9d6" stroke-width="1.3" stroke-linecap="round"/>
+  <!-- Merlin blue wizard sparkle badge -->
+  <circle cx="34.5" cy="32.5" r="7.5" fill="url(#starGrad)" stroke="#ffffff" stroke-width="1.5"/>
+  <path d="M34.5 27.6l1.3 3.4 3.4 1.3-3.4 1.3-1.3 3.4-1.3-3.4-3.4-1.3 3.4-1.3z" fill="#fff6c4"/>
+</svg>

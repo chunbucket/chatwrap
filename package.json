@@ -12,6 +12,8 @@
   },
   "scripts": {
     "start": "node serve.mjs",
+    "daemon": "node serve.mjs --daemon",
+    "stop": "node serve.mjs --stop",
     "test": "node --test tests/*.test.mjs",
     "validate": "node scripts/validate-data.mjs"
   },

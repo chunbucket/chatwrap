@@ -1,4 +1,13 @@
-/* Authentic Windows XP Luna Cursor System (crisp 32x32 SVG data-URIs, Safari/Chrome/Firefox compatible) */
+/* Authentic Windows XP Luna Cursor System
+ *
+ * When js/xp-cursor.js mounts on a fine pointer (`html.has-xp-cursor`), we use
+ * ONE single uniform `cursor: none !important` rule across the entire page plus
+ * a hardware-composited GPU overlay (#xp-cursor). That eliminates 100% of macOS
+ * Safari/Chrome CSS cursor-image flicker across canvases, fixed chrome,
+ * backdrop-filter, and hover boundaries.
+ *
+ * The static PNG CSS rules below remain as a graceful fallback if JS is disabled. */
+
 :root {
   --cur-arrow: url("../assets/cursors/arrow.png") 1 1, default;
   --cur-hand: url("../assets/cursors/hand.png") 6 1, pointer;
@@ -19,14 +28,14 @@ body {
   cursor: url("../assets/cursors/arrow.png") 1 1, default;
 }
 
-/* Authentic Windows XP Titlebars & Window Dragging stay crisp XP Arrow (never macOS grab hand) */
-.xp-titlebar,
-body.win-maximized .xp-titlebar,
-body.win-dragging,
-body.win-dragging *,
-.agent-head,
-.xp-agent-drawer.is-dragging,
-.xp-agent-drawer.is-dragging * {
+/* Authentic Windows XP Titlebars & Window Dragging stay crisp XP Arrow (fallback only when JS cursor overlay is off) */
+html:not(.has-xp-cursor) .xp-titlebar,
+html:not(.has-xp-cursor) body.win-maximized .xp-titlebar,
+html:not(.has-xp-cursor) body.win-dragging,
+html:not(.has-xp-cursor) body.win-dragging *,
+html:not(.has-xp-cursor) .agent-head,
+html:not(.has-xp-cursor) .xp-agent-drawer.is-dragging,
+html:not(.has-xp-cursor) .xp-agent-drawer.is-dragging * {
   cursor: url("../assets/cursors/arrow.png") 1 1, default !important;
 }
 
@@ -158,29 +167,29 @@ textarea,
   cursor: url("../assets/cursors/nesw.png") 11 11, nesw-resize;
 }
 
-/* Lock cursor across the whole OS during an active edge/corner resize so it never flickers */
-body.win-resizing[data-resize-dir="n"],
-body.win-resizing[data-resize-dir="n"] *,
-body.win-resizing[data-resize-dir="s"],
-body.win-resizing[data-resize-dir="s"] * {
+/* Lock cursor across the whole OS during an active edge/corner resize (fallback only when JS cursor overlay is off) */
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="n"],
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="n"] *,
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="s"],
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="s"] * {
   cursor: url("../assets/cursors/ns.png") 11 11, ns-resize !important;
 }
-body.win-resizing[data-resize-dir="e"],
-body.win-resizing[data-resize-dir="e"] *,
-body.win-resizing[data-resize-dir="w"],
-body.win-resizing[data-resize-dir="w"] * {
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="e"],
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="e"] *,
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="w"],
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="w"] * {
   cursor: url("../assets/cursors/ew.png") 11 11, ew-resize !important;
 }
-body.win-resizing[data-resize-dir="nw"],
-body.win-resizing[data-resize-dir="nw"] *,
-body.win-resizing[data-resize-dir="se"],
-body.win-resizing[data-resize-dir="se"] * {
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="nw"],
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="nw"] *,
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="se"],
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="se"] * {
   cursor: url("../assets/cursors/nwse.png") 11 11, nwse-resize !important;
 }
-body.win-resizing[data-resize-dir="ne"],
-body.win-resizing[data-resize-dir="ne"] *,
-body.win-resizing[data-resize-dir="sw"],
-body.win-resizing[data-resize-dir="sw"] * {
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="ne"],
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="ne"] *,
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="sw"],
+html:not(.has-xp-cursor) body.win-resizing[data-resize-dir="sw"] * {
   cursor: url("../assets/cursors/nesw.png") 11 11, nesw-resize !important;
 }
 
@@ -197,9 +206,71 @@ button:disabled,
 .agent-send-btn:disabled {
   cursor: url("../assets/cursors/no.png") 10 10, not-allowed;
 }
-.xp-titlebar .xp-cap {
+html:not(.has-xp-cursor) .xp-titlebar .xp-cap {
   cursor: url("../assets/cursors/hand.png") 6 1, pointer !important;
 }
-.agent-head button {
+html:not(.has-xp-cursor) .agent-head button {
   cursor: url("../assets/cursors/hand.png") 6 1, pointer !important;
+}
+
+/* ========================================================================= */
+/* HARDWARE-COMPOSITED WINDOWS XP CURSOR OVERLAY (ZERO macOS FLICKER)        */
+/* Uniform `cursor: none !important` removes all CSS cursor-type boundaries. */
+/* ========================================================================= */
+@media (hover: hover) and (pointer: fine) {
+  html.has-xp-cursor,
+  html.has-xp-cursor * {
+    cursor: none !important;
+  }
+  html.has-xp-cursor a,
+  html.has-xp-cursor button,
+  html.has-xp-cursor img {
+    -webkit-user-drag: none;
+  }
+  html.has-xp-cursor select,
+  html.has-xp-cursor iframe {
+    cursor: auto !important;
+  }
+}
+@media (forced-colors: active) {
+  html.has-xp-cursor,
+  html.has-xp-cursor * {
+    cursor: auto !important;
+  }
+  #xp-cursor {
+    display: none !important;
+  }
+}
+
+#xp-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 2147483647;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(-100px, -100px, 0);
+  will-change: transform;
+  contain: layout style;
+}
+#xp-cursor.on {
+  opacity: 1;
+}
+#xp-cursor .xp-cur-img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 32px;
+  height: 32px;
+  display: block;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+#xp-cursor .xp-cur-img.on {
+  opacity: 1;
 }

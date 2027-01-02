@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "chatwrap",
+  "name": "Chatwrap",
+  "subtitle": "iMessage Group Chat Wrapped",
+  "version": "1.0.0",
+  "entry": "index.html",
+  "icon": "assets/chatwrap-icon.svg",
+  "category": "archive",
+  "window": {
+    "width": 1240,
+    "height": 820,
+    "maximized": true
+  },
+  "permissions": [
+    "imessage_readonly",
+    "contacts_readonly"
+  ],
+  "vaultPaths": [
+    "data",
+    "media",
+    "scratch"
+  ],
+  "repo": "https://github.com/chunbucket/chatwrap"
+}

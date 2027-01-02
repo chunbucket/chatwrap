@@ -108,7 +108,7 @@ function startServer(appDir, envExtra = {}) {
   return new Promise((resolve, reject) => {
     const proc = spawn('node', [path.join(appDir, 'serve.mjs')], {
       cwd: appDir,
-      env: { ...process.env, PORT: '0', ...envExtra },
+      env: { ...process.env, PORT: '0', CHATWRAP_DISABLE_AUTO_SYNTH: '1', MERLIN_DISABLE_OS: '1', ...envExtra },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
@@ -387,4 +387,103 @@ test('scripts/query-archive.py returns structured principles candidates, month, 
   );
   assert.equal(srch.ok, true);
   assert.ok(srch.results.length > 0);
+});
+
+test('serve.mjs --daemon survives launcher exit, survives reload, and auto-exits when last browser tab closes', async () => {
+  const tmpDir = fs.mkdtempSync(path.join('/tmp', 'chatwrap-daemon-'));
+  createIsolatedAppDir(tmpDir);
+  // Pick a free ephemeral port
+  const freePort = await new Promise((resolve, reject) => {
+    const s = http.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+    s.on('error', reject);
+  });
+
+  const env = {
+    ...process.env,
+    PORT: String(freePort),
+    CHATWRAP_IDLE_GRACE_MS: '450',
+    CHATWRAP_DISABLE_AUTO_SYNTH: '1',
+    MERLIN_DISABLE_OS: '1',
+  };
+
+  try {
+    const out = execFileSync('node', [path.join(tmpDir, 'serve.mjs'), '--daemon'], {
+      cwd: tmpDir,
+      env,
+      encoding: 'utf8',
+    });
+    assert.ok(out.includes(`http://127.0.0.1:${freePort}/`));
+
+    const pidPath = path.join(tmpDir, 'scratch', 'serve.pid');
+    assert.ok(fs.existsSync(pidPath), 'Daemon must write scratch/serve.pid');
+    const pid = Number(fs.readFileSync(pidPath, 'utf8').trim());
+    assert.ok(pid > 1);
+
+    // Status endpoint reports daemon + autoExit enabled
+    const st1 = await httpReq({ port: freePort, reqPath: '/api/lifecycle/status' });
+    assert.equal(st1.status, 200);
+    const stJson = JSON.parse(st1.body);
+    assert.equal(stJson.daemon, true);
+    assert.equal(stJson.autoExit, true);
+    assert.equal(stJson.pid, pid);
+
+    // Open tab 1 and simulate a reload (bye followed immediately by ping within grace window)
+    await httpReq({
+      port: freePort,
+      method: 'POST',
+      reqPath: '/api/lifecycle/ping',
+      headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${freePort}` },
+      body: JSON.stringify({ tabId: 'tab-1' }),
+    });
+    await httpReq({
+      port: freePort,
+      method: 'POST',
+      reqPath: '/api/lifecycle/bye',
+      headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${freePort}` },
+      body: JSON.stringify({ tabId: 'tab-1' }),
+    });
+    await new Promise(r => setTimeout(r, 150));
+    await httpReq({
+      port: freePort,
+      method: 'POST',
+      reqPath: '/api/lifecycle/ping',
+      headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${freePort}` },
+      body: JSON.stringify({ tabId: 'tab-2' }),
+    });
+    await new Promise(r => setTimeout(r, 450));
+    const stStillAlive = await httpReq({ port: freePort, reqPath: '/api/lifecycle/status' });
+    assert.equal(stStillAlive.status, 200, 'Daemon must survive a normal page reload');
+
+    // Now close the last tab (tab-2) and verify daemon exits cleanly after grace period
+    await httpReq({
+      port: freePort,
+      method: 'POST',
+      reqPath: '/api/lifecycle/bye',
+      headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${freePort}` },
+      body: JSON.stringify({ tabId: 'tab-2' }),
+    });
+
+    let exited = false;
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      try {
+        process.kill(pid, 0);
+        await new Promise(r => setTimeout(r, 100));
+      } catch {
+        exited = true;
+        break;
+      }
+    }
+    assert.equal(exited, true, 'Daemon must exit automatically after the last browser tab closes');
+    assert.equal(fs.existsSync(pidPath), false, 'Daemon must clean up scratch/serve.pid on exit');
+  } finally {
+    try {
+      execFileSync('node', [path.join(tmpDir, 'serve.mjs'), '--stop'], { cwd: tmpDir, stdio: 'ignore' });
+    } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

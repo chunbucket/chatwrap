@@ -1,5 +1,5 @@
 import { WORLD_CAMERA } from './map-filters.js?v=8';
-import { initShareView, resetShareView } from './share.js?v=15';
+import { initShareView, resetShareView } from './share.js?v=16';
 import { initCrtWarp } from './crt-warp.js?v=8';
 import {
   applyAnchoredZoom,
@@ -45,8 +45,23 @@ function escRedact(s) {
   return esc(s).replace(/█+/g, m => `<span class="redacted-bar" aria-label="redacted">${m}</span>`);
 }
 
+function fixSecondPersonGrammar(s) {
+  return String(s ?? '')
+    .replace(/\bYou['’]s\b/g, (m, offset, str) => {
+      const before = str.slice(0, offset).trimEnd();
+      const atStart = !before || /[.!?:—(\n]$/.test(before);
+      return atStart ? 'Your' : 'your';
+    })
+    .replace(/\bYou\s+(is|was|has)\b/g, (m, verb, offset, str) => {
+      const before = str.slice(0, offset).trimEnd();
+      const atStart = !before || /[.!?:—(\n]$/.test(before);
+      const map = { is: 'are', was: 'were', has: 'have' };
+      return `${atStart ? 'You' : 'you'} ${map[verb] || verb}`;
+    });
+}
+
 function colorize(s) {
-  const out = escRedact(s);
+  const out = escRedact(fixSecondPersonGrammar(s));
   if (!MEMBER_IDS.length) return out;
   const sortedIds = [...MEMBER_IDS].sort((a, b) => b.length - a.length);
   const pat = new RegExp(`(?<!-)\\b(${sortedIds.map(escapeRegExp).join('|')})(['’]s)?\\b(?!-factor)`, 'g');
@@ -63,6 +78,32 @@ function colorize(s) {
 function fmtNum(n) {
   return Number(n || 0).toLocaleString('en-US');
 }
+
+// Local daemon tab-presence heartbeat (lets `serve.mjs --daemon` shut down cleanly when the last browser tab closes)
+(function initLocalTabLifecycle() {
+  if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') return;
+  const tabId = `cw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const ping = () => {
+    fetch('/api/lifecycle/ping', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tabId }),
+      keepalive: true,
+    }).catch(() => {});
+  };
+  const bye = () => {
+    const payload = JSON.stringify({ tabId });
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon('/api/lifecycle/bye', new Blob([payload], { type: 'application/json' }));
+    } else {
+      fetch('/api/lifecycle/bye', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }).catch(() => {});
+    }
+  };
+  ping();
+  const iv = setInterval(ping, 5000);
+  window.addEventListener('pagehide', () => { clearInterval(iv); bye(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) ping(); });
+})();
 
 function dayOfYear(iso) {
   const d = new Date(iso + 'T12:00:00');
@@ -432,7 +473,7 @@ function initWindowControls() {
 
   const syncInactiveChrome = () => {
     if (!mainWin) return;
-    const modalOpen = ['photo-viewer', 'vault-modal', 'photos-help-modal', 'shortcuts-modal']
+    const modalOpen = ['photo-viewer', 'vault-modal', 'photos-help-modal', 'shortcuts-modal', 'quote-context-modal']
       .some(id => { const el = document.getElementById(id); return el && !el.hidden; });
     const menuOpen = Boolean(startMenu && !startMenu.hidden);
     const deskSel = Boolean(deskIcon && deskIcon.classList.contains('selected'));
@@ -440,7 +481,7 @@ function initWindowControls() {
   };
 
   const modalObs = new MutationObserver(syncInactiveChrome);
-  ['photo-viewer', 'vault-modal', 'photos-help-modal', 'shortcuts-modal', 'xp-start-menu'].forEach(id => {
+  ['photo-viewer', 'vault-modal', 'photos-help-modal', 'shortcuts-modal', 'quote-context-modal', 'xp-start-menu'].forEach(id => {
     const el = document.getElementById(id);
     if (el) modalObs.observe(el, { attributes: true, attributeFilter: ['hidden'] });
   });
@@ -463,55 +504,26 @@ function initWindowControls() {
   });
 
   startMenu?.addEventListener('click', (e) => {
-    const viewBtn = e.target.closest('[data-sm-view]');
-    if (viewBtn) {
-      setStartMenuOpen(false);
-      if (winState !== 'normal') { winState = 'normal'; sync(true); }
-      window.__chatwrapApp?.switchView?.(viewBtn.dataset.smView);
-      return;
-    }
-    const chatBtn = e.target.closest('[data-sm-chat-id]');
-    if (chatBtn) {
-      setStartMenuOpen(false);
-      if (winState !== 'normal') { winState = 'normal'; sync(true); }
-      const targetTab = document.querySelector(`#xp-chat-tabs .xp-chat-tab[data-chat-id="${CSS.escape(chatBtn.dataset.smChatId)}"]`);
-      targetTab?.click();
-      return;
-    }
-    const actBtn = e.target.closest('[data-sm-act]');
-    if (!actBtn) return;
-    const act = actBtn.dataset.smAct;
+    const appBtn = e.target.closest('[data-sm-app]');
+    if (!appBtn) return;
+    const appId = appBtn.dataset.smApp;
     setStartMenuOpen(false);
-    if (act === 'minimize') {
-      winState = 'minimized';
-      sync(false);
-    } else if (act === 'close') {
-      winState = 'closed';
-      maximized = false;
-      winDx = 0; winDy = 0; customW = null; customH = null;
-      sync(false);
-    } else if (act === 'picker') {
+    if (appId === 'chatwrap') {
       if (winState !== 'normal') { winState = 'normal'; sync(true); }
-      window.__chatwrapApp?.openInlinePicker?.();
-    } else if (act === 'search') {
-      if (winState !== 'normal') { winState = 'normal'; sync(true); }
-      window.__chatwrapApp?.openAddressSearch?.();
-    } else if (act === 'merlin') {
-      if (winState !== 'normal') { winState = 'normal'; sync(true); }
-      document.getElementById('btn-agent-drawer')?.click();
-    } else if (act === 'shortcuts') {
-      openShortcuts();
-    } else if (act === 'missing-photos') {
-      const m = document.getElementById('photos-help-modal');
-      if (m) m.hidden = false;
-      syncInactiveChrome();
-    } else if (act === 'check-update') {
-      const ub = document.getElementById('xp-update-btn');
-      if (ub && !ub.hidden) {
-        ub.click();
+      document.getElementById('xp-tb-app')?.click();
+    } else if (appId === 'merlin') {
+      if (window.__merlinOs?.openMerlinApp) {
+        window.__merlinOs.openMerlinApp();
       } else {
-        window.open('https://github.com/chunbucket/chatwrap', '_blank', 'noopener,noreferrer');
+        if (winState !== 'normal') { winState = 'normal'; sync(true); }
+        document.getElementById('btn-agent-drawer')?.click();
       }
+    } else if (appId === 'my-computer') {
+      if (window.__merlinOs?.openMyComputer) {
+        window.__merlinOs.openMyComputer();
+      }
+    } else if (window.__merlinOs?.openApp) {
+      window.__merlinOs.openApp(appId);
     }
   });
 
@@ -845,14 +857,45 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
           const isDmChat = Array.isArray(c.members) && c.members.length <= 2;
           const tabIcon = isDmChat ? 'assets/xp-buddy-pair.svg' : 'assets/xp-friends.svg';
           const sub = c.messages ? `${fmtNum(c.messages)} msgs` : '';
-          return `<button type="button" class="xp-chat-tab${isOn ? ' on' : ''}" data-chat-id="${esc(c.id)}" role="tab" aria-selected="${isOn ? 'true' : 'false'}" title="${esc(c.title)} ${esc(c.year)}${sub ? ' · ' + sub : ''}">
+          return `<div class="xp-chat-tab${isOn ? ' on' : ''}" data-chat-id="${esc(c.id)}" role="tab" tabindex="0" aria-selected="${isOn ? 'true' : 'false'}" title="${esc(c.title)} ${esc(c.year)}${sub ? ' · ' + sub : ''}">
             <img class="xp-chat-tab-ico" src="${tabIcon}" alt="" width="14" height="14">
             <span class="xp-chat-tab-name">${esc(c.title)}</span>
             <span class="xp-chat-tab-yr">${esc(c.year)}</span>
-          </button>`;
+            <button type="button" class="xp-chat-tab-x" data-close-chat-id="${esc(c.id)}" title="Close tab (keeps saved analysis)" aria-label="Close ${esc(c.title)} tab">&times;</button>
+          </div>`;
         }).join('');
+        tabsEl.querySelectorAll('.xp-chat-tab-x').forEach(xBtn => {
+          on(xBtn, 'click', async (e) => {
+            e.stopPropagation();
+            const closeId = xBtn.dataset.closeChatId;
+            if (!closeId) return;
+            xBtn.disabled = true;
+            try {
+              const resp = await fetch('/api/chats/close', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: closeId }),
+              });
+              if (resp.ok) {
+                const res = await resp.json();
+                const tabEl = xBtn.closest('.xp-chat-tab');
+                tabEl?.remove();
+                if (closeId === info.activeId) {
+                  if (res.activeId) {
+                    teardownChatSession();
+                    await mountChatSession({ chatId: res.activeId });
+                  } else {
+                    openInlinePicker();
+                  }
+                }
+                return;
+              }
+            } catch {}
+            xBtn.disabled = false;
+          });
+        });
         tabsEl.querySelectorAll('.xp-chat-tab').forEach(btn => {
-          on(btn, 'click', async () => {
+          const activateThisTab = async () => {
             const targetId = btn.dataset.chatId;
             if (!targetId) return;
             if (targetId === info.activeId) {
@@ -866,7 +909,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
               b.setAttribute('aria-selected', String(isTarget));
             });
             if (mainWinEl) mainWinEl.classList.remove('is-picker-home');
-            btn.disabled = true;
+            btn.classList.add('is-busy');
             try {
               const resp = await fetch('/api/chats/activate', {
                 method: 'POST',
@@ -879,30 +922,25 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
                 return;
               }
             } catch {}
-            btn.disabled = false;
+            btn.classList.remove('is-busy');
+          };
+          on(btn, 'click', (e) => {
+            if (e.target.closest('.xp-chat-tab-x')) return;
+            void activateThisTab();
+          });
+          on(btn, 'keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              void activateThisTab();
+            }
           });
         });
+        if (info.chats.length === 0 && info.canPick) {
+          openInlinePicker();
+        }
         const showStrip = Boolean(info.canPick || info.chats.length > 1);
         stripEl.hidden = !showStrip;
         try { sessionStorage.setItem('cw-chat-strip-vis', showStrip ? '1' : '0'); } catch {}
-        // Sync wrapped chats into Start Menu quick-switcher
-        const smChats = document.getElementById('xp-sm-chats');
-        const smDiv = document.getElementById('xp-sm-chats-div');
-        if (smChats && smDiv) {
-          if (info.chats.length > 1) {
-            smDiv.hidden = false;
-            smChats.hidden = false;
-            smChats.innerHTML = `<div class="xp-sm-sec-lbl">Wrapped Chats</div>` + info.chats.slice(0, 6).map(c => `
-              <button type="button" class="xp-sm-chat${c.id === info.activeId ? ' on' : ''}" data-sm-chat-id="${esc(c.id)}" role="menuitem">
-                <span>${esc(c.title)}</span>
-                <small>${esc(c.year)}</small>
-              </button>
-            `).join('');
-          } else {
-            smDiv.hidden = true;
-            smChats.hidden = true;
-          }
-        }
       })
       .catch(() => {});
   }
@@ -937,11 +975,6 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     }
   }
   const maxDailyTotal = Math.max(20, ...daily.map(d => Number(d.total || 0)));
-
-  const smTitle = document.getElementById('xp-sm-title');
-  if (smTitle) smTitle.textContent = `${CHAT_TITLE} ${YEAR_LABEL}`;
-  const smSub = document.getElementById('xp-sm-sub');
-  if (smSub) smSub.textContent = `${fmtNum(data.totals?.messages ?? acc)} msgs · ${photos.length} photos`;
 
   // Hydrate AIM Buddy List & chrome from actual totals
   const aimWarnEl = document.getElementById('aim-warn-lbl');
@@ -1101,6 +1134,23 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     } else if (e.data.type === 'chatwrap-build-ready') {
       teardownChatSession();
       void mountChatSession({ preserveView: 'map' });
+    } else if (e.data.type === 'chatwrap-reopen-slots' && Array.isArray(e.data.ids) && e.data.ids.length) {
+      const ids = e.data.ids.filter(Boolean);
+      void (async () => {
+        for (const sid of [...ids].reverse()) {
+          try {
+            await fetch('/api/chats/activate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: sid }),
+            });
+          } catch {}
+        }
+        pickerInlineOpen = false;
+        if (mainWinEl) mainWinEl.classList.remove('is-picker-home');
+        teardownChatSession();
+        await mountChatSession({ chatId: ids[0], preserveView: 'map' });
+      })();
     }
   });
 
@@ -1420,6 +1470,19 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
   on(viewerEl, 'click', e => { if (e.target === viewerEl) closeViewer(); });
   on(document.getElementById('viewer-prev'), 'click', () => stepViewer(-1));
   on(document.getElementById('viewer-next'), 'click', () => stepViewer(1));
+  on(document.getElementById('viewer-in-chat'), 'click', () => {
+    const ph = viewerCurrentPhoto;
+    closeViewer();
+    if (!ph) return;
+    const cap = (!isGenericCaption(ph.context) ? ph.context : (!isGenericCaption(ph.caption) ? ph.caption : '')) || '';
+    openQuoteContext({
+      quote: cap,
+      date: ph.date || '',
+      month: ph.month || String(ph.date || '').slice(0, 7),
+      who: ph.who || '',
+      mode: cap ? 'topic' : 'quote',
+    });
+  });
   on(viewerShowMap, 'click', () => {
     const ph = viewerCurrentPhoto;
     closeViewer();
@@ -1680,13 +1743,13 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
       <div class="lm-tl-takeaways">
         <div class="lm-tl-tk-head">Key Takeaways · ${esc(moName)}</div>
         <ul class="lm-tl-tk-list">
-          ${takeaways.map(t => `<li>${colorize(t)}</li>`).join('')}
+          ${takeaways.map(t => `<li class="is-ctx-ref" role="button" tabindex="0" title="Click to read this moment in the chat" data-ctx-ref="${esc(String(t).trim())}" data-ctx-month="${esc(built.moKey || '')}" data-ctx-mode="topic">${colorize(t)}</li>`).join('')}
         </ul>
       </div>
     ` : (lm?.summary ? `
       <div class="lm-tl-takeaways">
         <div class="lm-tl-tk-head">Month Summary · ${esc(moName)}</div>
-        <p class="lm-tl-tk-p">${colorize(lm.summary)}</p>
+        <p class="lm-tl-tk-p is-ctx-ref" role="button" tabindex="0" title="Click to read this moment in the chat" data-ctx-ref="${esc(String(lm.summary).trim())}" data-ctx-month="${esc(built.moKey || '')}" data-ctx-mode="topic">${colorize(lm.summary)}</p>
       </div>
     ` : '');
 
@@ -1726,8 +1789,13 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
                 ${ch.who ? `<span class="c-${memberCssKey(ch.who)}">${esc(ch.who)}</span>` : ''}
                 ${ch.reactCount ? `<span class="lm-tl-react">❤️ ${ch.reactCount}</span>` : ''}
               </div>
-              ${ch.summary ? `<div class="lm-tl-ch-sum">${colorize(ch.summary)}</div>` : ''}
-              ${ch.quote ? `<div class="lm-tl-quote-box">“${colorize(String(ch.quote).trim().replace(/^["“]+|["”]+$/g, ''))}”</div>` : ''}
+              ${ch.summary ? `<div class="lm-tl-ch-sum is-ctx-ref" role="button" tabindex="0" title="Click to read this moment in the chat" data-ctx-ref="${esc(`${ch.title || ''} ${ch.summary}`.trim())}" data-ctx-date="${esc(ch.date || g.date || '')}" data-ctx-month="${esc(built.moKey || '')}" data-ctx-who="${esc(ch.who || '')}" data-ctx-mode="topic">${colorize(ch.summary)}</div>` : ''}
+              ${ch.quote ? (() => {
+                const cq = String(ch.quote).trim().replace(/^["“]+|["”]+$/g, '');
+                const qWho = ch.quoteWho || ch.who || '';
+                const qAttr = qWho ? `<span class="lm-tl-quote-attr">— <strong class="c-${memberCssKey(qWho)}">${esc(qWho)}</strong></span>` : '';
+                return `<div class="lm-tl-quote-box is-ctx-quote" role="button" tabindex="0" title="Click to read surrounding conversation" data-ctx-quote="${esc(cq)}" data-ctx-date="${esc(ch.date || g.date || '')}" data-ctx-who="${esc(qWho)}"><span class="lm-tl-quote-txt">“${colorize(cq)}” ${qAttr}</span><span class="ctx-hover-pill" aria-hidden="true">View chat ↗</span></div>`;
+              })() : ''}
               ${strip}
             </div>
           `;
@@ -1744,7 +1812,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
                 <span class="c-${memberCssKey(it.who)}">${esc(it.who)}</span>
                 ${it.reacts >= 1 ? `<span class="lm-tl-react">❤️ ${it.reacts}</span>` : ''}
               </div>
-              ${it.context ? `<div class="lm-tl-text">${colorize(it.context)}</div>` : ''}
+              ${it.context ? `<div class="lm-tl-text is-ctx-ref" role="button" tabindex="0" title="Click to read surrounding conversation" data-ctx-quote="${esc(it.context)}" data-ctx-date="${esc(g.date || '')}" data-ctx-who="${esc(it.who || '')}">${colorize(it.context)}</div>` : ''}
               <div class="lm-tl-strip">
                 ${it.photos.slice(0, 8).map(ph => `
                   <button type="button" class="lm-tl-strip-thumb" data-photo-idx="${ph.idx}" title="${esc(!isGenericCaption(ph.caption) ? ph.caption : `${it.who} · ${g.date}`)}">
@@ -1802,7 +1870,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
                   <span class="lm-tl-kind quote">${esc(it.badge)}</span>
                   ${it.who ? `<span class="c-${memberCssKey(it.who)}">${esc(it.who)}</span>` : ''}
                 </div>
-                <div class="lm-tl-quote-box">“${colorize(qText)}”</div>
+                <div class="lm-tl-quote-box is-ctx-quote"><span class="lm-tl-quote-txt">“${colorize(qText)}”${it.who ? ` <span class="lm-tl-quote-attr">— <strong class="c-${memberCssKey(it.who)}">${esc(it.who)}</strong></span>` : ''}</span><span class="ctx-hover-pill" aria-hidden="true">View chat ↗</span></div>
               </div>
             </button>
           `;
@@ -1901,25 +1969,23 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
           renderAimLog(it.aimIdx);
           switchView('aim', { recordHistory: false });
         } else if (it.kind === 'quote') {
-          if (it.principleIdx >= 0) {
-            pushNavHistory();
-            switchView('principles', { recordHistory: false });
-          } else {
-            setDay(dayIndexForDate(it.date), true);
-          }
+          openQuoteContext({
+            quote: String(it.quote || '').trim().replace(/^["“]+|["”]+$/g, ''),
+            date: it.date || '',
+            who: it.who || '',
+          });
         } else if (it.kind === 'vault') {
-          pushNavHistory();
-          vaultMonth = IS_ALL_TIME ? String(built.moKey || '').slice(0, 4) : built.moKey;
-          vaultCat = 'all';
-          vaultDom = '';
-          vaultQuery = '';
-          if (vaultSearchEl) vaultSearchEl.value = '';
-          switchView('vault', { recordHistory: false });
-          void ensureVaultLoaded().then(() => {
-            if (sig.aborted) return;
-            vaultRendered = true;
-            renderVaultSidebar();
-            renderVaultList();
+          const vit = it.item || {};
+          const isFile = vit.kind === 'file';
+          const canOpenUrl = !isFile && !vit.isPrivateLocal && vit.url && /^https?:\/\//i.test(vit.url);
+          const qVal = vit.url || vit.note || vit.name || '';
+          openQuoteContext({
+            quote: qVal,
+            date: vit.date || it.date || '',
+            month: built.moKey || '',
+            who: vit.who || '',
+            mode: vit.url ? 'quote' : 'topic',
+            linkUrl: canOpenUrl ? vit.url : '',
           });
         } else if (it.kind === 'day') {
           setDay(it.dayIdx, true);
@@ -1999,9 +2065,9 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     lmSlideCopy.innerHTML = `
       <h3 class="lm-slide-title">${colorize(lm.title)}</h3>
       <div class="lm-slide-meta">${esc(metaParts.join(' · '))}</div>
-      <p class="lm-slide-sub">${colorize(lm.subtitle)}</p>
+      <p class="lm-slide-sub is-ctx-ref" role="button" tabindex="0" title="Click to read this moment in the chat" data-ctx-ref="${esc(`${lm.title || ''} ${lm.subtitle || ''}`.trim())}" data-ctx-month="${esc(lm.month || '')}" data-ctx-mode="topic">${colorize(lm.subtitle)}</p>
       ${cleanQuote ? `
-      <p class="lm-slide-quote">
+      <p class="lm-slide-quote is-ctx-quote" role="button" tabindex="0" title="Click to read surrounding conversation" data-ctx-quote="${esc(cleanQuote)}" data-ctx-date="${esc(lm.quoteDate || lm.date || '')}" data-ctx-who="${esc(lm.quoteWho || '')}">
         “${colorize(cleanQuote)}”
         ${lm.quoteWho ? `<span class="lm-slide-quote-attr">— <strong class="c-${memberCssKey(lm.quoteWho)}">${esc(lm.quoteWho)}</strong> (${esc(lm.quoteDate || lm.date)})</span>` : ''}
       </p>` : ''}
@@ -3212,7 +3278,13 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
         `;
       }
       const qEl = boxEl.querySelector('.pr-cite-q');
-      if (qEl) qEl.innerHTML = `“${colorize(String(c.quote || '').trim().replace(/^["“]+|["”]+$/g, ''))}”`;
+      if (qEl) {
+        const cleanQ = String(c.quote || '').trim().replace(/^["“]+|["”]+$/g, '');
+        qEl.innerHTML = `“${colorize(cleanQ)}”`;
+        qEl.dataset.ctxQuote = cleanQ;
+        qEl.dataset.ctxDate = c.date || '';
+        qEl.dataset.ctxWho = c.who || '';
+      }
       boxEl.querySelectorAll('.pr-dot[data-di]').forEach(dot => {
         dot.classList.toggle('on', Number(dot.dataset.di) === ci);
       });
@@ -3263,7 +3335,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
                   <span><button type="button" class="xp-date-jump c-${memberCssKey(c.who)}" data-jump-date="${esc(c.date)}" title="Jump to ${esc(c.date)} on 01 Map &amp; Timeline">[${esc(c.date)}]</button> &nbsp; <strong class="c-${memberCssKey(c.who)}">${esc(c.who)}:</strong></span>
                   <span class="pr-cite-badge">${esc(c.badge)}</span>
                 </div>
-                <div class="pr-cite-q">“${colorize(String(c.quote || '').trim().replace(/^["“]+|["”]+$/g, ''))}”</div>
+                <div class="pr-cite-q is-ctx-quote" role="button" tabindex="0" title="Click to read surrounding conversation" data-ctx-quote="${esc(String(c.quote || '').trim().replace(/^["“]+|["”]+$/g, ''))}" data-ctx-date="${esc(c.date || '')}" data-ctx-who="${esc(c.who || '')}">“${colorize(String(c.quote || '').trim().replace(/^["“]+|["”]+$/g, ''))}”</div>
                 <div class="pr-cite-foot">
                   <div class="pr-dots">
                     ${cites.map((_, di) => `<button type="button" class="pr-dot ${di === ci ? 'on' : ''}" data-pi="${pi}" data-di="${di}" aria-label="Example ${di + 1}"></button>`).join('')}
@@ -3288,7 +3360,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
           </div>
         </div>
         <div class="pr-body">
-          <blockquote class="closing-quote">
+          <blockquote class="closing-quote is-ctx-quote" role="button" tabindex="0" title="Click to read surrounding conversation" data-ctx-quote="${esc(String(meta.closingQuote || '').trim().replace(/^["“]+|["”]+$/g, ''))}" data-ctx-date="" data-ctx-who="${esc(String(meta.closingAttr || '').split('·')[0].trim())}">
             “${colorize(meta.closingQuote || 'Same room next year.')}”
           </blockquote>
           ${meta.closingAttr ? `<div class="closing-attr">${colorize(meta.closingAttr)}</div>` : ''}
@@ -4425,7 +4497,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
           <div class="vg-link-body">
             ${pv.title ? `<a class="vg-link-title" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${escRedact(pv.title)}</a>` : ''}
             ${pv.summary ? `<div class="vg-link-summary">${escRedact(pv.summary)}</div>` : ''}
-            ${it.note ? `<div class="vg-link-quote">${colorize(it.note)}</div>` : ''}
+            ${it.note ? `<div class="vg-link-quote is-ctx-quote" role="button" tabindex="0" title="Click to read surrounding conversation" data-ctx-quote="${esc(it.note)}" data-ctx-date="${esc(it.date || '')}" data-ctx-who="${esc(it.who || '')}">${colorize(it.note)}</div>` : ''}
           </div>
           <div class="vg-meta">${footHtml}</div>
         </article>
@@ -4448,7 +4520,7 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
         <div class="vg-link-body">
           ${pv && pv.title ? `<a class="vg-link-title" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${escRedact(pv.title)}</a>` : ''}
           ${pv && pv.summary ? `<div class="vg-link-summary">${escRedact(pv.summary)}</div>` : ''}
-          ${it.note ? `<div class="vg-link-quote">${it.isPrivateLocal ? esc(it.note) : colorize(it.note)}</div>` : ''}
+          ${it.note ? `<div class="vg-link-quote is-ctx-quote" role="button" tabindex="0" title="Click to read surrounding conversation" data-ctx-quote="${esc(it.note)}" data-ctx-date="${esc(it.date || '')}" data-ctx-who="${esc(it.who || '')}">${it.isPrivateLocal ? esc(it.note) : colorize(it.note)}</div>` : ''}
           ${isFile
             ? `<div class="vg-title" style="white-space:normal;">${escRedact(it.name)}</div>`
             : `<a class="vg-link-url" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 74))}${it.url.length > 84 ? '…' : ''}</a>`}
@@ -5039,10 +5111,406 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     }
   });
 
+  // Clickable Quote → Instant Message Context Popup (real surrounding messages + earlier/later pagination)
+  const qctxModal = document.getElementById('quote-context-modal');
+  const qctxTitleEl = document.getElementById('qctx-title');
+  const qctxMetaEl = document.getElementById('qctx-meta');
+  const qctxRangeEl = document.getElementById('qctx-range');
+  const qctxScrollEl = document.getElementById('qctx-scroll');
+  const qctxLinesEl = document.getElementById('qctx-lines');
+  const qctxEarlierWrap = document.getElementById('qctx-earlier-wrap');
+  const qctxLaterWrap = document.getElementById('qctx-later-wrap');
+  const qctxEarlierBtn = document.getElementById('qctx-load-earlier');
+  const qctxLaterBtn = document.getElementById('qctx-load-later');
+  const qctxJumpMapBtn = document.getElementById('qctx-jump-map');
+  const qctxOpenLinkEl = document.getElementById('qctx-open-link');
+  const qctxNextMatchBtn = document.getElementById('qctx-next-match');
+  const qctxStatusEl = document.getElementById('qctx-status');
+  const qctxCloseBtn = document.getElementById('qctx-close');
+  const qctxOkBtn = document.getElementById('qctx-ok');
+
+  let qctxState = {
+    lines: [],
+    matchIndex: -1,
+    startIndex: 0,
+    endIndex: 0,
+    total: 0,
+    hasEarlier: false,
+    hasLater: false,
+    anchorDate: '',
+    altMatches: [],
+    matchOffset: 0,
+    lastQuery: null,
+    loading: false,
+    reqSeq: 0,
+  };
+
+  function closeQuoteContext() {
+    if (qctxModal) qctxModal.hidden = true;
+    qctxState.reqSeq += 1;
+    qctxState.loading = false;
+  }
+
+  function formatQctxDate(iso) {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '';
+    const d = new Date(`${iso}T12:00:00Z`);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  }
+
+  function timeToMin(hhmm) {
+    const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  }
+
+  function isSelfSender(who) {
+    const w = String(who || '').trim();
+    if (!w) return false;
+    if (w.toLowerCase() === 'you') return true;
+    const hasYouMember = MEMBER_IDS.some(id => String(id).toLowerCase() === 'you');
+    return !hasYouMember && MEMBER_IDS.length > 0 && w === MEMBER_IDS[0];
+  }
+
+  function formatQctxBubbleText(raw) {
+    const safe = escRedact(String(raw || '').trim());
+    return safe.replace(/https?:\/\/[^\s<>"']+/gi, (u) => {
+      const clean = u.replace(/[.,!?;:)\]]+$/, '');
+      const trail = u.slice(clean.length);
+      return `<a class="qctx-link" href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>${trail}`;
+    });
+  }
+
+  function renderQctxLines({ scrollToMatch = false, preserveFromBottom = false } = {}) {
+    if (!qctxLinesEl) return;
+    const prevHeight = qctxScrollEl ? qctxScrollEl.scrollHeight : 0;
+    const prevTop = qctxScrollEl ? qctxScrollEl.scrollTop : 0;
+
+    const lines = qctxState.lines;
+    const isGroup = MEMBER_IDS.length > 2;
+    let lastDate = '';
+    let lastMin = null;
+    const parts = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      const prev = i > 0 ? lines[i - 1] : null;
+      const next = i < lines.length - 1 ? lines[i + 1] : null;
+      const curMin = timeToMin(ln.time);
+      const dateChanged = Boolean(ln.date && ln.date !== lastDate);
+      const timeGap = !dateChanged && curMin !== null && lastMin !== null && (curMin - lastMin) >= 20;
+
+      if (dateChanged) {
+        lastDate = ln.date;
+        const lbl = ln.time ? `${formatQctxDate(ln.date)} · ${ln.time}` : formatQctxDate(ln.date);
+        parts.push(`<div class="qctx-date-div">${esc(lbl)}</div>`);
+      } else if (timeGap) {
+        parts.push(`<div class="qctx-time-div">${esc(ln.time)}</div>`);
+      }
+      if (curMin !== null) lastMin = curMin;
+
+      const me = isSelfSender(ln.who);
+      const prevSame = Boolean(
+        prev && !dateChanged && !timeGap &&
+        prev.who === ln.who && prev.date === ln.date
+      );
+      const nextMin = next ? timeToMin(next.time) : null;
+      const nextGap = Boolean(next && (
+        (next.date && next.date !== ln.date) ||
+        (curMin !== null && nextMin !== null && (nextMin - curMin) >= 20)
+      ));
+      const nextSame = Boolean(next && !nextGap && next.who === ln.who);
+
+      const showSender = !me && !prevSame && (isGroup || Boolean(ln.who));
+      const rx = ln.reactLabel
+        ? `<span class="qctx-rx">${esc(ln.reactLabel)}</span>`
+        : (ln.reacts > 0 ? `<span class="qctx-rx">❤️ ${ln.reacts}</span>` : '');
+      const whoCls = ln.who ? `c-${memberCssKey(ln.who)}` : '';
+      const rowClasses = [
+        'qctx-line',
+        me ? 'is-me' : 'is-them',
+        prevSame ? 'cont-prev' : 'grp-start',
+        nextSame ? 'cont-next' : 'grp-end',
+        ln.isMatch ? 'is-match' : '',
+        rx ? 'has-rx' : '',
+      ].filter(Boolean).join(' ');
+
+      parts.push(`<div class="${rowClasses}" data-idx="${ln.index}">${showSender ? `<div class="qctx-sender ${whoCls}">${esc(ln.who)}</div>` : ''}<div class="qctx-bubble-row"><div class="qctx-bubble" title="${esc(`${ln.who || ''} · ${ln.date || ''} ${ln.time || ''}`.trim())}">${ln.isMatch ? '<span class="qctx-match-tag">Quoted</span>' : ''}<span class="qctx-text">${formatQctxBubbleText(ln.text)}</span>${rx}</div></div></div>`);
+    }
+    qctxLinesEl.innerHTML = parts.join('');
+    if (qctxEarlierWrap) qctxEarlierWrap.hidden = !qctxState.hasEarlier;
+    if (qctxLaterWrap) qctxLaterWrap.hidden = !qctxState.hasLater;
+    if (qctxRangeEl && qctxState.total > 0) {
+      qctxRangeEl.textContent = `Showing ${qctxState.lines.length} of ${fmtNum(qctxState.total)} msgs`;
+    }
+
+    if (qctxScrollEl) {
+      if (preserveFromBottom) {
+        const delta = qctxScrollEl.scrollHeight - prevHeight;
+        qctxScrollEl.scrollTop = prevTop + delta;
+      } else if (scrollToMatch) {
+        requestAnimationFrame(() => {
+          const matchEl = qctxLinesEl.querySelector('.qctx-line.is-match');
+          if (matchEl) {
+            matchEl.scrollIntoView({ block: 'center', behavior: 'instant' });
+          } else {
+            qctxScrollEl.scrollTop = 0;
+          }
+        });
+      }
+    }
+  }
+
+  function findPeakMomentFallback(quote, date) {
+    const cleanQ = String(quote || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!cleanQ) return null;
+    for (const pm of peakMoments) {
+      if (!pm || !Array.isArray(pm.lines)) continue;
+      const idx = pm.lines.findIndex(l => {
+        const nt = String(l.text || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+        return nt === cleanQ || (cleanQ.length >= 6 && nt.includes(cleanQ));
+      });
+      if (idx >= 0) {
+        return {
+          anchorDate: pm.date || date || '',
+          anchorTime: pm.lines[idx]?.time || '',
+          lines: pm.lines.map((l, i) => ({
+            index: i,
+            date: pm.date || date || '',
+            time: l.time || '',
+            who: l.who || '',
+            text: l.text || '',
+            reacts: 0,
+            reactLabel: l.react || '',
+            isMatch: i === idx,
+          })),
+        };
+      }
+    }
+    return null;
+  }
+
+  async function openQuoteContext({ quote = '', date = '', month = '', who = '', mode = 'quote', matchOffset = 0, linkUrl = '' } = {}) {
+    if (!qctxModal || !qctxLinesEl) return;
+    const cleanQ = String(quote || '').trim().replace(/^["“]+|["”]+$/g, '');
+    if (!cleanQ && !date) return;
+
+    const seq = ++qctxState.reqSeq;
+    qctxState = {
+      lines: [],
+      matchIndex: -1,
+      startIndex: 0,
+      endIndex: 0,
+      total: 0,
+      hasEarlier: false,
+      hasLater: false,
+      anchorDate: date || '',
+      altMatches: [],
+      matchOffset: Number(matchOffset) || 0,
+      lastQuery: { quote: cleanQ, date, month, who, mode, linkUrl },
+      loading: true,
+      reqSeq: seq,
+    };
+
+    if (qctxTitleEl) qctxTitleEl.textContent = `${CHAT_TITLE} — Chat Context`;
+    if (qctxMetaEl) qctxMetaEl.textContent = date ? `${formatQctxDate(date)}${who ? ` · ${who}` : ''}` : (who || 'Conversation log');
+    if (qctxRangeEl) qctxRangeEl.textContent = '';
+    if (qctxNextMatchBtn) qctxNextMatchBtn.hidden = true;
+    if (qctxOpenLinkEl) {
+      if (linkUrl && /^https?:\/\//i.test(linkUrl)) {
+        qctxOpenLinkEl.href = linkUrl;
+        qctxOpenLinkEl.hidden = false;
+      } else {
+        qctxOpenLinkEl.hidden = true;
+      }
+    }
+    if (qctxStatusEl) qctxStatusEl.textContent = 'Looking up surrounding messages...';
+    if (qctxEarlierWrap) qctxEarlierWrap.hidden = true;
+    if (qctxLaterWrap) qctxLaterWrap.hidden = true;
+    if (qctxJumpMapBtn) qctxJumpMapBtn.hidden = !date;
+    qctxLinesEl.innerHTML = `<div class="qctx-empty">Loading surrounding messages...</div>`;
+    qctxModal.hidden = false;
+
+    const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+    let resData = null;
+    if (isLocal) {
+      try {
+        const params = new URLSearchParams({ q: cleanQ, before: '14', after: '18', mode });
+        if (date) params.set('date', date);
+        if (month) params.set('month', month);
+        if (who) params.set('who', who);
+        if (matchOffset) params.set('matchOffset', String(matchOffset));
+        const r = await fetch(`/api/transcript/context?${params.toString()}`, { cache: 'no-store' });
+        if (r.ok) resData = await r.json();
+      } catch {}
+    }
+    if (sig.aborted || qctxState.reqSeq !== seq) return;
+    qctxState.loading = false;
+
+    if (resData && resData.ok && Array.isArray(resData.lines) && resData.lines.length) {
+      qctxState.lines = resData.lines;
+      qctxState.matchIndex = resData.matchIndex;
+      qctxState.startIndex = resData.startIndex;
+      qctxState.endIndex = resData.endIndex;
+      qctxState.total = resData.total;
+      qctxState.hasEarlier = Boolean(resData.hasEarlier);
+      qctxState.hasLater = Boolean(resData.hasLater);
+      qctxState.anchorDate = resData.anchorDate || date || '';
+      qctxState.altMatches = Array.isArray(resData.altMatches) ? resData.altMatches : [];
+      if (qctxTitleEl) {
+        const when = qctxState.anchorDate ? ` — ${formatQctxDate(qctxState.anchorDate)}${resData.anchorTime ? ` · ${resData.anchorTime}` : ''}` : '';
+        qctxTitleEl.textContent = `${CHAT_TITLE}${when}`;
+      }
+      if (qctxMetaEl) qctxMetaEl.textContent = mode === 'topic' ? 'Matched conversation moment' : 'Highlighted message in surrounding thread';
+      if (qctxNextMatchBtn) {
+        const nAlt = qctxState.altMatches.length;
+        if (nAlt > 1) {
+          const curSlot = ((qctxState.matchOffset % nAlt) + nAlt) % nAlt;
+          qctxNextMatchBtn.textContent = `Next moment (${curSlot + 1}/${nAlt}) →`;
+          qctxNextMatchBtn.hidden = false;
+        } else {
+          qctxNextMatchBtn.hidden = true;
+        }
+      }
+      if (qctxStatusEl) qctxStatusEl.textContent = `Message #${fmtNum(resData.matchIndex + 1)} of ${fmtNum(resData.total)}`;
+      if (qctxJumpMapBtn) qctxJumpMapBtn.hidden = !qctxState.anchorDate;
+      renderQctxLines({ scrollToMatch: true });
+      return;
+    }
+
+    // Fallback for static web demos or Option A: check peakMoments[]
+    const pmHit = findPeakMomentFallback(cleanQ, date);
+    if (pmHit) {
+      qctxState.lines = pmHit.lines;
+      qctxState.total = pmHit.lines.length;
+      qctxState.anchorDate = pmHit.anchorDate;
+      if (qctxTitleEl) qctxTitleEl.textContent = `${CHAT_TITLE}${pmHit.anchorDate ? ` — ${formatQctxDate(pmHit.anchorDate)}` : ''}`;
+      if (qctxMetaEl) qctxMetaEl.textContent = 'From captured AIM highlight burst';
+      if (qctxStatusEl) qctxStatusEl.textContent = `${pmHit.lines.length} lines`;
+      if (qctxJumpMapBtn) qctxJumpMapBtn.hidden = !pmHit.anchorDate;
+      renderQctxLines({ scrollToMatch: true });
+      return;
+    }
+
+    if (qctxMetaEl) qctxMetaEl.textContent = date ? formatQctxDate(date) : 'Quote excerpt';
+    if (qctxStatusEl) qctxStatusEl.textContent = isLocal ? 'Full transcript unavailable for this slot' : 'Full chat log stays local on your Mac';
+    qctxLinesEl.innerHTML = `
+      <div class="qctx-empty">
+        <blockquote>“${colorize(cleanQ)}”</blockquote>
+        <div>${who ? `<strong class="c-${memberCssKey(who)}">${esc(who)}</strong>` : ''}${date ? ` · ${esc(formatQctxDate(date))}` : ''}</div>
+      </div>
+    `;
+  }
+
+  async function loadMoreQctx(direction) {
+    if (qctxState.loading || qctxState.total <= 0) return;
+    const isEarlier = direction === 'earlier';
+    if (isEarlier && !qctxState.hasEarlier) return;
+    if (!isEarlier && !qctxState.hasLater) return;
+
+    const seq = qctxState.reqSeq;
+    qctxState.loading = true;
+    const btn = isEarlier ? qctxEarlierBtn : qctxLaterBtn;
+    const prevLbl = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
+
+    try {
+      const targetIdx = isEarlier
+        ? Math.max(0, qctxState.startIndex - 1)
+        : Math.min(qctxState.total - 1, qctxState.endIndex + 1);
+      const params = new URLSearchParams({
+        index: String(targetIdx),
+        before: isEarlier ? '14' : '0',
+        after: isEarlier ? '0' : '14',
+      });
+      const r = await fetch(`/api/transcript/context?${params.toString()}`, { cache: 'no-store' });
+      if (r.ok && !sig.aborted && qctxState.reqSeq === seq) {
+        const resData = await r.json();
+        if (resData?.ok && Array.isArray(resData.lines)) {
+          const added = resData.lines.map(l => ({ ...l, isMatch: l.index === qctxState.matchIndex }));
+          if (isEarlier) {
+            const existing = new Set(qctxState.lines.map(l => l.index));
+            const fresh = added.filter(l => !existing.has(l.index));
+            qctxState.lines = [...fresh, ...qctxState.lines];
+            qctxState.startIndex = Math.min(qctxState.startIndex, resData.startIndex);
+            qctxState.hasEarlier = qctxState.startIndex > 0;
+            renderQctxLines({ preserveFromBottom: true });
+          } else {
+            const existing = new Set(qctxState.lines.map(l => l.index));
+            const fresh = added.filter(l => !existing.has(l.index));
+            qctxState.lines = [...qctxState.lines, ...fresh];
+            qctxState.endIndex = Math.max(qctxState.endIndex, resData.endIndex);
+            qctxState.hasLater = qctxState.endIndex < qctxState.total - 1;
+            renderQctxLines();
+          }
+        }
+      }
+    } catch {}
+    if (btn) { btn.disabled = false; btn.textContent = prevLbl; }
+    qctxState.loading = false;
+  }
+
+  on(qctxCloseBtn, 'click', closeQuoteContext);
+  on(qctxOkBtn, 'click', closeQuoteContext);
+  on(qctxModal, 'click', (e) => { if (e.target === qctxModal) closeQuoteContext(); });
+  on(qctxEarlierBtn, 'click', () => loadMoreQctx('earlier'));
+  on(qctxLaterBtn, 'click', () => loadMoreQctx('later'));
+  on(qctxNextMatchBtn, 'click', () => {
+    if (!qctxState.lastQuery || qctxState.altMatches.length <= 1) return;
+    openQuoteContext({
+      ...qctxState.lastQuery,
+      matchOffset: qctxState.matchOffset + 1,
+    });
+  });
+  on(qctxJumpMapBtn, 'click', () => {
+    const dt = qctxState.anchorDate;
+    closeQuoteContext();
+    if (dt) jumpToDateOnMap(dt);
+  });
+
+  // Delegated click + keyboard activation for any [data-ctx-quote] or [data-ctx-ref] across Map, Vault & Principles
+  function openFromCtxEl(el) {
+    if (!el) return;
+    if (el.dataset.ctxQuote) {
+      openQuoteContext({
+        quote: el.dataset.ctxQuote || '',
+        date: el.dataset.ctxDate || '',
+        month: el.dataset.ctxMonth || '',
+        who: el.dataset.ctxWho || '',
+        mode: 'quote',
+      });
+    } else if (el.dataset.ctxRef) {
+      openQuoteContext({
+        quote: el.dataset.ctxRef || '',
+        date: el.dataset.ctxDate || '',
+        month: el.dataset.ctxMonth || '',
+        who: el.dataset.ctxWho || '',
+        mode: el.dataset.ctxMode || 'topic',
+      });
+    }
+  }
+  on(document, 'click', (e) => {
+    const qEl = e.target instanceof Element ? e.target.closest('[data-ctx-quote], [data-ctx-ref]') : null;
+    if (!qEl) return;
+    if (e.target.closest('a, button.xp-date-jump')) return;
+    e.stopPropagation();
+    openFromCtxEl(qEl);
+  });
+  on(document, 'keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const qEl = e.target instanceof Element ? e.target.closest('[data-ctx-quote], [data-ctx-ref]') : null;
+    if (!qEl) return;
+    e.preventDefault();
+    openFromCtxEl(qEl);
+  });
+
   // Global keyboard shortcuts (1-6 views, / search, ←/→ for viewer / vault modal / map slideshow / principles!)
   on(window, 'keydown', e => {
     if (addrSearchOpen) {
       if (e.key === 'Escape') closeAddressSearch();
+      return;
+    }
+    if (qctxModal && !qctxModal.hidden) {
+      if (e.key === 'Escape') closeQuoteContext();
       return;
     }
     if (vaultAutoScrolling && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Escape', ' '].includes(e.key)) {

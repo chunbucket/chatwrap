@@ -2292,12 +2292,237 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
   shareController = mountShareStudio({ rootEl, data, landGeo, members, colors, chatTitle, year, openViewer });
 }
 
+function escapeShareRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function toMemberInitial(label, usedSet) {
+  const clean = String(label || '').trim();
+  if (!clean || clean.toLowerCase() === 'you' || clean.length <= 2) return clean || 'A';
+  const letters = clean.replace(/[^A-Za-z]/g, '');
+  const base = (letters[0] || clean[0] || 'A').toUpperCase();
+  if (!usedSet.has(base)) {
+    usedSet.add(base);
+    return base;
+  }
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    const two = (parts[0][0] + parts[1][0]).toUpperCase();
+    if (!usedSet.has(two)) {
+      usedSet.add(two);
+      return two;
+    }
+  }
+  let n = 2;
+  while (usedSet.has(`${base}${n}`)) n++;
+  const out = `${base}${n}`;
+  usedSet.add(out);
+  return out;
+}
+
+function buildRedactedShareBundle({ data, members, colors, chatTitle, anonymizeInitials, customTerms }) {
+  const terms = String(customTerms || '')
+    .split(',')
+    .map(t => t.trim())
+    .filter(t => t.length >= 2);
+  if (!anonymizeInitials && !terms.length) {
+    return { data, members, colors, chatTitle };
+  }
+
+  const used = new Set();
+  const idToNew = new Map();
+  const nameReplacements = [];
+  const nextMembers = (members || []).map((m) => {
+    if (!anonymizeInitials) return { ...m };
+    const origId = String(m.id || '');
+    const origLabel = String(m.label || origId);
+    const nextLabel = toMemberInitial(origLabel, used);
+    idToNew.set(origId, nextLabel);
+    if (origLabel && origLabel !== nextLabel && origLabel.length > 1) {
+      nameReplacements.push([origLabel, nextLabel]);
+      const firstWord = origLabel.split(/\s+/)[0];
+      if (firstWord && firstWord.length >= 3 && firstWord !== origLabel && firstWord.toLowerCase() !== 'you') {
+        nameReplacements.push([firstWord, nextLabel]);
+      }
+    }
+    return { ...m, id: nextLabel, label: nextLabel };
+  });
+
+  const nextColors = {};
+  for (const m of (members || [])) {
+    const origId = String(m.id || '');
+    const mapped = idToNew.get(origId) || origId;
+    if (colors && colors[origId]) nextColors[mapped] = colors[origId];
+  }
+  if (colors) {
+    for (const [k, v] of Object.entries(colors)) {
+      const mapped = idToNew.get(k) || k;
+      if (!nextColors[mapped]) nextColors[mapped] = v;
+    }
+  }
+
+  nameReplacements.sort((a, b) => b[0].length - a[0].length);
+  const nameRegexes = nameReplacements.map(([from, to]) => [
+    new RegExp(`\\b${escapeShareRegExp(from)}\\b`, 'gi'),
+    to,
+  ]);
+  const termRegexes = [...terms]
+    .sort((a, b) => b.length - a.length)
+    .map(t => new RegExp(`\\b${escapeShareRegExp(t)}\\b`, 'gi'));
+
+  const scrubText = (val) => {
+    if (typeof val !== 'string' || !val) return val;
+    let out = val;
+    for (const [re, to] of nameRegexes) out = out.replace(re, to);
+    for (const re of termRegexes) out = out.replace(re, '████');
+    return out;
+  };
+  const mapWho = (w) => {
+    const s = String(w || '');
+    return idToNew.get(s) || scrubText(s);
+  };
+
+  const nextDaily = (data.daily || []).map((row) => {
+    if (!anonymizeInitials) return row;
+    const out = { ...row };
+    for (const [origId, nextId] of idToNew.entries()) {
+      if (origId !== nextId && Object.prototype.hasOwnProperty.call(row, origId)) {
+        out[nextId] = row[origId];
+        delete out[origId];
+      }
+    }
+    return out;
+  });
+
+  const nextPhotos = (data.photos || []).map(p => ({
+    ...p,
+    who: mapWho(p.who),
+    caption: scrubText(p.caption),
+    context: scrubText(p.context),
+  }));
+
+  const nextLandmarks = (data.landmarks || []).map(l => ({
+    ...l,
+    title: scrubText(l.title),
+    subtitle: scrubText(l.subtitle),
+    quote: scrubText(l.quote),
+    quoteWho: mapWho(l.quoteWho),
+    photoWho: mapWho(l.photoWho),
+    photoCaption: scrubText(l.photoCaption),
+  }));
+
+  const nextMoments = (data.peakMoments || []).map(pm => ({
+    ...pm,
+    tab: scrubText(pm.tab),
+    title: scrubText(pm.title),
+    photoLabel: scrubText(pm.photoLabel),
+    lines: (pm.lines || []).map(ln => ({
+      ...ln,
+      who: mapWho(ln.who),
+      text: scrubText(ln.text),
+    })),
+  }));
+
+  const nextPrinciples = (data.principles || []).map(pr => ({
+    ...pr,
+    rule: scrubText(pr.rule),
+    detail: scrubText(pr.detail),
+    citations: (pr.citations || []).map(c => ({
+      ...c,
+      who: mapWho(c.who),
+      quote: scrubText(c.quote),
+    })),
+  }));
+
+  const nextMeta = {
+    ...(data.meta || {}),
+    title: scrubText(data.meta?.title || chatTitle),
+    closingQuote: scrubText(data.meta?.closingQuote || ''),
+    closingAttr: scrubText(data.meta?.closingAttr || ''),
+    members: nextMembers,
+  };
+
+  return {
+    data: {
+      ...data,
+      meta: nextMeta,
+      daily: nextDaily,
+      photos: nextPhotos,
+      landmarks: nextLandmarks,
+      peakMoments: nextMoments,
+      principles: nextPrinciples,
+    },
+    members: nextMembers,
+    colors: nextColors,
+    chatTitle: scrubText(chatTitle),
+  };
+}
+
 export function mountShareStudio({ rootEl, data, landGeo, members, colors, chatTitle, year, openViewer }) {
   if (!rootEl) return;
   let destroyed = false;
+  const ac = new AbortController();
+  const on = (el, ev, fn, opts) => {
+    if (el) el.addEventListener(ev, fn, { ...(opts || {}), signal: ac.signal });
+  };
 
-  const state = buildShareState({ data, landGeo, members, colors, chatTitle, year });
+  let state = buildShareState({ data, landGeo, members, colors, chatTitle, year });
   const slug = slugify(`${chatTitle}-${year}`);
+
+  const redactInitialsChk = document.getElementById('share-redact-initials');
+  const redactWordsInput = document.getElementById('share-redact-words');
+  if (redactInitialsChk) redactInitialsChk.checked = false;
+  if (redactWordsInput) redactWordsInput.value = '';
+
+  function rebuildShareWithRedaction() {
+    if (destroyed) return;
+    const prevBliss = state.blissImg;
+    const prevMin = state.xpMinImg;
+    const prevMax = state.xpMaxImg;
+    const prevCls = state.xpClsImg;
+    const prevAim = state.aimRunImg;
+    const prevChatIcon = state.chatIconImg;
+    const prevFlag = state.xpFlagImg;
+    const prevImgCache = state.imgCache;
+
+    const bundle = buildRedactedShareBundle({
+      data,
+      members,
+      colors,
+      chatTitle,
+      anonymizeInitials: Boolean(redactInitialsChk?.checked),
+      customTerms: redactWordsInput?.value || '',
+    });
+    state = buildShareState({
+      data: bundle.data,
+      landGeo,
+      members: bundle.members,
+      colors: bundle.colors,
+      chatTitle: bundle.chatTitle,
+      year,
+    });
+    state.blissImg = prevBliss;
+    state.xpMinImg = prevMin;
+    state.xpMaxImg = prevMax;
+    state.xpClsImg = prevCls;
+    state.aimRunImg = prevAim;
+    state.chatIconImg = prevChatIcon;
+    state.xpFlagImg = prevFlag;
+    state.imgCache = prevImgCache;
+    state.desktopCache = buildDesktopBackdropCache(prevBliss, bundle.chatTitle, year, prevChatIcon || prevAim, prevFlag);
+    if (useLocalMp4 && (redactInitialsChk?.checked || (redactWordsInput?.value || '').trim())) {
+      applyFilmMode(false);
+    }
+    renderAllCards();
+    renderCurrentMovieFrame(1 / 30, true);
+  }
+
+  on(redactInitialsChk, 'change', rebuildShareWithRedaction);
+  let redactTimer = 0;
+  on(redactWordsInput, 'input', () => {
+    clearTimeout(redactTimer);
+    redactTimer = setTimeout(rebuildShareWithRedaction, 160);
+  });
 
   const filmCanvas = document.getElementById('share-film-canvas');
   const filmVideo = document.getElementById('share-film-video');
@@ -2615,7 +2840,7 @@ export function mountShareStudio({ rootEl, data, landGeo, members, colors, chatT
     loadImage('assets/xp-close.svg'),
     loadImage('assets/aim-runner.svg'),
     loadImage('assets/chatwrap-icon.svg'),
-    loadImage('assets/xp-flag.svg'),
+    loadImage('assets/start-logo.svg'),
     ...state.preloadSrcs.map((src) => loadImage(src).then((img) => [src, img])),
   ]).then(([bliss, xpMin, xpMax, xpCls, aimRun, chatIcon, xpFlag, ...photoPairs]) => {
     if (destroyed) return;
@@ -2660,6 +2885,8 @@ export function mountShareStudio({ rootEl, data, landGeo, members, colors, chatT
     },
     destroy() {
       destroyed = true;
+      clearTimeout(redactTimer);
+      try { ac.abort(); } catch {}
       try { pauseMovie(); } catch {}
       try { filmVideo?.pause?.(); } catch {}
       try { obs.disconnect(); } catch {}

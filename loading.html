@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="styles/crt.css">
   <link rel="preload" as="image" href="assets/cursors/progress.png">
   <link rel="preload" as="image" href="assets/cursors/hand.png">
-  <link rel="stylesheet" href="styles/xp-cursors.css?v=4">
+  <link rel="stylesheet" href="styles/xp-cursors.css?v=5">
   <style>
     * { box-sizing: border-box; }
     body {
@@ -663,7 +663,6 @@
       </button>
     </div>
     <div class="xp-tray">
-      <span class="tray-dot" aria-hidden="true"></span>
       <span id="xp-clock" class="xp-clock"></span>
     </div>
   </footer>
@@ -1340,18 +1339,20 @@
         return;
       }
 
-      if (st.phase === 'writing_narrative') {
-        footEl.textContent = 'Stats, map & photos extracted. Waiting on agent for stories, or open now.';
+      if (st.phase === 'awaiting_agent') {
+        footEl.textContent = st.label || 'Offline or agent unavailable — you can still explore extracted stats, map & photos.';
         footWrapEl.hidden = false;
         if (pickAgainBtn) {
           pickAgainBtn.textContent = '← Pick Chat';
           pickAgainBtn.hidden = false;
         }
-        openBtn.textContent = 'Open Now →';
+        openBtn.textContent = 'Open Chatwrap →';
         openBtn.classList.add('primary');
         openBtn.hidden = false;
       } else {
-        footEl.textContent = 'Local build running on 127.0.0.1.';
+        footEl.textContent = st.phase === 'writing_narrative'
+          ? 'Writing monthly stories, highlights & core principles...'
+          : 'Local build running on 127.0.0.1.';
         footWrapEl.hidden = false;
         if (pickAgainBtn) {
           pickAgainBtn.textContent = '← Pick Chat';
@@ -1492,6 +1493,28 @@
       if (e.persisted) window.location.reload();
     });
 
+    (function initLocalTabLifecycle() {
+      if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') return;
+      const tabId = `ld-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const ping = () => {
+        fetch('/api/lifecycle/ping', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tabId }),
+          keepalive: true,
+        }).catch(() => {});
+      };
+      const bye = () => {
+        const payload = JSON.stringify({ tabId });
+        if (navigator.sendBeacon) {
+          navigator.sendBeacon('/api/lifecycle/bye', new Blob([payload], { type: 'application/json' }));
+        }
+      };
+      ping();
+      const iv = setInterval(ping, 5000);
+      window.addEventListener('pagehide', () => { clearInterval(iv); bye(); });
+    })();
+
     let pollTimer = null;
     const quipTimer = setInterval(rotateQuip, 3100);
     function stopTimers() {
@@ -1526,5 +1549,6 @@
       pollTimer = setInterval(poll, 450);
     }
   </script>
+  <script type="module" src="js/xp-cursor.js?v=1"></script>
 </body>
 </html>

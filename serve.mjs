@@ -13,31 +13,277 @@ import {
   applyAtomicArchiveAction,
   detectAgentEngines,
   handleAgentChatSSE,
+  isAgentJobRunning,
+  isSynthesisRunning,
   isTrustedLocalRequest,
+  runAutoOptionBSynthesis,
   stopActiveAgentJob,
+  stopActiveSynthesisJob,
   undoAgentEdit,
 } from './scripts/agent-bridge.mjs';
+import {
+  ensureMerlinHome,
+  getPublicOsStatus,
+  isValidAppId,
+  merlinHomeExists,
+  registerApp,
+  resolveAppAsset,
+  scaffoldApp,
+  updateMerlinOs,
+} from './scripts/merlin-os.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const CLI_ARGS = new Set(process.argv.slice(2));
 const PORT = Number(process.env.PORT ?? 4740);
 const HOST = '127.0.0.1';
 const SCRATCH_DIR = path.join(ROOT, 'scratch');
+const PID_FILE = path.join(SCRATCH_DIR, 'serve.pid');
 const CHATS_DIR = path.join(SCRATCH_DIR, 'chats');
 const ACTIVE_CHAT_FILE = path.join(CHATS_DIR, 'active.json');
 const POSTER_CACHE_DIR = path.join(SCRATCH_DIR, 'video-posters');
-const ACTIVE_BUILD_PHASES = new Set(['starting', 'reading_db', 'extracting_media', 'redacting', 'validating', 'error']);
+const IS_DAEMON_CHILD = CLI_ARGS.has('--daemon-child') || process.env.CHATWRAP_DAEMON === '1';
+const AUTO_EXIT_ON_CLOSE = !CLI_ARGS.has('--no-auto-exit') && (
+  CLI_ARGS.has('--auto-exit') ||
+  IS_DAEMON_CHILD ||
+  process.env.CHATWRAP_AUTO_EXIT === '1'
+);
+const AUTO_EXIT_GRACE_MS = Math.max(250, Number(process.env.CHATWRAP_IDLE_GRACE_MS ?? 12_000));
+const TAB_STALE_MS = Math.max(AUTO_EXIT_GRACE_MS + 3000, 18_000);
+
+function probeLocalServer(port, timeoutMs = 450) {
+  return new Promise((resolve) => {
+    const req = http.get(
+      { hostname: HOST, port, path: '/api/lifecycle/status', timeout: timeoutMs },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode === 200);
+      }
+    );
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+  });
+}
+
+function stopRunningDaemon() {
+  let pid = 0;
+  try {
+    pid = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
+  } catch {}
+  if (pid > 1) {
+    try {
+      process.kill(pid, 'SIGTERM');
+      try { fs.unlinkSync(PID_FILE); } catch {}
+      console.log(`chatwrap daemon (pid ${pid}) stopped.`);
+      return true;
+    } catch {}
+  }
+  try { if (fs.existsSync(PID_FILE)) fs.unlinkSync(PID_FILE); } catch {}
+  console.log('chatwrap daemon is not running.');
+  return false;
+}
+
+async function launchDetachedDaemon() {
+  if (await probeLocalServer(PORT, 400)) {
+    console.log(`chatwrap preview already running at http://${HOST}:${PORT}/`);
+    process.exit(0);
+  }
+  const childArgs = [fileURLToPath(import.meta.url), '--daemon-child'];
+  if (CLI_ARGS.has('--no-auto-exit')) childArgs.push('--no-auto-exit');
+  const childEnv = {
+    ...process.env,
+    CHATWRAP_DAEMON: '1',
+    CHATWRAP_AUTO_EXIT: CLI_ARGS.has('--no-auto-exit') ? '0' : '1',
+  };
+  const child = spawn(process.execPath, childArgs, {
+    cwd: ROOT,
+    env: childEnv,
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+  const deadline = Date.now() + 6000;
+  while (Date.now() < deadline) {
+    if (await probeLocalServer(PORT, 300)) {
+      const modeNote = childEnv.CHATWRAP_AUTO_EXIT === '1'
+        ? ' (survives closing terminal; auto-exits when all browser tabs close)'
+        : ' (background daemon)';
+      console.log(`chatwrap preview running at http://${HOST}:${PORT}/${modeNote}`);
+      process.exit(0);
+    }
+    await new Promise(r => setTimeout(r, 120));
+  }
+  console.error(`chatwrap daemon did not respond on http://${HOST}:${PORT}/ within 6s.`);
+  process.exit(1);
+}
+
+if (CLI_ARGS.has('--stop')) {
+  stopRunningDaemon();
+  process.exit(0);
+}
+
+if (CLI_ARGS.has('--daemon') && !CLI_ARGS.has('--daemon-child')) {
+  await launchDetachedDaemon();
+}
+
+if (IS_DAEMON_CHILD) {
+  // Closing the launching terminal sends SIGHUP; ignore it so the server stays up until browser tabs close.
+  process.on('SIGHUP', () => {});
+}
+
+const ACTIVE_BUILD_PHASES = new Set(['starting', 'reading_db', 'extracting_media', 'redacting', 'writing_narrative', 'validating', 'error']);
 const posterInFlight = new Map();
 const MAX_POSTER_JOBS = 3;
 let activePosterJobs = 0;
 const posterQueue = [];
 let mediaMapCache = { key: '', data: null };
+let excerptsCache = { key: '', items: null, norm: null };
 let activeChatId = null;
+let closedChatIds = new Set();
 let lastRootFingerprint = '';
 let lastSnapshotCheckMs = 0;
 let pickerSession = null;
 let activeExtractProc = null;
 let extractRunSeq = 0;
 let boundPort = PORT;
+const osEventClients = new Set();
+const osWatchers = [];
+let osWatchTimer = null;
+const activeClientTabs = new Map();
+let everSawBrowserClient = false;
+let autoExitTimer = null;
+let shuttingDown = false;
+
+function isServerBusy() {
+  return Boolean(
+    (activeExtractProc && activeExtractProc.exitCode === null) ||
+    isSynthesisRunning() ||
+    isAgentJobRunning() ||
+    activePosterJobs > 0
+  );
+}
+
+function removeOwnPidFile() {
+  try {
+    if (!fs.existsSync(PID_FILE)) return;
+    const raw = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
+    if (raw === process.pid) fs.unlinkSync(PID_FILE);
+  } catch {}
+}
+
+function shutdownServerCleanly() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (autoExitTimer) { clearTimeout(autoExitTimer); autoExitTimer = null; }
+  stopActiveAgentJob();
+  stopActiveSynthesisJob();
+  if (activeExtractProc && activeExtractProc.exitCode === null) {
+    try { activeExtractProc.kill('SIGTERM'); } catch {}
+  }
+  if (pickerSession?.proc && pickerSession.proc.exitCode === null) {
+    try { pickerSession.proc.kill('SIGTERM'); } catch {}
+  }
+  for (const w of osWatchers) {
+    try { w.close(); } catch {}
+  }
+  for (const client of osEventClients) {
+    try { client.end(); } catch {}
+  }
+  osEventClients.clear();
+  removeOwnPidFile();
+  try {
+    server.close(() => process.exit(0));
+  } catch {
+    process.exit(0);
+  }
+  const forceExit = setTimeout(() => process.exit(0), 1500);
+  forceExit.unref?.();
+}
+
+function touchBrowserClient(tabId = '') {
+  everSawBrowserClient = true;
+  if (tabId) {
+    activeClientTabs.set(String(tabId).slice(0, 64), Date.now());
+  }
+  if (autoExitTimer) {
+    clearTimeout(autoExitTimer);
+    autoExitTimer = null;
+  }
+}
+
+function pruneStaleTabs() {
+  const now = Date.now();
+  for (const [id, ts] of activeClientTabs) {
+    if (now - ts > TAB_STALE_MS) activeClientTabs.delete(id);
+  }
+}
+
+function maybeScheduleAutoExit() {
+  if (!AUTO_EXIT_ON_CLOSE || !everSawBrowserClient || shuttingDown) return;
+  pruneStaleTabs();
+  if (activeClientTabs.size > 0 || osEventClients.size > 0 || isServerBusy()) {
+    if (autoExitTimer) {
+      clearTimeout(autoExitTimer);
+      autoExitTimer = null;
+    }
+    return;
+  }
+  if (autoExitTimer) return;
+  autoExitTimer = setTimeout(() => {
+    autoExitTimer = null;
+    pruneStaleTabs();
+    if (activeClientTabs.size === 0 && osEventClients.size === 0 && !isServerBusy()) {
+      shutdownServerCleanly();
+    }
+  }, AUTO_EXIT_GRACE_MS);
+  autoExitTimer.unref?.();
+}
+
+if (AUTO_EXIT_ON_CLOSE) {
+  const sweepMs = Math.min(5000, Math.max(200, Math.floor(AUTO_EXIT_GRACE_MS / 2)));
+  const sweep = setInterval(() => maybeScheduleAutoExit(), sweepMs);
+  sweep.unref?.();
+}
+
+function broadcastOsEvent(eventName, payload) {
+  if (osEventClients.size === 0) return;
+  const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const client of osEventClients) {
+    try {
+      client.write(frame);
+    } catch {
+      osEventClients.delete(client);
+    }
+  }
+}
+
+function initMerlinOsRuntime(port) {
+  if (process.env.MERLIN_DISABLE_OS === '1') return;
+  // Never let ephemeral /tmp test servers pollute the user's real ~/Merlin/os.json
+  const realRoot = (() => { try { return fs.realpathSync(ROOT); } catch { return ROOT; } })();
+  if (!process.env.MERLIN_HOME && (realRoot.startsWith('/tmp/') || realRoot.startsWith('/private/tmp/'))) return;
+  // Do not silently create ~/Merlin on a casual demo preview unless already initialized (or explicitly set via MERLIN_HOME)
+  if (!process.env.MERLIN_HOME && !merlinHomeExists()) return;
+  try {
+    const env = ensureMerlinHome();
+    registerApp(ROOT, { merlinHome: env.home, port, isHost: true });
+    const triggerRefresh = () => {
+      if (osWatchTimer) clearTimeout(osWatchTimer);
+      osWatchTimer = setTimeout(() => {
+        osWatchTimer = null;
+        broadcastOsEvent('apps-changed', getPublicOsStatus({ hostAppDir: ROOT }));
+      }, 180);
+    };
+    for (const watchPath of [env.appsDir, env.home]) {
+      try {
+        const w = fs.watch(watchPath, { persistent: false }, (ev, fname) => {
+          if (watchPath === env.home && fname && fname !== 'os.json' && fname !== 'apps') return;
+          triggerRefresh();
+        });
+        osWatchers.push(w);
+      } catch {}
+    }
+  } catch {}
+}
 
 function slugifyId(raw) {
   return String(raw || '')
@@ -154,20 +400,34 @@ function getSlotDir(slotId) {
 
 function loadActiveChatId() {
   const saved = readJsonSafe(ACTIVE_CHAT_FILE);
-  if (saved && isValidSlotId(saved.activeId) && getSlotDir(saved.activeId)) {
+  closedChatIds = new Set(
+    Array.isArray(saved?.closedIds)
+      ? saved.closedIds.filter(id => isValidSlotId(id) && getSlotDir(id))
+      : []
+  );
+  if (saved && isValidSlotId(saved.activeId) && getSlotDir(saved.activeId) && !closedChatIds.has(saved.activeId)) {
     activeChatId = saved.activeId;
   } else {
     activeChatId = null;
   }
 }
 
-function persistActiveChatId(id) {
-  activeChatId = id;
-  mediaMapCache = { key: '', data: null };
+function persistChatTabState() {
   try {
     fs.mkdirSync(CHATS_DIR, { recursive: true });
-    fs.writeFileSync(ACTIVE_CHAT_FILE, JSON.stringify({ activeId: id || null }, null, 2) + '\n', { mode: 0o600 });
+    fs.writeFileSync(ACTIVE_CHAT_FILE, JSON.stringify({
+      activeId: activeChatId || null,
+      closedIds: [...closedChatIds],
+    }, null, 2) + '\n', { mode: 0o600 });
   } catch {}
+}
+
+function persistActiveChatId(id) {
+  activeChatId = id;
+  if (id) closedChatIds.delete(id);
+  mediaMapCache = { key: '', data: null };
+  excerptsCache = { key: '', items: null, norm: null };
+  persistChatTabState();
 }
 
 function rootDataFingerprint() {
@@ -193,6 +453,10 @@ function snapshotRootChat(forceActivate = false) {
   const sel = readJsonSafe(path.join(SCRATCH_DIR, 'chat-selection.json'));
   const title = String(wd.meta.title || 'Chat').trim() || 'Chat';
   const year = Number(wd.meta.year || 2026);
+  const yearLabel = wd.meta.scope === 'all_time'
+    ? String(wd.meta.yearLabel || 'All Time')
+    : String(year);
+  const slotSuffix = wd.meta.scope === 'all_time' ? 'all' : String(year);
   // Avoid creating a synthetic placeholder slot once real local chats exist
   const existingSlots = fs.existsSync(CHATS_DIR)
     ? fs.readdirSync(CHATS_DIR).filter(name => isValidSlotId(name) && fs.existsSync(path.join(CHATS_DIR, name, 'wrapped-data.json')))
@@ -203,8 +467,8 @@ function snapshotRootChat(forceActivate = false) {
   }
 
   const slotId = sel && Number.isFinite(Number(sel.chat_id))
-    ? `chat-${Math.trunc(Number(sel.chat_id))}-${year}`
-    : `${slugifyId(title)}-${year}`;
+    ? `chat-${Math.trunc(Number(sel.chat_id))}-${slotSuffix}`
+    : `${slugifyId(title)}-${slotSuffix}`;
   if (!isValidSlotId(slotId)) return null;
 
   const slotDir = path.join(CHATS_DIR, slotId);
@@ -236,13 +500,22 @@ function snapshotRootChat(forceActivate = false) {
     }
   }
 
+  let synthesized = false;
+  try {
+    const rawWd = fs.readFileSync(wdFile, 'utf8');
+    synthesized = !rawWd.includes('Local placeholder') && Array.isArray(wd.principles) && wd.principles.length > 0;
+  } catch {}
   const metaSummary = {
     id: slotId,
+    chatId: sel && Number.isFinite(Number(sel.chat_id)) ? Math.trunc(Number(sel.chat_id)) : null,
     title,
-    year,
+    year: yearLabel,
+    yearKey: slotSuffix,
     members: Array.isArray(wd.meta.members) ? wd.meta.members.map(m => String(m.label || m.id || '')).filter(Boolean) : [],
     messages: Number(wd.totals?.messages || 0),
+    totalDbRows: Number(wd.totals?.messages || 0) + Number(wd.totals?.tapbacks || 0),
     photos: Array.isArray(wd.photos) ? wd.photos.length : Number(wd.totals?.photos || 0),
+    synthesized,
     updatedAt: new Date().toISOString(),
   };
   fs.writeFileSync(path.join(slotDir, 'slot-meta.json'), JSON.stringify(metaSummary, null, 2) + '\n', { mode: 0o600 });
@@ -268,6 +541,271 @@ function syncRootSnapshotIfChanged(force = false) {
   snapshotRootChat(newlyFinished);
 }
 
+function normalizeTranscriptText(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u201c\u201d'"`]/g, '')
+    .replace(/\u2588+/g, ' ')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function loadActiveExcerpts() {
+  const slotDir = activeChatId ? getSlotDir(activeChatId) : null;
+  const candidates = [
+    slotDir ? path.join(slotDir, 'redacted-excerpts.json') : null,
+    path.join(SCRATCH_DIR, 'redacted-excerpts.json'),
+  ].filter(Boolean);
+  const filePath = candidates.find(p => fs.existsSync(p));
+  if (!filePath) return null;
+  let st;
+  try { st = fs.statSync(filePath); } catch { return null; }
+  const cacheKey = `${filePath}:${Math.trunc(st.mtimeMs)}:${st.size}`;
+  if (excerptsCache.key === cacheKey && Array.isArray(excerptsCache.items)) {
+    return excerptsCache;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const items = Array.isArray(parsed?.excerpts) ? parsed.excerpts : [];
+    const norm = items.map(it => normalizeTranscriptText(it?.text));
+    excerptsCache = { key: cacheKey, items, norm };
+    return excerptsCache;
+  } catch {
+    return null;
+  }
+}
+
+const TRANSCRIPT_STOPWORDS = new Set([
+  'the', 'and', 'for', 'that', 'with', 'this', 'from', 'into', 'over', 'after', 'before',
+  'while', 'when', 'where', 'what', 'which', 'their', 'there', 'they', 'them', 'then',
+  'than', 'just', 'like', 'about', 'around', 'through', 'between', 'across', 'during',
+  'month', 'year', 'week', 'days', 'text', 'texts', 'chat', 'group', 'messages', 'message',
+  'opened', 'closed', 'started', 'ended', 'kicked', 'spilled', 'turned', 'stayed', 'kept',
+  'still', 'more', 'most', 'some', 'very', 'much', 'even', 'back', 'down', 'also', 'both',
+  'each', 'every', 'first', 'last', 'next', 'other', 'only', 'same', 'such', 'your', 'were',
+  'been', 'being', 'have', 'has', 'had', 'does', 'did', 'will', 'would', 'could', 'should',
+  'you', 'are', 'was', 'not', 'but', 'all', 'out', 'off', 'one', 'two', 'three', 'four',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september',
+  'october', 'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug',
+  'sep', 'sept', 'oct', 'nov', 'dec',
+]);
+
+const MONTH_NAME_TO_NUM = {
+  jan: '01', january: '01', feb: '02', february: '02', mar: '03', march: '03',
+  apr: '04', april: '04', may: '05', jun: '06', june: '06', jul: '07', july: '07',
+  aug: '08', august: '08', sep: '09', sept: '09', september: '09',
+  oct: '10', october: '10', nov: '11', november: '11', dec: '12', december: '12',
+};
+
+function extractMentionedDate(text, fallbackMonth = '') {
+  const m = String(text || '').match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})\b/i);
+  if (!m) return '';
+  const mo = MONTH_NAME_TO_NUM[m[1].toLowerCase()];
+  const day = Number(m[2]);
+  if (!mo || day < 1 || day > 31) return '';
+  const yr = (fallbackMonth && /^\d{4}/.test(fallbackMonth)) ? fallbackMonth.slice(0, 4) : '2026';
+  return `${yr}-${mo}-${String(day).padStart(2, '0')}`;
+}
+
+function findTranscriptContext({ q = '', date = '', month = '', who = '', mode = 'quote', matchOffset = 0, index = null, before = 12, after = 16 }) {
+  const loaded = loadActiveExcerpts();
+  if (!loaded || !loaded.items.length) {
+    return { ok: false, reason: 'no_transcript' };
+  }
+  const { items, norm } = loaded;
+  const total = items.length;
+  const bWin = Math.max(0, Math.min(60, Number.isFinite(before) ? Math.trunc(before) : 12));
+  const aWin = Math.max(0, Math.min(60, Number.isFinite(after) ? Math.trunc(after) : 16));
+
+  let matchIndex = -1;
+  let altMatches = [];
+  if (index !== null && Number.isInteger(index) && index >= 0 && index < total) {
+    matchIndex = index;
+  } else {
+    const qNorm = normalizeTranscriptText(q);
+    const qTokens = qNorm.split(' ').filter(t => t.length >= 2);
+    const inferredDate = (!date && mode === 'topic') ? extractMentionedDate(q, month) : '';
+    const qDate = String(date || inferredDate || '').slice(0, 10);
+    const qMonth = String(month || qDate.slice(0, 7) || '').slice(0, 7);
+    const qWho = String(who || '').trim().toLowerCase();
+    const targetDayMs = qDate && /^\d{4}-\d{2}-\d{2}$/.test(qDate) ? Date.parse(`${qDate}T12:00:00Z`) : NaN;
+
+    let bestScore = -1;
+    let bestIdx = -1;
+
+    if (qNorm && mode !== 'topic') {
+      for (let i = 0; i < total; i++) {
+        const nt = norm[i];
+        if (!nt) continue;
+        const it = items[i];
+        let textScore = 0;
+        if (nt === qNorm) {
+          textScore = 100;
+        } else if (qNorm.length >= 6 && nt.includes(qNorm)) {
+          textScore = 82;
+        } else if (nt.length >= 8 && qNorm.includes(nt)) {
+          textScore = 68;
+        } else if (qTokens.length >= 3 && (!qMonth || String(it.date || '').startsWith(qMonth))) {
+          let hits = 0;
+          for (const tk of qTokens) {
+            if (nt.includes(tk)) hits++;
+          }
+          const ratio = hits / qTokens.length;
+          if (ratio >= 0.65) textScore = Math.round(30 + ratio * 35);
+        }
+        if (textScore <= 0) continue;
+
+        let score = textScore;
+        if (qDate && it.date === qDate) {
+          score += 45;
+        } else if (!Number.isNaN(targetDayMs) && it.date) {
+          const diffDays = Math.abs(Date.parse(`${it.date}T12:00:00Z`) - targetDayMs) / 86_400_000;
+          if (diffDays <= 2) score += 28;
+          else if (diffDays <= 7) score += 14;
+          else if (qMonth && it.date.startsWith(qMonth)) score += 8;
+        }
+        if (qWho && String(it.who || '').trim().toLowerCase() === qWho) {
+          score += 12;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+          if (score >= 157) break;
+        }
+      }
+    }
+
+    // Topic / narrative reference matching (for Key Takeaways & Landmark summaries)
+    if (bestIdx === -1 && qNorm) {
+      const keywords = [...new Set(
+        qNorm.split(' ').filter(t => t.length >= 3 && !TRANSCRIPT_STOPWORDS.has(t) && !/^\d+$/.test(t))
+      )];
+      if (keywords.length) {
+        // Scope to target month if available, else full transcript
+        const scopeIndices = [];
+        for (let i = 0; i < total; i++) {
+          if (!qMonth || String(items[i]?.date || '').startsWith(qMonth)) {
+            scopeIndices.push(i);
+          }
+        }
+        const indices = scopeIndices.length ? scopeIndices : Array.from({ length: total }, (_, i) => i);
+
+        // Compute inverse document frequency inside scope so rare nouns ("telegram", "citibike", "usm") dominate
+        const df = new Map(keywords.map(k => [k, 0]));
+        const lineHits = new Map(); // idx -> matched keywords[]
+        for (const i of indices) {
+          const nt = norm[i];
+          if (!nt) continue;
+          let matched = null;
+          for (const kw of keywords) {
+            if (nt.includes(kw)) {
+              df.set(kw, (df.get(kw) || 0) + 1);
+              if (!matched) matched = [];
+              matched.push(kw);
+            }
+          }
+          if (matched) lineHits.set(i, matched);
+        }
+
+        const kwWeight = new Map();
+        for (const kw of keywords) {
+          const freq = df.get(kw) || 0;
+          if (freq > 0) kwWeight.set(kw, 12 / Math.log2(2 + freq));
+        }
+
+        // Score every hit message using its own keywords + a ±4 message neighborhood cluster
+        const scored = [];
+        for (const [i, ownMatched] of lineHits.entries()) {
+          const seen = new Set(ownMatched);
+          let score = 0;
+          for (const kw of ownMatched) score += (kwWeight.get(kw) || 0) * 1.4;
+          for (let j = Math.max(0, i - 4); j <= Math.min(total - 1, i + 4); j++) {
+            if (j === i) continue;
+            const nh = lineHits.get(j);
+            if (!nh) continue;
+            for (const kw of nh) {
+              if (!seen.has(kw)) {
+                seen.add(kw);
+                score += (kwWeight.get(kw) || 0) * 0.9;
+              }
+            }
+          }
+          const it = items[i] || {};
+          if (qDate && it.date === qDate) score += 18;
+          else if (!Number.isNaN(targetDayMs) && it.date) {
+            const diffDays = Math.abs(Date.parse(`${it.date}T12:00:00Z`) - targetDayMs) / 86_400_000;
+            if (diffDays <= 2) score += 9;
+          }
+          if (qWho && String(it.who || '').trim().toLowerCase() === qWho) score += 3;
+          score += Math.min(6, Number(it.reacts || 0) * 1.5 + Number(it.replies || 0) * 0.3);
+          scored.push({ idx: i, score });
+        }
+
+        scored.sort((a, b) => b.score - a.score);
+        // Deduplicate into distinct conversation moments (at least 35 messages apart)
+        for (const cand of scored) {
+          if (altMatches.every(prev => Math.abs(prev - cand.idx) >= 35)) {
+            altMatches.push(cand.idx);
+            if (altMatches.length >= 5) break;
+          }
+        }
+        if (altMatches.length) {
+          const pickSlot = ((Number(matchOffset) || 0) % altMatches.length + altMatches.length) % altMatches.length;
+          bestIdx = altMatches[pickSlot];
+        }
+      }
+    }
+
+    if (bestIdx === -1 && qDate) {
+      const sameDay = [];
+      for (let i = 0; i < total; i++) {
+        if (items[i]?.date === qDate) sameDay.push(i);
+      }
+      if (sameDay.length) {
+        bestIdx = sameDay[Math.floor(sameDay.length / 2)];
+      }
+    }
+    matchIndex = bestIdx;
+  }
+
+  if (matchIndex < 0) {
+    return { ok: false, reason: 'not_found' };
+  }
+
+  const startIndex = Math.max(0, matchIndex - bWin);
+  const endIndex = Math.min(total - 1, matchIndex + aWin);
+  const lines = [];
+  for (let i = startIndex; i <= endIndex; i++) {
+    const it = items[i] || {};
+    lines.push({
+      index: i,
+      date: String(it.date || ''),
+      time: String(it.time || ''),
+      who: String(it.who || ''),
+      text: String(it.text || ''),
+      reacts: Number(it.reacts || 0),
+      reactLabel: String(it.reactLabel || ''),
+      isMatch: i === matchIndex,
+    });
+  }
+
+  const anchor = items[matchIndex] || {};
+  return {
+    ok: true,
+    matchIndex,
+    total,
+    startIndex,
+    endIndex,
+    hasEarlier: startIndex > 0,
+    hasLater: endIndex < total - 1,
+    anchorDate: String(anchor.date || ''),
+    anchorTime: String(anchor.time || ''),
+    altMatches,
+    lines,
+  };
+}
+
 function listSavedChats() {
   syncRootSnapshotIfChanged(true);
   if (!fs.existsSync(CHATS_DIR)) return { activeId: activeChatId, chats: [] };
@@ -284,7 +822,7 @@ function listSavedChats() {
         chats.push({
           id: name,
           title: String(wd.meta.title || name),
-          year: Number(wd.meta.year || 2026),
+          year: wd.meta.scope === 'all_time' ? String(wd.meta.yearLabel || 'All Time') : Number(wd.meta.year || 2026),
           members: Array.isArray(wd.meta.members) ? wd.meta.members.map(m => String(m.label || m.id || '')).filter(Boolean) : [],
           messages: Number(wd.totals?.messages || 0),
           photos: Array.isArray(wd.photos) ? wd.photos.length : 0,
@@ -296,12 +834,13 @@ function listSavedChats() {
   const hasRealChats = chats.some(c => /^chat-\d+-/.test(c.id));
   const filtered = hasRealChats ? chats.filter(c => c.id !== 'sunset-club-2026') : chats;
   filtered.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
-  if (activeChatId && !filtered.some(c => c.id === activeChatId)) {
-    persistActiveChatId(filtered[0]?.id || null);
-  } else if (!activeChatId && filtered.length) {
-    persistActiveChatId(filtered[0].id);
+  const openChats = filtered.filter(c => !closedChatIds.has(c.id));
+  if (activeChatId && !openChats.some(c => c.id === activeChatId)) {
+    persistActiveChatId(openChats[0]?.id || null);
+  } else if (!activeChatId && openChats.length) {
+    persistActiveChatId(openChats[0].id);
   }
-  return { activeId: activeChatId, chats: filtered };
+  return { activeId: activeChatId, chats: openChats, totalSaved: filtered.length };
 }
 
 loadActiveChatId();
@@ -531,6 +1070,109 @@ function writeBuildStatusSafe(payload) {
   } catch {}
 }
 
+function loadPreviousSynthesizedSlot(chatId, yearVal) {
+  if (!Number.isFinite(Number(chatId))) return null;
+  const suffix = String(yearVal || '').toLowerCase() === 'all' ? 'all' : String(yearVal || 2026);
+  const slotId = `chat-${Math.trunc(Number(chatId))}-${suffix}`;
+  const slotDir = getSlotDir(slotId);
+  if (!slotDir) return null;
+  const wp = path.join(slotDir, 'wrapped-data.json');
+  try {
+    const raw = fs.readFileSync(wp, 'utf8');
+    if (raw.includes('Local placeholder')) return null;
+    const wd = JSON.parse(raw);
+    if (!Array.isArray(wd.principles) || wd.principles.length === 0) return null;
+    return { slotId, wd };
+  } catch {
+    return null;
+  }
+}
+
+function mergePreviousSynthesisOntoRoot(prevSlot) {
+  if (!prevSlot || !prevSlot.wd) return null;
+  const rootWp = path.join(ROOT, 'data', 'wrapped-data.json');
+  const nextWd = readJsonSafe(rootWp);
+  if (!nextWd || !Array.isArray(nextWd.landmarks)) return null;
+  const prevWd = prevSlot.wd;
+
+  const prevPhotosBySrc = new Map((prevWd.photos || []).map(p => [p.src, p]));
+  const prevPhotoCountByMonth = new Map();
+  for (const p of (prevWd.photos || [])) {
+    const mo = p.month || String(p.date || '').slice(0, 7);
+    if (mo) prevPhotoCountByMonth.set(mo, (prevPhotoCountByMonth.get(mo) || 0) + 1);
+  }
+  const nextPhotoCountByMonth = new Map();
+  for (const p of (nextWd.photos || [])) {
+    const mo = p.month || String(p.date || '').slice(0, 7);
+    if (mo) nextPhotoCountByMonth.set(mo, (nextPhotoCountByMonth.get(mo) || 0) + 1);
+    const oldP = prevPhotosBySrc.get(p.src);
+    if (oldP && oldP.caption && !String(oldP.caption).includes('Local placeholder')) {
+      p.caption = oldP.caption;
+    }
+  }
+
+  const prevLmByMonth = new Map((prevWd.landmarks || []).map(l => [l.month, l]));
+  const dirtyMonths = [];
+  const nextValidPhotoSrcs = new Set((nextWd.photos || []).map(p => p.src));
+
+  nextWd.landmarks.forEach((lm, idx) => {
+    const old = prevLmByMonth.get(lm.month);
+    if (!old) {
+      if (Number(lm.msgCount || 0) > 0) dirtyMonths.push(lm.month);
+      return;
+    }
+    const prevMsgs = Number(old.msgCount || 0);
+    const nextMsgs = Number(lm.msgCount || 0);
+    const prevPhs = prevPhotoCountByMonth.get(lm.month) || 0;
+    const nextPhs = nextPhotoCountByMonth.get(lm.month) || 0;
+    const changed = nextMsgs > prevMsgs || nextPhs > prevPhs;
+    if (changed) dirtyMonths.push(lm.month);
+
+    // Carry forward all existing narrative synthesis so unchanged months stay 100% intact
+    lm.title = old.title || lm.title;
+    lm.subtitle = old.subtitle || lm.subtitle;
+    if (Array.isArray(old.takeaways) && old.takeaways.length) lm.takeaways = old.takeaways;
+    if (Array.isArray(old.chapters) && old.chapters.length) lm.chapters = old.chapters;
+    if (old.quote) {
+      lm.quote = old.quote;
+      lm.quoteWho = old.quoteWho || '';
+      lm.quoteDate = old.quoteDate || '';
+    }
+    if (old.photo && nextValidPhotoSrcs.has(old.photo)) {
+      lm.photo = old.photo;
+      lm.photoDate = old.photoDate || lm.photoDate;
+      lm.photoCity = old.photoCity || lm.photoCity;
+      lm.photoWho = old.photoWho || lm.photoWho;
+      lm.photoCaption = old.photoCaption || lm.photoCaption;
+    }
+    if (Array.isArray(prevWd.monthlySummaries) && typeof prevWd.monthlySummaries[idx] === 'string' && prevWd.monthlySummaries[idx]) {
+      if (!Array.isArray(nextWd.monthlySummaries)) nextWd.monthlySummaries = [];
+      nextWd.monthlySummaries[idx] = prevWd.monthlySummaries[idx];
+    }
+  });
+
+  if (Array.isArray(prevWd.peakMoments) && prevWd.peakMoments.length) {
+    nextWd.peakMoments = prevWd.peakMoments;
+  }
+  if (Array.isArray(prevWd.principles) && prevWd.principles.length) {
+    nextWd.principles = prevWd.principles;
+  }
+  if (prevWd.meta?.closingQuote) {
+    nextWd.meta.closingQuote = prevWd.meta.closingQuote;
+    nextWd.meta.closingAttr = prevWd.meta.closingAttr || '';
+  }
+
+  fs.writeFileSync(rootWp, JSON.stringify(nextWd, null, 2) + '\n');
+  const prevTotal = Number(prevWd.totals?.messages || 0);
+  const newTotal = Number(nextWd.totals?.messages || 0);
+  return {
+    dirtyMonths,
+    prevTotal,
+    newTotal,
+    addedMessages: Math.max(0, newTotal - prevTotal),
+  };
+}
+
 function startLocalExtraction() {
   const extractScript = path.join(ROOT, 'scripts', 'extract-chat.py');
   if (!fs.existsSync(extractScript)) return;
@@ -538,9 +1180,11 @@ function startLocalExtraction() {
   if (activeExtractProc && activeExtractProc.exitCode === null && !activeExtractProc.killed) {
     try { activeExtractProc.kill('SIGTERM'); } catch {}
   }
+  stopActiveSynthesisJob();
   const runId = ++extractRunSeq;
   const selPath = path.join(SCRATCH_DIR, 'chat-selection.json');
   const baseSel = readJsonSafe(selPath);
+  const wantsAutoSynth = Boolean(baseSel && baseSel.mode === 'full_consented' && baseSel.consent);
   const queue = (baseSel && Array.isArray(baseSel.queue) && baseSel.queue.length > 1)
     ? baseSel.queue
     : null;
@@ -569,13 +1213,11 @@ function startLocalExtraction() {
   });
 
   if (!queue) {
-    void spawnOne().then((exCode) => {
+    void (async () => {
+      const prevSlot = loadPreviousSynthesizedSlot(baseSel?.chat_id, baseSel?.year);
+      const exCode = await spawnOne();
       if (runId !== extractRunSeq) return;
-      if (exCode === 0) {
-        lastRootFingerprint = '';
-        snapshotRootChat(true);
-        lastRootFingerprint = rootDataFingerprint();
-      } else {
+      if (exCode !== 0) {
         const curStatus = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json'));
         if (!curStatus || curStatus.phase !== 'error') {
           writeBuildStatusSafe({
@@ -585,8 +1227,81 @@ function startLocalExtraction() {
             label: 'Local extraction hit a snag — check Messages Full Disk Access or retry from Terminal.',
           });
         }
+        maybeScheduleAutoExit();
+        return;
       }
-    });
+
+      const deltaInfo = prevSlot ? mergePreviousSynthesisOntoRoot(prevSlot) : null;
+      lastRootFingerprint = '';
+      snapshotRootChat(true);
+      lastRootFingerprint = rootDataFingerprint();
+
+      if (wantsAutoSynth) {
+        const curStatus = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json')) || {};
+        if (deltaInfo && deltaInfo.dirtyMonths.length === 0) {
+          writeBuildStatusSafe({
+            phase: 'ready',
+            step: 5,
+            totalSteps: 5,
+            progress: 100,
+            year: String(baseSel.year || curStatus.year || 2026),
+            chatName: curStatus.chatName || undefined,
+            isDm: curStatus.isDm,
+            label: 'Already up to date — opening Chatwrap!',
+          });
+          maybeScheduleAutoExit();
+          return;
+        }
+        const synthRes = await runAutoOptionBSynthesis({
+          rootDir: ROOT,
+          deltaInfo: deltaInfo && deltaInfo.dirtyMonths.length > 0 ? deltaInfo : null,
+          onProgress: ({ progress, label }) => {
+            if (runId !== extractRunSeq) return;
+            writeBuildStatusSafe({
+              phase: 'writing_narrative',
+              step: 4,
+              totalSteps: 5,
+              progress,
+              year: String(baseSel.year || curStatus.year || 2026),
+              chatName: curStatus.chatName || undefined,
+              isDm: curStatus.isDm,
+              label,
+            });
+          },
+        });
+        if (runId !== extractRunSeq) return;
+        if (synthRes.ok) {
+          lastRootFingerprint = '';
+          snapshotRootChat(true);
+          lastRootFingerprint = rootDataFingerprint();
+          writeBuildStatusSafe({
+            phase: 'ready',
+            step: 5,
+            totalSteps: 5,
+            progress: 100,
+            year: String(baseSel.year || curStatus.year || 2026),
+            chatName: curStatus.chatName || undefined,
+            isDm: curStatus.isDm,
+            label: 'Stories, photos & principles ready — opening Chatwrap!',
+          });
+        } else {
+          const fallbackMsg = synthRes.reason === 'no_agent_cli'
+            ? 'Stats, map & photos ready. No local agent CLI found for Step 4 — open now to explore.'
+            : 'Stats, map & photos ready. Semantic synthesis paused (offline or agent busy) — open now to explore.';
+          writeBuildStatusSafe({
+            phase: 'awaiting_agent',
+            step: 4,
+            totalSteps: 5,
+            progress: 82,
+            year: String(baseSel.year || curStatus.year || 2026),
+            chatName: curStatus.chatName || undefined,
+            isDm: curStatus.isDm,
+            label: fallbackMsg,
+          });
+        }
+      }
+      maybeScheduleAutoExit();
+    })();
     return;
   }
 
@@ -594,7 +1309,7 @@ function startLocalExtraction() {
   void (async () => {
     let builtCount = 0;
     const total = queue.length;
-    const totalSteps = baseSel.mode === 'full_consented' ? 5 : 3;
+    const totalSteps = wantsAutoSynth ? 5 : 3;
     for (let i = 0; i < total; i++) {
       if (runId !== extractRunSeq) return;
       const item = queue[i];
@@ -612,16 +1327,40 @@ function startLocalExtraction() {
         step: Math.min(totalSteps - 1, 1 + Math.floor(((i + 0.5) / total) * (totalSteps - 1))),
         totalSteps,
         progress: Math.max(6, Math.min(92, Math.round((i / total) * 90) + 6)),
-        year: Number(baseSel.year || 2026),
+        year: String(baseSel.year || 2026),
         chatName: item.chat_name || undefined,
         isDm: Boolean(item.is_dm),
         batchIndex: i + 1,
         batchTotal: total,
         label: `Building chat ${i + 1} of ${total}${item.chat_name ? ` (${item.chat_name})` : ''}...`,
       });
+      const prevSlot = loadPreviousSynthesizedSlot(item.chat_id, baseSel.year);
       const exCode = await spawnOne();
       if (runId !== extractRunSeq) return;
       if (exCode === 0) {
+        const deltaInfo = prevSlot ? mergePreviousSynthesisOntoRoot(prevSlot) : null;
+        if (wantsAutoSynth && !(deltaInfo && deltaInfo.dirtyMonths.length === 0)) {
+          await runAutoOptionBSynthesis({
+            rootDir: ROOT,
+            deltaInfo: deltaInfo && deltaInfo.dirtyMonths.length > 0 ? deltaInfo : null,
+            onProgress: ({ label }) => {
+              if (runId !== extractRunSeq) return;
+              writeBuildStatusSafe({
+                phase: 'writing_narrative',
+                step: 4,
+                totalSteps,
+                progress: Math.max(12, Math.min(96, Math.round(((i + 0.7) / total) * 92) + 4)),
+                year: String(baseSel.year || 2026),
+                chatName: item.chat_name || undefined,
+                isDm: Boolean(item.is_dm),
+                batchIndex: i + 1,
+                batchTotal: total,
+                label: `Chat ${i + 1}/${total}: ${label}`,
+              });
+            },
+          });
+          if (runId !== extractRunSeq) return;
+        }
         builtCount += 1;
         lastRootFingerprint = '';
         snapshotRootChat(i === total - 1);
@@ -635,7 +1374,7 @@ function startLocalExtraction() {
         step: totalSteps,
         totalSteps,
         progress: 100,
-        year: Number(baseSel.year || 2026),
+        year: String(baseSel.year || 2026),
         label: `Built ${builtCount} Chatwrap${builtCount === 1 ? '' : 's'} — opening now!`,
       });
     } else {
@@ -646,6 +1385,7 @@ function startLocalExtraction() {
         label: 'Local extraction hit a snag — check Messages Full Disk Access or retry from Terminal.',
       });
     }
+    maybeScheduleAutoExit();
   })();
 }
 
@@ -1046,6 +1786,9 @@ function cleanupChildProcesses() {
   if (activeExtractProc && activeExtractProc.exitCode === null) {
     try { activeExtractProc.kill('SIGTERM'); } catch {}
   }
+  for (const w of osWatchers) {
+    try { w.close(); } catch {}
+  }
 }
 process.on('exit', cleanupChildProcesses);
 process.on('SIGINT', () => { cleanupChildProcesses(); process.exit(0); });
@@ -1057,6 +1800,41 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && (url.pathname === '/picker/select' || url.pathname === '/picker/cancel')) {
     const actionPath = url.pathname.slice('/picker'.length);
     void handlePickerPost(req, res, actionPath);
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/chats/close') {
+    if (!isAllowedHost(req)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_host' }));
+      return;
+    }
+    readBodyJson(req)
+      .then((body) => {
+        const id = String(body.id || '').trim();
+        if (!isValidSlotId(id) || !getSlotDir(id)) {
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'chat_not_found' }));
+          return;
+        }
+        closedChatIds.add(id);
+        if (activeChatId === id) {
+          activeChatId = null;
+        }
+        persistChatTabState();
+        const nextState = listSavedChats();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({
+          ok: true,
+          closedId: id,
+          activeId: nextState.activeId,
+          openCount: nextState.chats.length,
+        }));
+      })
+      .catch(() => {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false }));
+      });
     return;
   }
 
@@ -1081,6 +1859,28 @@ const server = http.createServer((req, res) => {
       .catch(() => {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: false }));
+      });
+    return;
+  }
+
+  if (req.method === 'POST' && (url.pathname === '/api/lifecycle/ping' || url.pathname === '/api/lifecycle/bye')) {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    readBodyJson(req, 2048)
+      .catch(() => ({}))
+      .then((body) => {
+        const tabId = String(body?.tabId || url.searchParams.get('tabId') || '').trim().slice(0, 64);
+        if (url.pathname === '/api/lifecycle/ping') {
+          touchBrowserClient(tabId || 'default');
+        } else {
+          if (tabId) activeClientTabs.delete(tabId);
+          maybeScheduleAutoExit();
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, tabs: activeClientTabs.size }));
       });
     return;
   }
@@ -1156,15 +1956,140 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === 'POST' && url.pathname === '/api/os/open') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    readBodyJson(req, 4096)
+      .then((body) => {
+        const id = String(body?.id || '').trim();
+        if (!id || (id !== 'merlin-dir' && !isValidAppId(id))) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'invalid_app_id' }));
+          return;
+        }
+        broadcastOsEvent('open-app', { id, ts: Date.now() });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, id, notified: osEventClients.size }));
+      })
+      .catch(() => {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'invalid_json' }));
+      });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/os/update') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    readBodyJson(req, 4096)
+      .then((body) => {
+        const result = updateMerlinOs({
+          hostDir: ROOT,
+          checkOnly: Boolean(body?.checkOnly),
+          stash: Boolean(body?.stash),
+        });
+        if (result.ok && result.status === 'updated') {
+          broadcastOsEvent('os-updated', result);
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(result));
+      })
+      .catch(() => {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'invalid_json' }));
+      });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/os/scaffold') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    readBodyJson(req, 4096)
+      .then((body) => {
+        const result = scaffoldApp(body?.id, {
+          name: body?.name,
+          subtitle: body?.subtitle,
+        });
+        if (result.ok) {
+          broadcastOsEvent('apps-changed', getPublicOsStatus({ hostAppDir: ROOT }));
+          broadcastOsEvent('open-app', { id: result.id, ts: Date.now() });
+        }
+        res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: result.ok, id: result.id || '', error: result.error || '' }));
+      })
+      .catch(() => {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'invalid_json' }));
+      });
+    return;
+  }
+
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Method Not Allowed');
     return;
   }
 
+  if (url.pathname === '/api/lifecycle/status') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    pruneStaleTabs();
+    const body = JSON.stringify({
+      ok: true,
+      pid: process.pid,
+      daemon: IS_DAEMON_CHILD,
+      autoExit: AUTO_EXIT_ON_CLOSE,
+      tabs: activeClientTabs.size,
+      sse: osEventClients.size,
+      busy: isServerBusy(),
+    });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(req.method === 'HEAD' ? '' : body);
+    return;
+  }
+
   // Same-origin local Chat Picker proxy (survives Back/Forward/Refresh; never prints URL or token to stdout)
   if (url.pathname === '/picker' || url.pathname === '/picker/') {
+    touchBrowserClient('');
     void handlePickerGet(req, res, url);
+    return;
+  }
+
+  // Local transcript context lookup for clickable quotes (127.0.0.1 only)
+  if (url.pathname === '/api/transcript/context') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    const rawIdx = url.searchParams.get('index');
+    const parsedIdx = rawIdx !== null && rawIdx !== '' && /^\d+$/.test(rawIdx) ? Number(rawIdx) : null;
+    const result = findTranscriptContext({
+      q: url.searchParams.get('q') || '',
+      date: url.searchParams.get('date') || '',
+      month: url.searchParams.get('month') || '',
+      who: url.searchParams.get('who') || '',
+      mode: url.searchParams.get('mode') === 'topic' ? 'topic' : 'quote',
+      matchOffset: Number(url.searchParams.get('matchOffset') || 0),
+      index: parsedIdx,
+      before: url.searchParams.has('before') ? Number(url.searchParams.get('before')) : 12,
+      after: url.searchParams.has('after') ? Number(url.searchParams.get('after')) : 16,
+    });
+    const body = JSON.stringify(result);
+    res.writeHead(result.ok ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(req.method === 'HEAD' ? '' : body);
     return;
   }
 
@@ -1196,6 +2121,83 @@ const server = http.createServer((req, res) => {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: false, engines: [], defaultEngine: 'copy' }));
       });
+    return;
+  }
+
+  // Merlin OS directory & multi-app discovery endpoints (127.0.0.1 only)
+  if (url.pathname === '/api/os/status' || url.pathname === '/api/os/apps') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    if (!process.env.MERLIN_HOME && !merlinHomeExists()) {
+      const body = JSON.stringify({ ok: true, initialized: false, os: null, apps: [] });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(req.method === 'HEAD' ? '' : body);
+      return;
+    }
+    const payload = { initialized: true, ...getPublicOsStatus({ hostAppDir: ROOT }) };
+    const body = JSON.stringify(payload);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(req.method === 'HEAD' ? '' : body);
+    return;
+  }
+
+  if (url.pathname === '/api/os/events') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Connection': 'keep-alive',
+    });
+    res.write(`event: ready\ndata: ${JSON.stringify(getPublicOsStatus({ hostAppDir: ROOT }))}\n\n`);
+    osEventClients.add(res);
+    touchBrowserClient('');
+    const keepAlive = setInterval(() => {
+      try { res.write(': ping\n\n'); } catch {}
+    }, 25_000);
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      osEventClients.delete(res);
+      maybeScheduleAutoExit();
+    });
+    return;
+  }
+
+  if (url.pathname.startsWith('/apps/')) {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+    const rest = url.pathname.slice('/apps/'.length);
+    const slashIdx = rest.indexOf('/');
+    const rawAppId = decodeURIComponent(slashIdx === -1 ? rest : rest.slice(0, slashIdx));
+    const subPath = slashIdx === -1 ? '' : decodeURIComponent(rest.slice(slashIdx + 1));
+    const resolved = resolveAppAsset(rawAppId, subPath, { hostAppDir: ROOT });
+    if (resolved && resolved.forbidden) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+    if (!resolved || !resolved.filePath) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+    const ext = path.extname(resolved.filePath).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-store',
+      'Content-Length': String(resolved.stat.size),
+    });
+    if (req.method === 'HEAD') { res.end(); return; }
+    pipeFileSafely(resolved.filePath, res);
     return;
   }
 
@@ -1418,6 +2420,9 @@ const server = http.createServer((req, res) => {
   // Transparently serve active multi-chat slot data & extracted photos when selected
   let target = full;
   const isDynamicData = rel === '/index.html' || rel === '/data/wrapped-data.json' || rel === '/data/vault-data.json';
+  if (rel === '/index.html' || rel === '/loading.html') {
+    touchBrowserClient('');
+  }
   if (isDynamicData) {
     syncRootSnapshotIfChanged();
   }
@@ -1454,10 +2459,13 @@ const server = http.createServer((req, res) => {
 
   const ext = path.extname(target).toLowerCase();
   const isNoStore = (ext === '.json' && rel.startsWith('/data/')) || ext === '.html';
+  const isImmutableCursor = rel.startsWith('/assets/cursors/') && ext === '.png';
   const isCacheableStatic = !isNoStore && !rel.startsWith('/media/extracted/');
   const headers = {
     'Content-Type': MIME[ext] || 'application/octet-stream',
-    'Cache-Control': isNoStore ? 'no-store' : 'no-cache',
+    'Cache-Control': isImmutableCursor
+      ? 'public, max-age=31536000, immutable'
+      : (isNoStore ? 'no-store' : 'no-cache'),
     'Content-Length': String(targetStat.size),
   };
   if (isCacheableStatic) {
@@ -1489,5 +2497,16 @@ server.on('error', (err) => {
 server.listen(PORT, HOST, () => {
   const addr = server.address();
   boundPort = (addr && typeof addr === 'object' && addr.port) ? addr.port : PORT;
+  if (IS_DAEMON_CHILD) {
+    try {
+      fs.mkdirSync(SCRATCH_DIR, { recursive: true });
+      fs.writeFileSync(PID_FILE, `${process.pid}\n`, { mode: 0o600 });
+    } catch {}
+  }
+  initMerlinOsRuntime(boundPort);
   console.log(`chatwrap preview running at http://${HOST}:${boundPort}/`);
 });
+
+process.on('SIGINT', () => shutdownServerCleanly());
+process.on('SIGTERM', () => shutdownServerCleanly());
+process.on('exit', () => removeOwnPidFile());

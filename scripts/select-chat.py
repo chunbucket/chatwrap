@@ -530,17 +530,84 @@ def write_selection(
     return payload
 
 
-def render_page(chats, year: int, token: str, state_label: str, back_url: str = "", base_path: str = "", embed: bool = False) -> bytes:
+def load_saved_slots(chats_dir: pathlib.Path):
+    """Read local scratch/chats/*/slot-meta.json to detect already-built Chatwraps & message deltas."""
+    out = {}
+    if not chats_dir or not chats_dir.is_dir():
+        return out
+    for slot in chats_dir.iterdir():
+        if not slot.is_dir():
+            continue
+        wd_path = slot / "wrapped-data.json"
+        if not wd_path.is_file():
+            continue
+        meta_path = slot / "slot-meta.json"
+        meta = {}
+        if meta_path.is_file():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception:
+                meta = {}
+        slot_id = str(meta.get("id") or slot.name)
+        m = re.match(r"^chat-(\d+)-(all|\d{4})$", slot_id)
+        chat_id = meta.get("chatId")
+        year_key = str(meta.get("yearKey") or "")
+        if m:
+            if chat_id is None:
+                chat_id = int(m.group(1))
+            if not year_key:
+                year_key = m.group(2)
+        if chat_id is None or not year_key:
+            continue
+        msgs = int(meta.get("totalDbRows") or 0)
+        synth = meta.get("synthesized")
+        if synth is None or msgs == 0:
+            try:
+                raw_wd = wd_path.read_text(encoding="utf-8")
+                wd_obj = json.loads(raw_wd)
+                if msgs == 0:
+                    tots = wd_obj.get("totals") or {}
+                    msgs = int(tots.get("messages") or 0) + int(tots.get("tapbacks") or 0)
+                if synth is None:
+                    synth = ("Local placeholder" not in raw_wd) and bool(wd_obj.get("principles"))
+            except Exception:
+                synth = False
+        out[(int(chat_id), year_key)] = {
+            "slot_id": slot_id,
+            "messages": msgs,
+            "synthesized": bool(synth),
+        }
+    return out
+
+
+def render_page(chats, year: int, token: str, state_label: str, back_url: str = "", base_path: str = "", embed: bool = False, saved_slots=None) -> bytes:
     dm_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3CradialGradient id='bh' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23e3f8ff'/%3E%3Cstop offset='45%25' stop-color='%2369ccf8'/%3E%3Cstop offset='100%25' stop-color='%231976c8'/%3E%3C/radialGradient%3E%3ClinearGradient id='bb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23b7eeff'/%3E%3Cstop offset='40%25' stop-color='%2348b3f2'/%3E%3Cstop offset='100%25' stop-color='%231160ad'/%3E%3C/linearGradient%3E%3CradialGradient id='gh' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ebffdc'/%3E%3Cstop offset='45%25' stop-color='%236de052'/%3E%3Cstop offset='100%25' stop-color='%231f8c1d'/%3E%3C/radialGradient%3E%3ClinearGradient id='gb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c8fba9'/%3E%3Cstop offset='40%25' stop-color='%2349c938'/%3E%3Cstop offset='100%25' stop-color='%23187816'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M12 24.5c0-5 3.1-8.5 7.4-8.5s7.4 3.5 7.4 8.5c0 1.3-1.2 2-3.2 2h-8.4c-2 0-3.2-.7-3.2-2z' fill='url(%23bb)' stroke='%2308326b' stroke-width='1.6'/%3E%3Ccircle cx='19.4' cy='10.2' r='4.9' fill='url(%23bh)' stroke='%2308326b' stroke-width='1.6'/%3E%3Cpath d='M4.2 26.8c0-5.4 3.4-9.3 8.2-9.3s8.2 3.9 8.2 9.3c0 1.4-1.3 2.2-3.5 2.2H7.7c-2.2 0-3.5-.8-3.5-2.2z' fill='url(%23gb)' stroke='%230c4710' stroke-width='1.7'/%3E%3Ccircle cx='12.4' cy='11.6' r='5.4' fill='url(%23gh)' stroke='%230c4710' stroke-width='1.7'/%3E%3C/svg%3E"
     grp_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='o' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ffd08a'/%3E%3Cstop offset='100%25' stop-color='%23d45500'/%3E%3C/linearGradient%3E%3ClinearGradient id='c' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c4f3ff'/%3E%3Cstop offset='100%25' stop-color='%231479cc'/%3E%3C/linearGradient%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c9fdaa'/%3E%3Cstop offset='100%25' stop-color='%231b8519'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M2.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5H4.4c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='11.8' r='4' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Cpath d='M18.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5h-7.2c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Ccircle cx='24' cy='11.8' r='4' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Cpath d='M8.8 27.2c0-4.9 3.1-8.5 7.2-8.5s7.2 3.6 7.2 8.5c0 1.2-1 1.9-2.8 1.9h-8.8c-1.8 0-2.8-.7-2.8-1.9z' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3Ccircle cx='16' cy='12.5' r='4.8' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3C/svg%3E"
     chat_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='yb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23fff8b8'/%3E%3Cstop offset='50%25' stop-color='%23ffd23f'/%3E%3Cstop offset='100%25' stop-color='%23e59a00'/%3E%3C/linearGradient%3E%3ClinearGradient id='wb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='65%25' stop-color='%23e6f1ff'/%3E%3Cstop offset='100%25' stop-color='%23bdd6f5'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M12.5 5.2h12.8c2.2 0 3.9 1.6 3.9 3.7v7.6c0 2.1-1.7 3.7-3.9 3.7h-1.6l1.8 3.9-5.3-3.9h-7.7c-2.2 0-3.9-1.6-3.9-3.7V8.9c0-2.1 1.7-3.7 3.9-3.7z' fill='url(%23yb)' stroke='%236e4200' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M6.4 10.6h13.4c2.2 0 4 1.6 4 3.7v7.6c0 2.1-1.8 3.7-4 3.7h-8.1L6 29.5l1.9-3.9H6.4c-2.2 0-4-1.6-4-3.7v-7.6c0-2.1 1.8-3.7 4-3.7z' fill='url(%23wb)' stroke='%23093275' stroke-width='1.7' stroke-linejoin='round'/%3E%3Ccircle cx='8.8' cy='18.1' r='1.6' fill='%230054e3'/%3E%3Ccircle cx='13.2' cy='18.1' r='1.6' fill='%230054e3'/%3E%3Ccircle cx='17.6' cy='18.1' r='1.6' fill='%230054e3'/%3E%3C/svg%3E"
 
+    saved_slots = saved_slots or {}
+    year_key = "all" if year == "all" else str(year)
     rows_html = []
     for idx, c in enumerate(chats):
-        checked = " checked" if idx == 0 else ""
+        checked = ""
         span = f"{c['first_day']} .. {c['last_day']}"
         dm_pill = '<span class="dm-pill">DM</span>' if c.get("is_dm") else ""
         row_ico = dm_icon_uri if c.get("is_dm") else grp_icon_uri
+        live_msgs = int(c["total_msgs"] if year == "all" else c["year_msgs"])
+        saved_info = saved_slots.get((int(c["chat_id"]), year_key))
+        saved_pill = ""
+        saved_attrs = ""
+        if saved_info:
+            delta = max(0, live_msgs - int(saved_info.get("messages") or 0))
+            is_synth = bool(saved_info.get("synthesized"))
+            slot_id = str(saved_info.get("slot_id") or "")
+            saved_attrs = f' data-saved="1" data-slot-id="{html.escape(slot_id)}" data-delta="{delta}" data-synthesized="{"1" if is_synth else "0"}"'
+            if delta > 0:
+                saved_pill = f'<span class="delta-pill">+{delta:,} new</span>'
+            elif is_synth:
+                saved_pill = '<span class="saved-pill">Saved</span>'
+            else:
+                saved_pill = '<span class="delta-pill">Update ready</span>'
         meta_line = (
             f"{c['members']} members · {c['total_msgs']:,} msgs all-time · {html.escape(span)}"
             if year == "all"
@@ -548,11 +615,11 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
         )
         rows_html.append(
             f"""
-            <label class="row" data-search="{html.escape((c['name'] + (' dm direct message' if c.get('is_dm') else '') + ' ' + str(c['members']) + ' members ' + span).lower())}">
-              <input type="checkbox" name="chat_id" value="{c['chat_id']}"{checked}>
+            <label class="row" data-search="{html.escape((c['name'] + (' dm direct message' if c.get('is_dm') else '') + (' saved' if saved_info else '') + ' ' + str(c['members']) + ' members ' + span).lower())}">
+              <input type="checkbox" name="chat_id" value="{c['chat_id']}"{checked}{saved_attrs}>
               <img class="row-ico" src="{row_ico}" width="18" height="18" alt="">
               <span class="row-main">
-                <span class="row-name">{html.escape(c['name'])}{dm_pill}</span>
+                <span class="row-name">{html.escape(c['name'])}{dm_pill}{saved_pill}</span>
                 <span class="row-meta">{meta_line}</span>
               </span>
             </label>
@@ -595,7 +662,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
   <title>Chatwrap</title>
   <link rel="icon" type="image/svg+xml" href="/assets/xp-computer.svg?v=2">
   <link rel="stylesheet" href="/styles/crt.css">
-  <link rel="stylesheet" href="/styles/xp-cursors.css?v=4">
+  <link rel="stylesheet" href="/styles/xp-cursors.css?v=5">
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -724,6 +791,8 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     .row-main {{ display: flex; flex-direction: column; gap: 2px; }}
     .row-name {{ font-weight: 700; color: #0a246a; display: inline-flex; align-items: center; gap: 6px; }}
     .dm-pill {{ font-size: 10px; font-weight: 700; color: #1d52c4; background: #e8f1ff; border: 1px solid #b8cdec; border-radius: 3px; padding: 0 5px; line-height: 1.4; }}
+    .saved-pill {{ font-size: 10px; font-weight: 700; color: #15652c; background: #e8f8ec; border: 1px solid #9bd1a9; border-radius: 3px; padding: 0 5px; line-height: 1.4; }}
+    .delta-pill {{ font-size: 10px; font-weight: 700; color: #8c5200; background: #fff4d1; border: 1px solid #dfc06c; border-radius: 3px; padding: 0 5px; line-height: 1.4; }}
     .row-meta {{ font-size: 11.5px; color: #4d5970; }}
     .xp-link-btn {{
       font: inherit; font-weight: 600; padding: 6px 12px; text-decoration: none;
@@ -783,28 +852,27 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     html.is-embed .body {{
       height: 100%; padding: 10px 12px; overflow: hidden;
       display: grid;
-      grid-template-columns: minmax(0, 1.12fr) minmax(320px, 0.88fr);
-      grid-template-rows: auto auto minmax(0, 1fr) auto;
+      grid-template-columns: minmax(0, 1.32fr) minmax(290px, 0.68fr);
+      grid-template-rows: auto minmax(0, 1fr) auto;
       gap: 8px 12px;
     }}
-    html.is-embed .note {{ grid-column: 1 / -1; grid-row: 1; margin: 0; }}
-    html.is-embed .yearbar {{ grid-column: 1; grid-row: 2; margin: 0; }}
+    html.is-embed .yearbar {{ grid-column: 1; grid-row: 1; margin: 0; }}
     html.is-embed #select-form {{ display: contents; }}
     html.is-embed #chat-list {{
-      grid-column: 1; grid-row: 3 / 5;
+      grid-column: 1; grid-row: 2 / 4;
       max-height: none; min-height: 0; height: 100%; margin: 0;
     }}
     html.is-embed .panel {{
-      grid-column: 2; grid-row: 2 / 4;
+      grid-column: 2; grid-row: 1 / 3;
       margin: 0; min-height: 0; overflow-y: auto; align-content: start;
     }}
     html.is-embed .actions {{
-      grid-column: 2; grid-row: 4; margin: 0; align-items: center;
+      grid-column: 2; grid-row: 3; margin: 0; align-items: center;
     }}
     @media (max-width: 820px) {{
       html.is-embed .body {{ display: block; overflow-y: auto; }}
       html.is-embed #select-form {{ display: block; }}
-      html.is-embed .note, html.is-embed .yearbar, html.is-embed #chat-list, html.is-embed .panel {{ margin-bottom: 10px; }}
+      html.is-embed .yearbar, html.is-embed #chat-list, html.is-embed .panel {{ margin-bottom: 10px; }}
       html.is-embed #chat-list {{ max-height: 240px; height: auto; }}
       html.is-embed .actions {{ margin-top: 8px; }}
     }}
@@ -830,9 +898,6 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
       </span>
     </header>
     <div class="body">
-      <div class="note">
-        <strong>Private local chooser:</strong> Chat names, counts, dates, and this session token stay in this local browser tab and are <strong>never</strong> printed to stdout or sent to your coding agent. Saving writes only into gitignored <code>{html.escape(state_label)}</code>.
-      </div>
       <form class="yearbar" id="year-form" method="get" action="{html.escape(year_action)}">
         {year_token_input}
         {embed_hidden_input}
@@ -843,7 +908,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
         <noscript><button type="submit">Load Year</button></noscript>
         <span id="year-loading" class="year-loading" hidden>Loading...</span>
         <input id="chat-filter" class="filter-input" type="search" placeholder="Filter chats by name..." aria-label="Filter chats by name">
-        <span class="sel-count" id="sel-count">1 selected</span>
+        <span class="sel-count" id="sel-count">0 selected</span>
       </form>
       <form method="post" action="{html.escape(select_action)}" id="select-form">
         <input type="hidden" name="token" value="{html.escape(token)}">
@@ -856,43 +921,17 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
 
         <div class="panel">
           <input type="hidden" name="export_media" value="yes">
-
-          <label class="chk-row">
-            <input type="hidden" name="anonymize_initials_present" value="1">
-            <input type="checkbox" name="anonymize_initials" id="anon-chk" value="yes" checked>
-            <span>Anonymize participants to initials (uses real first initials locally; uncheck for full names)</span>
-          </label>
-
-          <label class="chk-row">
-            <input type="hidden" name="label_self_as_you_present" value="1">
-            <input type="checkbox" name="label_self_as_you" id="self-you-chk" value="yes" checked>
-            <span>Label yourself as &ldquo;You&rdquo; (uncheck to use your own initial or name)</span>
-          </label>
-
-          <div class="field custom-labels-box" id="custom-labels-box" hidden>
-            <label for="labels-input">Custom full names / labels (optional override, comma-separated)</label>
-            <input id="labels-input" type="text" name="labels" placeholder="Leave blank to use full names from local Contacts (or enter e.g. Alex Rivera, Sam Park)">
-            <small>Unchecked resolves full names from local macOS Contacts (never exposing raw phone numbers or emails).</small>
-          </div>
-
-          <label class="mode-card">
-            <input type="radio" name="mode" value="full_consented" checked>
-            <span>
-              <strong>Full Chatwrap (Recommended — Stories, 2004 AIM Highlights, Core Principles &amp; Vault Links)</strong><br>
-              <small>Pre-redacts phones, emails, handles &amp; tokens locally into <code>scratch/redacted-excerpts.json</code>, then uses your coding agent (cloud or local model) to run full semantic analysis and detect employers/companies to redact with ████.</small>
-            </span>
-          </label>
+          <input type="hidden" name="mode" value="full_consented">
+          <input type="hidden" name="anonymize_initials_present" value="1">
+          <input type="hidden" name="label_self_as_you_present" value="1">
+          <input type="hidden" name="label_self_as_you" value="yes">
 
           <label class="consent-box" id="consent-box">
             <input type="checkbox" name="consent" value="yes" id="consent-chk" required>
-            <span><strong>Confirm before building:</strong> My coding agent will read pre-redacted excerpts to write monthly stories, highlights, and principles. (If using a cloud-backed agent, excerpts may be sent to its remote model provider; switch to Metadata-Only or a local model to stay offline.)</span>
-          </label>
-
-          <label class="mode-card">
-            <input type="radio" name="mode" value="metadata_only">
             <span>
-              <strong>Metadata-Only (Strictest — Stats, Map &amp; Photos Only)</strong><br>
-              <small>Builds stats, 365-day waveform, leaderboard, EXIF-stripped photos &amp; coarse map locally. Zero message text ever enters agent context.</small>
+              <strong>Local Privacy &amp; Build Disclaimer</strong><br>
+              <span>This read-only chooser stays strictly on <code>127.0.0.1</code> — chat names, counts, dates, and tokens are never printed to stdout and save only to gitignored <code>{html.escape(state_label)}</code>.</span><br><br>
+              <span>Phones, emails, handles, and tokens are scrubbed locally before your coding agent reads excerpts to build monthly stories, 2004 AIM highlights, core principles, and vault links. Nothing is redacted in your private local view — you can anonymize names or redact workplaces/words on the <strong>06 Share</strong> tab before exporting your movie or posters. If using a cloud-backed agent, excerpts may be sent to its remote provider; use a local model to stay offline.</span>
             </span>
           </label>
         </div>
@@ -919,7 +958,6 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
       </button>
     </div>
     <div class="xp-tray">
-      <span class="tray-dot" aria-hidden="true"></span>
       <span id="xp-clock" class="xp-clock"></span>
     </div>
   </footer>
@@ -945,12 +983,8 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
       tickClock();
       setInterval(tickClock, 15000);
     }})();
-    const modeRadios = [...document.querySelectorAll('input[name="mode"]')];
     const consentBox = document.getElementById('consent-box');
     const consentChk = document.getElementById('consent-chk');
-    const anonChk = document.getElementById('anon-chk');
-    const customLabelsBox = document.getElementById('custom-labels-box');
-    const customLabelsInput = document.getElementById('labels-input');
     const filterInput = document.getElementById('chat-filter');
     const chatListEl = document.getElementById('chat-list');
     const yearForm = document.getElementById('year-form');
@@ -970,21 +1004,41 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     }}
 
     function syncMode() {{
-      const isFull = document.querySelector('input[name="mode"]:checked')?.value === 'full_consented';
-      consentBox.hidden = !isFull;
-      consentChk.required = isFull;
-      if (!isFull) consentChk.checked = false;
-      const checkedCount = getCheckedBoxes().length;
+      const boxes = getCheckedBoxes();
+      const checkedCount = boxes.length;
       if (selCountEl) selCountEl.textContent = `${{checkedCount}} selected`;
-      buildBtn.textContent = checkedCount > 1
-        ? `Build ${{checkedCount}} Chatwraps →`
-        : 'Build Chatwrap →';
-      buildBtn.disabled = checkedCount === 0 || (isFull && !consentChk.checked);
-    }}
-    function syncAnon() {{
-      const useInitials = anonChk.checked;
-      customLabelsBox.hidden = useInitials;
-      if (useInitials) customLabelsInput.value = '';
+
+      const allSavedUpToDate = checkedCount > 0 && boxes.every(cb =>
+        cb.dataset.saved === '1' && cb.dataset.synthesized === '1' && Number(cb.dataset.delta || 0) === 0
+      );
+      const savedCount = boxes.filter(cb => cb.dataset.saved === '1').length;
+      const totalDelta = boxes.reduce((acc, cb) => acc + Math.max(0, Number(cb.dataset.delta || 0)), 0);
+
+      consentBox.hidden = false;
+      consentChk.required = !allSavedUpToDate;
+
+      if (allSavedUpToDate) {{
+        buildBtn.textContent = checkedCount > 1
+          ? `Open ${{checkedCount}} Chatwraps →`
+          : 'Open Chatwrap →';
+        buildBtn.disabled = false;
+      }} else if (checkedCount === 1 && savedCount === 1) {{
+        buildBtn.textContent = totalDelta > 0
+          ? `Update Chatwrap (+${{totalDelta.toLocaleString('en-US')}} new) →`
+          : 'Update Chatwrap →';
+        buildBtn.disabled = !consentChk.checked;
+      }} else if (checkedCount > 1 && savedCount === checkedCount) {{
+        buildBtn.textContent = `Update ${{checkedCount}} Chatwraps →`;
+        buildBtn.disabled = !consentChk.checked;
+      }} else if (checkedCount > 1 && savedCount > 0) {{
+        buildBtn.textContent = `Update & Build ${{checkedCount}} →`;
+        buildBtn.disabled = !consentChk.checked;
+      }} else {{
+        buildBtn.textContent = checkedCount > 1
+          ? `Build ${{checkedCount}} Chatwraps →`
+          : 'Build Chatwrap →';
+        buildBtn.disabled = checkedCount === 0 || !consentChk.checked;
+      }}
     }}
     function syncFilter() {{
       const q = (filterInput.value || '').trim().toLowerCase();
@@ -1045,9 +1099,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
       e.preventDefault();
       if (yearInput) void loadYearInline(yearInput.value);
     }});
-    modeRadios.forEach(r => r.addEventListener('change', syncMode));
     consentChk.addEventListener('change', syncMode);
-    anonChk.addEventListener('change', syncAnon);
     filterInput.addEventListener('input', syncFilter);
     document.getElementById('select-form').addEventListener('submit', (e) => {{
       const isCancel = e.submitter && (e.submitter.getAttribute('formaction') || '').endsWith('/cancel');
@@ -1058,15 +1110,47 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
         }}
         return;
       }}
+      const boxes = getCheckedBoxes();
+      const allSavedUpToDate = boxes.length > 0 && boxes.every(cb =>
+        cb.dataset.saved === '1' && cb.dataset.synthesized === '1' && Number(cb.dataset.delta || 0) === 0
+      );
+      if (allSavedUpToDate && document.documentElement.classList.contains('is-embed') && window.parent && window.parent !== window) {{
+        e.preventDefault();
+        const ids = boxes.map(cb => cb.dataset.slotId).filter(Boolean);
+        window.parent.postMessage({{ type: 'chatwrap-reopen-slots', ids }}, window.location.origin);
+        return;
+      }}
       buildBtn.textContent = 'Launching...';
       buildBtn.style.opacity = '0.82';
     }});
     window.addEventListener('pageshow', (e) => {{
       if (e.persisted) window.location.reload();
     }});
-    syncAnon();
+    (function initLocalTabLifecycle() {{
+      if (window.parent && window.parent !== window) return;
+      if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') return;
+      const tabId = 'pk-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+      const ping = () => {{
+        fetch('/api/lifecycle/ping', {{
+          method: 'POST',
+          headers: {{ 'Content-Type': 'application/json' }},
+          body: JSON.stringify({{ tabId }}),
+          keepalive: true,
+        }}).catch(() => {{}});
+      }};
+      const bye = () => {{
+        const payload = JSON.stringify({{ tabId }});
+        if (navigator.sendBeacon) {{
+          navigator.sendBeacon('/api/lifecycle/bye', new Blob([payload], {{ type: 'application/json' }}));
+        }}
+      }};
+      ping();
+      const iv = setInterval(ping, 5000);
+      window.addEventListener('pagehide', () => {{ clearInterval(iv); bye(); }});
+    }})();
     syncMode();
   </script>
+  <script type="module" src="/js/xp-cursor.js?v=1"></script>
 </body>
 </html>
 """
@@ -1240,31 +1324,48 @@ def main(argv=None):
     page_cache = {}
     cache_lock = threading.Lock()
 
+    def get_slots_sig():
+        chats_dir = state_path.parent / "chats"
+        if not chats_dir.is_dir():
+            return ""
+        parts = []
+        try:
+            for d in sorted(chats_dir.iterdir()):
+                mp = d / "slot-meta.json"
+                if mp.is_file():
+                    st = mp.stat()
+                    parts.append(f"{d.name}:{st.st_size}:{int(st.st_mtime_ns)}")
+        except OSError:
+            pass
+        return "|".join(parts)
+
     def get_db_sig():
         try:
             st = os.stat(args.db)
-            return f"{st.st_size}:{int(st.st_mtime_ns)}"
+            return f"{st.st_size}:{int(st.st_mtime_ns)}#{get_slots_sig()}"
         except OSError:
-            return ""
+            return get_slots_sig()
 
     def get_cached_page(yr: int, embed: bool = False):
         sig = get_db_sig()
+        db_only_sig = sig.split("#", 1)[0]
         cache_key = (yr, bool(embed))
         with cache_lock:
             hit = page_cache.get(cache_key)
             if hit and hit[0] == sig:
                 return hit[1]
             chats_hit = chats_cache.get(yr)
-        if chats_hit and chats_hit[0] == sig:
+        if chats_hit and chats_hit[0] == db_only_sig:
             chats = chats_hit[1]
         else:
             chats = query_chats(args.db, yr, args.limit, contact_book=contact_book)
             with cache_lock:
-                chats_cache[yr] = (sig, chats)
+                chats_cache[yr] = (db_only_sig, chats)
                 valid_ids_by_year[yr] = {c["chat_id"] for c in chats}
                 names_by_year[yr] = {c["chat_id"]: c["name"] for c in chats}
                 is_dm_by_year[yr] = {c["chat_id"]: bool(c.get("is_dm")) for c in chats}
-        page_bytes = render_page(chats, yr, token, state_label, back_url=back_url, base_path=base_path, embed=embed)
+        saved_slots = load_saved_slots(state_path.parent / "chats")
+        page_bytes = render_page(chats, yr, token, state_label, back_url=back_url, base_path=base_path, embed=embed, saved_slots=saved_slots)
         with cache_lock:
             page_cache[cache_key] = (sig, page_bytes)
         return page_bytes
@@ -1309,6 +1410,7 @@ def main(argv=None):
             "/assets/texture-grain.jpg": ("assets/texture-grain.jpg", "image/jpeg"),
             "/styles/crt.css": ("styles/crt.css", "text/css; charset=utf-8"),
             "/styles/xp-cursors.css": ("styles/xp-cursors.css", "text/css; charset=utf-8"),
+            "/js/xp-cursor.js": ("js/xp-cursor.js", "application/javascript; charset=utf-8"),
             "/assets/cursors/arrow.png": ("assets/cursors/arrow.png", "image/png"),
             "/assets/cursors/hand.png": ("assets/cursors/hand.png", "image/png"),
             "/assets/cursors/text.png": ("assets/cursors/text.png", "image/png"),
@@ -1432,7 +1534,7 @@ def main(argv=None):
             if (form.get("anonymize_initials_present") or [""])[0] == "1":
                 anonymize_initials = (form.get("anonymize_initials") or [""])[0] == "yes"
             else:
-                anonymize_initials = (form.get("anonymize_initials") or ["yes"])[0] == "yes"
+                anonymize_initials = (form.get("anonymize_initials") or [""])[0] == "yes"
             if (form.get("label_self_as_you_present") or [""])[0] == "1":
                 label_self_as_you = (form.get("label_self_as_you") or [""])[0] == "yes"
             else:

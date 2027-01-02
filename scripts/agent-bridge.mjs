@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 
 let activeProc = null;
 let activeAbort = null;
+let activeSynthProc = null;
 const undoStack = new Map();
 const MAX_UNDO_ENTRIES = 12;
 
@@ -791,6 +792,223 @@ export function stopActiveAgentJob() {
     activeProc = null;
   }
   return stopped;
+}
+
+export function isAgentJobRunning() {
+  return Boolean(activeAbort || (activeProc && activeProc.exitCode === null));
+}
+
+export function stopActiveSynthesisJob() {
+  if (activeSynthProc && activeSynthProc.exitCode === null) {
+    try { activeSynthProc.kill('SIGTERM'); } catch {}
+    activeSynthProc = null;
+    return true;
+  }
+  activeSynthProc = null;
+  return false;
+}
+
+export function isSynthesisRunning() {
+  return Boolean(activeSynthProc && activeSynthProc.exitCode === null);
+}
+
+function buildOptionBSynthesisPrompt() {
+  return [
+    'You are running Step 4 (Option B consented semantic & photo synthesis) for a freshly extracted local Chatwrap archive.',
+    'The user already opted into Full Wrapped and gave explicit consent in scratch/chat-selection.json.',
+    '',
+    'STEPS (execute cleanly and exit when done):',
+    '1. Read scratch/analysis-brief.json (and scratch/redacted-excerpts.json only if you need extra verbatim receipts). NEVER touch ~/Library/Messages/chat.db.',
+    '2. Run: python3 scripts/search-photos.py --from-wrapped --top 4 --contact-sheet scratch/contact-sheets',
+    '   Match real photos from data/wrapped-data.json photos[] to each active month and peak burst so every landmark and chapter connects photos to what the chat was actually discussing.',
+    '3. Update data/wrapped-data.json in place, replacing every "Local placeholder" string with grounded prose in this chat\'s actual voice:',
+    '   - landmarks[0..11]: concise title (2-5 words), plain subtitle (1-2 sentences), takeaways (2-3 crisp bullets of what defined the month), chapters (1-3 narrative landmarks with date, title, summary, who, optional verbatim quote, quoteWho, and photoSrcs[] paths from that month), verbatim quote/quoteWho/quoteDate, and matched photo.',
+    '   - monthlySummaries[0..11]: mirror each month\'s title, subtitle, quote, quoteWho, quoteDate, photo.',
+    '   - peakMoments (5-6 AIM bursts): tab, title, date, stat, verbatim single-message lines[{who, time, text, react}], and matched photo/photoLabel.',
+    '   - principles (5 unwritten rules): num "01".."05", 3-6 word rule, 1-2 plain factual sentence detail, and 2-3 verbatim citations[{who, date, badge, quote}].',
+    '   - meta.closingQuote and meta.closingAttr: one real funny/earnest line from the chat.',
+    '4. Run: node scripts/validate-data.mjs and fix any schema or privacy error until it passes with exit code 0.',
+    '',
+    'STRICT VOICE & PRIVACY RULES:',
+    '- Plain, dry, specific prose. NO em-dashes (—), NO "Not X, but Y" or "Half the chat... the other half..." contrasts, NO rule-of-three wrap-ups, NO Substack/LinkedIn headlines, NO spliced "..." quotes.',
+    '- Natural English grammar for "You": ALWAYS write "your laptop", "you shipped", "you were" — NEVER write awkward third-person "You\'s", "You is", or "You was".',
+    '- Do NOT auto-redact workplaces, employers, or participant names during local build (keep them natural for the user\'s private 127.0.0.1 view; redaction happens on 06 Share Studio before exporting). Only preserve any explicit denylist ████ markers already in the excerpts.',
+    '- Do NOT edit scratch/build-status.json, do NOT run git commands, and do NOT print personal names, phone numbers, emails, or quotes in your final summary.',
+  ].join('\n');
+}
+
+function buildDeltaSynthesisPrompt(deltaInfo) {
+  const dirtyList = (deltaInfo.dirtyMonths || []).join(', ');
+  const added = Number(deltaInfo.addedMessages || 0);
+  return [
+    `You are running a FAST INCREMENTAL DELTA UPDATE (+${added} new messages) for an already-synthesized local Chatwrap archive.`,
+    `Existing narrative for all unchanged months has ALREADY been carried forward into data/wrapped-data.json.`,
+    `ONLY these month(s) received new messages or photos: [${dirtyList}].`,
+    '',
+    'FAST DELTA STEPS (do NOT rewrite unchanged months):',
+    `1. Read scratch/analysis-brief.json focusing ONLY on the dirty month(s) [${dirtyList}] (plus globalTopQuotes / peakBursts to see if anything new in [${dirtyList}] beats an existing highlight or principle). NEVER touch ~/Library/Messages/chat.db.`,
+    `2. If new photos arrived in [${dirtyList}], run: python3 scripts/search-photos.py --from-wrapped --top 4 --contact-sheet scratch/contact-sheets and match photos ONLY for [${dirtyList}].`,
+    `3. Update ONLY landmarks[] and monthlySummaries[] entries matching [${dirtyList}] in data/wrapped-data.json (refreshing title, subtitle, takeaways, chapters with photoSrcs & quoteWho, quote, and hero photo as needed to incorporate the new messages). Leave all other months completely untouched!`,
+    `4. Only add/update a peakMoment or principle citation if a new message from [${dirtyList}] genuinely outperforms an existing one.`,
+    '5. Run: node scripts/validate-data.mjs and confirm exit code 0.',
+    '',
+    'STRICT VOICE & PRIVACY RULES:',
+    '- Plain, dry, specific prose. NO em-dashes (—), NO "Not X, but Y", NO rule-of-three wrap-ups, NO spliced "..." quotes.',
+    '- Natural English grammar for "You": write "your laptop", "you built", NEVER "You\'s" or "You is".',
+    '- Do NOT auto-redact workplaces, employers, or participant names during local build (redaction happens on 06 Share Studio).',
+    '- Do NOT edit scratch/build-status.json, do NOT run git commands, and do NOT print personal names or quotes.',
+  ].join('\n');
+}
+
+export async function runAutoOptionBSynthesis({ rootDir, onProgress, deltaInfo = null } = {}) {
+  if (process.env.CHATWRAP_DISABLE_AUTO_SYNTH === '1') {
+    return { ok: false, reason: 'disabled' };
+  }
+  const selPath = path.join(rootDir, 'scratch', 'chat-selection.json');
+  const briefPath = path.join(rootDir, 'scratch', 'analysis-brief.json');
+  const wrappedPath = path.join(rootDir, 'data', 'wrapped-data.json');
+  if (!fs.existsSync(selPath) || !fs.existsSync(briefPath) || !fs.existsSync(wrappedPath)) {
+    return { ok: false, reason: 'missing_inputs' };
+  }
+  let sel;
+  try {
+    sel = JSON.parse(fs.readFileSync(selPath, 'utf8'));
+  } catch {
+    return { ok: false, reason: 'invalid_selection' };
+  }
+  if (sel?.mode !== 'full_consented' || !sel?.consent) {
+    return { ok: false, reason: 'not_consented' };
+  }
+
+  const detected = await detectAgentEngines();
+  const preferredId = detected.hostEngine && detected.hostEngine !== 'ollama' && detected.hostEngine !== 'copy'
+    ? detected.hostEngine
+    : '';
+  const chosen = (preferredId && detected.engines.find(e => e.id === preferredId && e.available && e.canEdit))
+    || detected.engines.find(e => e.available && e.canEdit);
+  if (!chosen) {
+    return { ok: false, reason: 'no_agent_cli' };
+  }
+  const bin = detected.bins[chosen.id];
+  if (!bin) return { ok: false, reason: 'no_agent_cli' };
+
+  stopActiveSynthesisJob();
+
+  const isDelta = Boolean(deltaInfo && Array.isArray(deltaInfo.dirtyMonths) && deltaInfo.dirtyMonths.length > 0);
+  const prompt = isDelta ? buildDeltaSynthesisPrompt(deltaInfo) : buildOptionBSynthesisPrompt();
+  let cmdArgs = [];
+  let useStdin = false;
+  if (chosen.id === 'agy') {
+    cmdArgs = ['--mode', 'auto', '--sandbox', '--disable-slash-commands', '--output-format', 'stream-json', '--print', prompt];
+    useStdin = false;
+  } else if (chosen.id === 'claude') {
+    cmdArgs = [
+      '-p',
+      '--permission-mode', 'acceptEdits',
+      '--allowedTools',
+      'Read,Edit,Write,Glob,Grep,Bash(python3 scripts/search-photos.py *),Bash(python3 scripts/query-archive.py *),Bash(node scripts/validate-data.mjs *)',
+      '--output-format', 'stream-json',
+      '--verbose',
+    ];
+    useStdin = true;
+  } else if (chosen.id === 'codex') {
+    cmdArgs = ['exec', '--full-auto', '--json', '--color', 'never', '-C', rootDir, '-'];
+    useStdin = true;
+  } else {
+    return { ok: false, reason: 'unsupported_engine' };
+  }
+
+  const env = { ...process.env };
+  delete env.CLAUDECODE;
+
+  const startLabel = isDelta
+    ? `Updating ${deltaInfo.dirtyMonths.join(', ')} (+${Number(deltaInfo.addedMessages || 0).toLocaleString('en-US')} new msgs) via ${chosen.label}...`
+    : `Running semantic & photo analysis via ${chosen.label}...`;
+  onProgress?.({ progress: 74, label: startLabel });
+
+  return new Promise((resolve) => {
+    const child = spawn(bin, cmdArgs, {
+      cwd: rootDir,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    activeSynthProc = child;
+
+    let pct = 74;
+    let settled = false;
+    let stdoutBuf = '';
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      if (activeSynthProc === child) activeSynthProc = null;
+      resolve(result);
+    };
+
+    // Guardrail timeout: 6 minutes max for large chats
+    const timeoutId = setTimeout(() => {
+      try { child.kill('SIGTERM'); } catch {}
+      finish({ ok: false, reason: 'timeout', engine: chosen.id });
+    }, 360_000);
+
+    const handleLine = (raw) => {
+      const line = raw.trim();
+      if (!line) return;
+      try {
+        const obj = JSON.parse(line);
+        const rawStr = JSON.stringify(obj).toLowerCase();
+        if (rawStr.includes('search-photos')) {
+          pct = Math.max(pct, 81);
+          onProgress?.({ progress: pct, label: 'Matching photos to monthly stories & bursts...' });
+        } else if (rawStr.includes('wrapped-data.json')) {
+          pct = Math.max(pct, 88);
+          onProgress?.({ progress: pct, label: 'Writing monthly takeaways, bursts & core principles...' });
+        } else if (rawStr.includes('validate-data')) {
+          pct = Math.max(pct, 95);
+          onProgress?.({ progress: pct, label: 'Running final privacy & schema checks...' });
+        }
+      } catch {}
+    };
+
+    child.stdout.on('data', (chunk) => {
+      stdoutBuf += chunk.toString('utf8');
+      let nl;
+      while ((nl = stdoutBuf.indexOf('\n')) !== -1) {
+        handleLine(stdoutBuf.slice(0, nl));
+        stdoutBuf = stdoutBuf.slice(nl + 1);
+      }
+    });
+    child.stderr.on('data', () => {});
+    child.on('error', () => finish({ ok: false, reason: 'spawn_error', engine: chosen.id }));
+    child.on('close', (code) => {
+      if (stdoutBuf.trim()) handleLine(stdoutBuf);
+      if (code !== 0) {
+        finish({ ok: false, reason: 'agent_failed', engine: chosen.id, code });
+        return;
+      }
+      // Verify placeholders were actually replaced
+      try {
+        const raw = fs.readFileSync(wrappedPath, 'utf8');
+        if (raw.includes('Local placeholder')) {
+          finish({ ok: false, reason: 'incomplete_synthesis', engine: chosen.id });
+          return;
+        }
+      } catch {
+        finish({ ok: false, reason: 'read_error', engine: chosen.id });
+        return;
+      }
+      finish({ ok: true, engine: chosen.id });
+    });
+
+    if (useStdin) {
+      try {
+        child.stdin.write(prompt);
+        child.stdin.end();
+      } catch {}
+    } else {
+      try { child.stdin.end(); } catch {}
+    }
+  });
 }
 
 export async function handleAgentChatSSE(req, res, { rootDir, activeSlotDir, body }) {
