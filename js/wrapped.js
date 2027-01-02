@@ -548,8 +548,39 @@ let pristineStageHtml = '';
 let activeAppAbort = null;
 let activeCleanupFns = [];
 let chatSwitchSeq = 0;
+let captureActiveChatState = null;
+
+const CHAT_STATE_KEY = 'cw-chat-view-states-v1';
+const chatViewStates = new Map();
+try {
+  const raw = sessionStorage.getItem(CHAT_STATE_KEY);
+  if (raw) {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (k && v && typeof v === 'object') chatViewStates.set(k, v);
+      }
+    }
+  }
+} catch {}
+
+function saveChatViewState(chatId, st) {
+  if (!chatId || !st) return;
+  chatViewStates.set(chatId, st);
+  try {
+    sessionStorage.setItem(CHAT_STATE_KEY, JSON.stringify(Object.fromEntries(chatViewStates)));
+  } catch {}
+}
+
+function loadChatViewState(chatId) {
+  return (chatId && chatViewStates.get(chatId)) || null;
+}
 
 function teardownChatSession() {
+  if (typeof captureActiveChatState === 'function') {
+    try { captureActiveChatState(); } catch {}
+    captureActiveChatState = null;
+  }
   if (activeAppAbort) {
     try { activeAppAbort.abort(); } catch {}
     activeAppAbort = null;
@@ -668,11 +699,13 @@ async function boot() {
   await mountChatSession();
 }
 
-async function mountChatSession({ preserveView = null } = {}) {
+async function mountChatSession({ chatId = null, preserveView = null } = {}) {
   const mySeq = ++chatSwitchSeq;
   const data = await fetch('data/wrapped-data.json', { cache: 'no-store' }).then(r => r.json());
   if (mySeq !== chatSwitchSeq) return;
   const landGeo = cachedLandGeo;
+  let currentChatKey = chatId || '';
+  const restored = currentChatKey ? loadChatViewState(currentChatKey) : null;
 
   const abortCtrl = new AbortController();
   activeAppAbort = abortCtrl;
@@ -750,6 +783,7 @@ async function mountChatSession({ preserveView = null } = {}) {
       .then(r => (r.ok ? r.json() : null))
       .then(info => {
         if (sig.aborted || !info || !Array.isArray(info.chats)) return;
+        if (info.activeId) currentChatKey = info.activeId;
         const stripEl = document.getElementById('xp-chat-strip');
         const tabsEl = document.getElementById('xp-chat-tabs');
         const backBtn = document.getElementById('btn-pick-chat');
@@ -797,9 +831,7 @@ async function mountChatSession({ preserveView = null } = {}) {
               if (pickerInlineOpen) closeInlinePicker();
               return;
             }
-            const nextView = pickerInlineOpen
-              ? (VIEW_ORDER.includes(lastContentView) ? lastContentView : 'map')
-              : (VIEW_ORDER.includes(activeView) ? activeView : 'map');
+            if (info.activeId) currentChatKey = info.activeId;
             tabsEl.querySelectorAll('.xp-chat-tab').forEach(b => {
               const isTarget = b === btn;
               b.classList.toggle('on', isTarget);
@@ -815,7 +847,7 @@ async function mountChatSession({ preserveView = null } = {}) {
               });
               if (resp.ok) {
                 teardownChatSession();
-                await mountChatSession({ preserveView: nextView });
+                await mountChatSession({ chatId: targetId });
                 return;
               }
             } catch {}
@@ -4676,15 +4708,119 @@ async function mountChatSession({ preserveView = null } = {}) {
   onCleanup(() => {
     stopTour();
     if (animHandle) { cancelAnimationFrame(animHandle); animHandle = 0; }
+    captureActiveChatState = null;
   });
 
-  // Initial render (fit cleanly to January 2026's actual available geotagged content)
+  // Register live per-chat workspace state snapshotter (plain data only — zero DOM refs)
+  captureActiveChatState = () => {
+    if (!currentChatKey) return;
+    const savedView = pickerInlineOpen
+      ? (VIEW_ORDER.includes(lastContentView) ? lastContentView : 'map')
+      : (VIEW_ORDER.includes(activeView) ? activeView : 'map');
+    saveChatViewState(currentChatKey, {
+      view: savedView,
+      currentDay,
+      mapTimeScope,
+      mapFilterWho,
+      lmTimelineOpen,
+      photoFilterWho,
+      photoDensity,
+      photosScrollTop: photosScroll ? photosScroll.scrollTop : 0,
+      vaultCat,
+      vaultWho,
+      vaultMonth,
+      vaultDom,
+      vaultQuery,
+      vaultSort,
+      vaultViewMode,
+      vaultScrollTop: vaultWrapEl ? vaultWrapEl.scrollTop : 0,
+      activeAimIdx,
+      aimFilterWho,
+      prCiteIdx: [...prCiteIdx],
+    });
+  };
+
+  // Restore this chat tab's own independent workspace state (new/unvisited tabs start on 01 Map)
+  if (restored) {
+    if (typeof restored.currentDay === 'number' && daily.length) {
+      currentDay = Math.max(0, Math.min(daily.length - 1, Math.floor(restored.currentDay)));
+      daySlider.value = String(currentDay);
+    }
+    if (restored.mapTimeScope === 'month' || restored.mapTimeScope === 'ytd') {
+      mapTimeScope = restored.mapTimeScope;
+      document.querySelectorAll('#time-scope-pills button').forEach(b => {
+        const isOn = b.dataset.scope === mapTimeScope;
+        b.classList.toggle('on', isOn);
+        b.setAttribute('aria-pressed', String(isOn));
+      });
+    }
+    if (restored.mapFilterWho && MEMBER_IDS.includes(restored.mapFilterWho)) {
+      mapFilterWho = restored.mapFilterWho;
+    }
+    if (restored.photoFilterWho && (restored.photoFilterWho === 'all' || MEMBER_IDS.includes(restored.photoFilterWho))) {
+      photoFilterWho = restored.photoFilterWho;
+      document.querySelectorAll('#photo-who-filters button[data-who]').forEach(b => b.classList.toggle('on', b.dataset.who === photoFilterWho));
+    }
+    if (['large', 'medium', 'dense'].includes(restored.photoDensity)) {
+      photoDensity = restored.photoDensity;
+      document.querySelectorAll('#photo-density button').forEach(b => b.classList.toggle('on', b.dataset.dens === photoDensity));
+      photosScroll.classList.remove('dens-large', 'dens-medium', 'dens-dense');
+      photosScroll.classList.add(`dens-${photoDensity}`);
+    }
+    if (typeof restored.vaultCat === 'string') vaultCat = restored.vaultCat;
+    if (restored.vaultWho && (restored.vaultWho === 'all' || MEMBER_IDS.includes(restored.vaultWho))) {
+      vaultWho = restored.vaultWho;
+      document.querySelectorAll('#vault-who button').forEach(b => b.classList.toggle('on', b.dataset.who === vaultWho));
+    }
+    if (typeof restored.vaultMonth === 'string') vaultMonth = restored.vaultMonth;
+    if (typeof restored.vaultDom === 'string') vaultDom = restored.vaultDom;
+    if (typeof restored.vaultQuery === 'string') {
+      vaultQuery = restored.vaultQuery;
+      if (vaultSearchEl) vaultSearchEl.value = vaultQuery;
+    }
+    if (['top', 'newest', 'oldest'].includes(restored.vaultSort)) {
+      vaultSort = restored.vaultSort;
+      if (vaultSortEl) vaultSortEl.value = vaultSort;
+    }
+    if (restored.vaultViewMode === 'gallery' || restored.vaultViewMode === 'list') {
+      vaultViewMode = restored.vaultViewMode;
+      document.querySelectorAll('#vault-view-toggle button').forEach(b => b.classList.toggle('on', b.dataset.mode === vaultViewMode));
+    }
+    if (restored.aimFilterWho && MEMBER_IDS.includes(restored.aimFilterWho)) {
+      aimFilterWho = restored.aimFilterWho;
+      renderAimBuddyList();
+    }
+    if (typeof restored.activeAimIdx === 'number' && peakMoments.length) {
+      renderAimLog(restored.activeAimIdx);
+    }
+    if (Array.isArray(restored.prCiteIdx) && restored.prCiteIdx.length === prCiteIdx.length) {
+      for (let i = 0; i < prCiteIdx.length; i++) {
+        prCiteIdx[i] = Number(restored.prCiteIdx[i] || 0);
+        updatePrincipleCard(i);
+      }
+    }
+  }
+
+  // Initial render (fit cleanly to selected month's actual available geotagged content)
   updateTelemetry();
+  if (restored?.lmTimelineOpen) setLmTimelineOpen(true);
   syncMapSize();
   fitMapToSelectedTime({ snap: true });
   drawWave();
-  if (preserveView && preserveView !== 'map' && VIEW_ORDER.includes(preserveView)) {
-    switchView(preserveView);
+
+  const targetView = (restored && VIEW_ORDER.includes(restored.view))
+    ? restored.view
+    : (preserveView && VIEW_ORDER.includes(preserveView) ? preserveView : 'map');
+  if (targetView !== 'map') {
+    switchView(targetView);
+    if (targetView === 'photos' && restored?.photosScrollTop) {
+      requestAnimationFrame(() => { if (!sig.aborted && photosScroll) photosScroll.scrollTop = restored.photosScrollTop; });
+    } else if (targetView === 'vault' && restored?.vaultScrollTop) {
+      void ensureVaultLoaded().then(() => {
+        if (sig.aborted) return;
+        requestAnimationFrame(() => { if (!sig.aborted && vaultWrapEl) vaultWrapEl.scrollTop = restored.vaultScrollTop; });
+      });
+    }
   }
   void ensureVaultLoaded();
   window.dispatchEvent(new CustomEvent('chatwrap:chat-switched'));
