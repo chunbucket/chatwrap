@@ -808,10 +808,11 @@ def build_analysis_brief(
             break
 
     compact_bursts = []
-    for bi, b in enumerate(peak_bursts[:8]):
+    for bi, b in enumerate(peak_bursts[:12]):
         lines = b.get("lines") or []
         compact_bursts.append({
             "burstId": bi,
+            "kind": b.get("kind", "highlight"),
             "date": b.get("date", ""),
             "month": str(b.get("date", ""))[:7],
             "stat": b.get("stat", ""),
@@ -820,7 +821,7 @@ def build_analysis_brief(
                 {
                     "who": ln.get("who", ""),
                     "time": ln.get("time", ""),
-                    "text": (ln.get("text") or "")[:160],
+                    "text": (ln.get("text") or "")[:155],
                     "react": ln.get("react", ""),
                 }
                 for ln in lines[:12]
@@ -1273,55 +1274,226 @@ def format_react_label(counts: dict) -> str:
     return " ".join(parts[:3])
 
 
+SHOCK_LAUGH_RE = re.compile(
+    r"(?:\b(?:lmao+|lmfao+|rofl|dead+|crying|insane|crazy|unhinged|wild+|diabolical|foul|"
+    r"cooked|no\s+way|aint\s+no\s+way|ain't\s+no\s+way|wait\s+what|bro\s+what|wtf+|wth|"
+    r"holy\s+shit|no\s+shot|cap|bruh+|hell\s+nah|banged|hooked\s+up|arrested|crashed\s+out|"
+    r"legendary|iconic|cinema|peak|screaming)\b|[😂💀😭🤯😱🤣🔥‼️]|(?:\?{3,}|!{3,}))",
+    re.I,
+)
+
+
+def _msg_shock_score(ex: dict) -> float:
+    txt = str(ex.get("text") or "")
+    if not txt:
+        return 0.0
+    hits = len(SHOCK_LAUGH_RE.findall(txt))
+    caps_words = sum(1 for w in re.findall(r"\b[A-Z]{4,}\b", txt) if w not in {"HTTP", "HTTPS", "HTML", "JSON", "LMAO", "LMFAO"})
+    rlbl = str(ex.get("reactLabel") or "")
+    laugh_tb = 1.5 if ("😂" in rlbl or "‼️" in rlbl or "❓" in rlbl) else 0.0
+    return min(4.0, hits * 1.1) + min(2.0, caps_words * 0.7) + laugh_tb
+
+
+def _clip_around_climax(win: list, clip_len: int = 12) -> list:
+    if len(win) <= clip_len:
+        return win
+    best_idx = 0
+    best_sc = -1.0
+    for idx, x in enumerate(win):
+        sc = (
+            int(x.get("reacts", 0)) * 3.5
+            + int(x.get("replies", 0)) * 2.5
+            + _msg_shock_score(x) * 2.0
+            + (1.2 if 50 <= len(str(x.get("text") or "")) <= 240 else 0.0)
+        )
+        if sc > best_sc:
+            best_sc = sc
+            best_idx = idx
+    start = max(0, best_idx - 3)
+    end = start + clip_len
+    if end > len(win):
+        end = len(win)
+        start = max(0, end - clip_len)
+    return win[start:end]
+
+
 def detect_peak_bursts(excerpts: list, max_bursts: int = 20):
-    """Find distinct 5-minute high-energy group bursts ranked by velocity, senders, tapbacks, and hype."""
+    """
+    Surface genuinely memorable chat highlights across 3 complementary detectors
+    instead of letting raw 5-minute logistical spam drown out real lore:
+    1. Storytime & Shock windows (adaptive 12-min windows scored by laugh/shock
+       density, tapback density, narrative substance + stunned replies, and sublinear
+       log2(volume) so 76-text spam cannot bury a 15-text legendary story).
+    2. Bombshell single-message anchors (highest-reacted / most-replied / wild
+       confessions with immediate group shock replies, even outside rapid-fire bursts).
+    3. Classic 5-minute rapid-fire group chaos.
+    Every selected clip is centered around its reaction/shock climax and diversified
+    across months (max 2 per month, 6h minimum separation).
+    """
     if not excerpts:
         return []
     n = len(excerpts)
-    candidates = []
-    j = 0
+    shock_arr = [_msg_shock_score(x) for x in excerpts]
+
+    story_cands = []
+    chaos_cands = []
+    anchor_cands = []
+
+    # 1. Adaptive 12-minute Storytime / Comedy / Shock windows
+    j12 = 0
     for i in range(n):
         t0 = excerpts[i].get("_ts", 0)
         if not t0:
             continue
-        while j < n and (excerpts[j].get("_ts", 0) - t0) <= 300:
-            j += 1
-        win = excerpts[i:j]
-        if len(win) < 7:
+        while j12 < n and (excerpts[j12].get("_ts", 0) - t0) <= 720:
+            j12 += 1
+        win_len = j12 - i
+        if win_len < 6:
             continue
+        win = excerpts[i:j12]
         senders = {x["who"] for x in win}
         if len(senders) < 2:
             continue
-        reacts_sum = sum(x.get("reacts", 0) for x in win)
-        hype = sum(1 for x in win if ("!" in x["text"] or "?" in x["text"] or sum(1 for ch in x["text"] if ch.isupper()) >= 6))
-        score = len(win) + 3.0 * len(senders) + 2.2 * reacts_sum + 1.2 * hype
-        candidates.append((score, t0, i, j))
-    candidates.sort(key=lambda c: -c[0])
+
+        reacts_sum = sum(int(x.get("reacts", 0)) for x in win)
+        replies_sum = sum(int(x.get("replies", 0)) for x in win)
+        shock_sum = sum(shock_arr[i:j12])
+        shock_senders = {excerpts[k]["who"] for k in range(i, j12) if shock_arr[k] >= 1.0}
+        story_msgs = sum(1 for x in win if len(str(x.get("text") or "")) >= 55 and not str(x.get("text") or "").lower().startswith("http"))
+        laugh_tb = sum(1 for x in win if "😂" in str(x.get("reactLabel") or "") or "‼️" in str(x.get("reactLabel") or ""))
+        turns = sum(1 for k in range(i + 1, j12) if excerpts[k]["who"] != excerpts[k - 1]["who"])
+
+        react_density = reacts_sum / float(win_len)
+        shock_density = shock_sum / float(win_len)
+        # Storytime synergy: real narrative sentences + multiple people reacting/freaking out
+        story_synergy = 8.0 if (story_msgs >= 2 and len(shock_senders) >= 2) else (3.5 if (story_msgs >= 1 and shock_sum >= 3.0) else 0.0)
+        group_bonus = 7.0 if len(senders) >= 3 else 0.0
+
+        score = (
+            math.log2(1 + win_len) * 3.8
+            + reacts_sum * 3.6
+            + react_density * 22.0
+            + laugh_tb * 2.5
+            + replies_sum * 2.2
+            + shock_sum * 2.4
+            + shock_density * 14.0
+            + len(shock_senders) * 4.0
+            + min(8.0, story_msgs * 1.4)
+            + story_synergy
+            + group_bonus
+            + min(6.0, turns * 0.45)
+        )
+        story_cands.append((score, t0, i, j12, "storytime"))
+
+    # 2. Bombshell single-message anchors (catches legendary moments even at slower pace!)
+    for idx in range(n):
+        x = excerpts[idx]
+        t_cur = x.get("_ts", 0)
+        if not t_cur:
+            continue
+        r = int(x.get("reacts", 0))
+        rep = int(x.get("replies", 0))
+        txt = str(x.get("text") or "")
+        sh = shock_arr[idx]
+        # Look at next 6 messages within 25 minutes for stunned/laughing group reactions
+        follow_end = idx + 1
+        while follow_end < min(n, idx + 8) and (excerpts[follow_end].get("_ts", 0) - t_cur) <= 1500:
+            follow_end += 1
+        follow_shock = sum(shock_arr[idx + 1 : follow_end])
+        follow_senders = {excerpts[k]["who"] for k in range(idx + 1, follow_end) if excerpts[k]["who"] != x["who"]}
+        if not follow_senders:
+            continue
+        if r < 2 and rep < 2 and (follow_shock < 3.5 or len(txt) < 35):
+            continue
+        a_start = max(0, idx - 3)
+        while a_start < idx and (t_cur - excerpts[a_start].get("_ts", 0)) > 900:
+            a_start += 1
+        a_end = min(n, max(follow_end, idx + 8))
+        while a_end > idx + 2 and (excerpts[a_end - 1].get("_ts", 0) - t_cur) > 1500:
+            a_end -= 1
+        if a_end - a_start < 4:
+            continue
+        a_score = (
+            r * 6.5
+            + rep * 4.5
+            + follow_shock * 3.8
+            + len(follow_senders) * 5.0
+            + (3.5 if 45 <= len(txt) <= 260 else 0.0)
+            + sh * 2.0
+        )
+        anchor_cands.append((a_score, t_cur, a_start, a_end, "bombshell"))
+
+    # 3. Classic 5-minute rapid-fire group chaos
+    j5 = 0
+    for i in range(n):
+        t0 = excerpts[i].get("_ts", 0)
+        if not t0:
+            continue
+        while j5 < n and (excerpts[j5].get("_ts", 0) - t0) <= 300:
+            j5 += 1
+        win_len = j5 - i
+        if win_len < 8:
+            continue
+        win = excerpts[i:j5]
+        senders = {x["who"] for x in win}
+        if len(senders) < 2:
+            continue
+        reacts_sum = sum(int(x.get("reacts", 0)) for x in win)
+        shock_sum = sum(shock_arr[i:j5])
+        c_score = math.log2(1 + win_len) * 6.0 + len(senders) * 4.0 + reacts_sum * 2.5 + shock_sum * 1.8
+        chaos_cands.append((c_score, t0, i, j5, "chaos"))
+
+    story_cands.sort(key=lambda c: -c[0])
+    anchor_cands.sort(key=lambda c: -c[0])
+    chaos_cands.sort(key=lambda c: -c[0])
+
+    # Interleave the 3 streams so Storytime + Bombshell + Chaos all get fair representation
     chosen = []
     chosen_ts = []
-    for score, t0, i, j in candidates:
-        if any(abs(t0 - ct) < 6 * 3600 for ct in chosen_ts):
-            continue
-        win = excerpts[i:j]
-        span_min = max(1, int(round((win[-1]["_ts"] - win[0]["_ts"]) / 60.0)))
-        senders = {x["who"] for x in win}
-        reacts_sum = sum(x.get("reacts", 0) for x in win)
-        lines = []
-        for x in win[:18]:
-            ln = {"who": x["who"], "time": x["time"], "text": x["text"]}
-            if x.get("reactLabel"):
-                ln["react"] = x["reactLabel"]
-            lines.append(ln)
-        chosen.append({
-            "date": win[0]["date"],
-            "startTime": win[0]["time"],
-            "score": round(score, 1),
-            "stat": f"{len(win)} texts in {span_min} min · {len(senders)} buddies · {reacts_sum} tapbacks",
-            "lines": lines,
-        })
-        chosen_ts.append(t0)
-        if len(chosen) >= max_bursts:
-            break
+    month_used = {}
+
+    def try_take(cand_list, target_quota, max_per_month=2):
+        taken = 0
+        for score, t0, i, j, kind in cand_list:
+            if len(chosen) >= max_bursts or taken >= target_quota:
+                break
+            if any(abs(t0 - ct) < 6 * 3600 for ct in chosen_ts):
+                continue
+            win = excerpts[i:j]
+            mo_key = str(win[0].get("date") or "")[:7]
+            if month_used.get(mo_key, 0) >= max_per_month:
+                continue
+            clipped = _clip_around_climax(win, clip_len=12)
+            span_min = max(1, int(round((clipped[-1]["_ts"] - clipped[0]["_ts"]) / 60.0)))
+            senders = {x["who"] for x in win}
+            reacts_sum = sum(int(x.get("reacts", 0)) for x in win)
+            lines = []
+            for x in clipped:
+                ln = {"who": x["who"], "time": x["time"], "text": x["text"]}
+                if x.get("reactLabel"):
+                    ln["react"] = x["reactLabel"]
+                lines.append(ln)
+            chosen.append({
+                "kind": kind,
+                "date": clipped[0]["date"],
+                "startTime": clipped[0]["time"],
+                "score": round(score, 1),
+                "stat": f"{len(win)} texts in {span_min} min · {len(senders)} buddies · {reacts_sum} tapbacks",
+                "lines": lines,
+            })
+            chosen_ts.append(t0)
+            month_used[mo_key] = month_used.get(mo_key, 0) + 1
+            taken += 1
+
+    # Prioritize storytimes & bombshells first, then rapid-fire chaos, then fill remaining slots
+    try_take(story_cands, max(6, max_bursts // 2), max_per_month=2)
+    try_take(anchor_cands, max(4, max_bursts // 4), max_per_month=2)
+    try_take(chaos_cands, max(3, max_bursts // 5), max_per_month=2)
+    if len(chosen) < max_bursts:
+        try_take(story_cands, max_bursts, max_per_month=4)
+        try_take(anchor_cands, max_bursts, max_per_month=4)
+        try_take(chaos_cands, max_bursts, max_per_month=4)
+
     return chosen
 
 

@@ -853,7 +853,7 @@ function buildCoreSynthesisPrompt(brief) {
   };
   return [
     `You are synthesizing Highlights (AIM bursts), 5 Core Principles, and closing metadata for a ${brief.year} Chatwrap archive.`,
-    '- For `peakMoments`, pick 5-6 distinct bursts from `peakBursts` and reference each by its integer `burstId` (do NOT re-type the lines — the patcher copies exact verbatim lines from `burstId`!).',
+    '- For `peakMoments`, pick the 5-6 genuinely WILDEST, FUNNIEST, most unforgettable moments from `peakBursts` (strongly prefer unhinged storytimes, legendary confessions, roast sessions, and all-group lore over mundane scheduling/logistics chatter!) and reference each by its integer `burstId` (do NOT re-type the lines — the patcher copies exact verbatim lines from `burstId`!).',
     '- For `principles`, write 5 sharp unwritten rules backed by 2-3 `qid` citations from `quotesByMember` + `globalTopQuotes`. BALANCE VOICES across all active members: never let one person\'s tapbacks dominate all 5 cards (especially leading citation #1 on each card — rotate speakers across the 5 rules!).',
     '- For `meta.closingQid`, pick one funny or earnest `qid` from the chat.',
     '',
