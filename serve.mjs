@@ -471,12 +471,10 @@ function snapshotRootChat(forceActivate = false) {
     ? String(wd.meta.yearLabel || 'All Time')
     : String(year);
   const slotSuffix = wd.meta.scope === 'all_time' ? 'all' : String(year);
-  // Avoid creating a synthetic placeholder slot once real local chats exist
-  const existingSlots = fs.existsSync(CHATS_DIR)
-    ? fs.readdirSync(CHATS_DIR).filter(name => isValidSlotId(name) && fs.existsSync(path.join(CHATS_DIR, name, 'wrapped-data.json')))
-    : [];
+  // Never snapshot the bundled synthetic demo (WAGMI / SUNSET CLUB) into scratch/chats/
+  // as a fake user tab — static demo previews read root data/ directly.
   const isSyntheticDemo = title === 'WAGMI' || title === 'SUNSET CLUB' || String(wd.meta.subtitle || '').includes('Synthetic Demo');
-  if (isSyntheticDemo && existingSlots.length > 0) {
+  if (isSyntheticDemo) {
     return null;
   }
 
@@ -845,8 +843,9 @@ function listSavedChats() {
       }
     }
   }
+  const DEMO_SLOT_IDS = new Set(['sunset-club-2026', 'wagmi-2026']);
   const hasRealChats = chats.some(c => /^chat-\d+-/.test(c.id));
-  const filtered = hasRealChats ? chats.filter(c => c.id !== 'sunset-club-2026') : chats;
+  const filtered = hasRealChats ? chats.filter(c => !DEMO_SLOT_IDS.has(c.id)) : chats.filter(c => !DEMO_SLOT_IDS.has(c.id));
   filtered.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
   const openChats = filtered.filter(c => !closedChatIds.has(c.id));
   if (activeChatId && !openChats.some(c => c.id === activeChatId)) {
