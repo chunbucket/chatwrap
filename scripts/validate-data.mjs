@@ -65,11 +65,23 @@ export function validateWrappedBundle(rootDir = ROOT, { denylistFile = process.e
     if (wd[key] == null) errors.push(`wrapped-data.json missing required key: ${key}`);
   }
 
-  if (Array.isArray(wd.monthlySummaries) && wd.monthlySummaries.length !== 12) {
-    errors.push(`monthlySummaries must have 12 entries (found ${wd.monthlySummaries.length})`);
+  const isAllTime = wd.meta?.scope === 'all_time';
+  if (Array.isArray(wd.monthlySummaries)) {
+    if (isAllTime) {
+      if (wd.monthlySummaries.length < 1) errors.push('monthlySummaries must have at least 1 entry in all_time mode');
+    } else if (wd.monthlySummaries.length !== 12) {
+      errors.push(`monthlySummaries must have 12 entries (found ${wd.monthlySummaries.length})`);
+    }
   }
-  if (Array.isArray(wd.landmarks) && wd.landmarks.length !== 12) {
-    errors.push(`landmarks must have 12 month-by-month entries Jan..Dec (found ${wd.landmarks.length})`);
+  if (Array.isArray(wd.landmarks)) {
+    if (isAllTime) {
+      if (wd.landmarks.length < 1) errors.push('landmarks must have at least 1 entry in all_time mode');
+      if (Array.isArray(wd.monthlySummaries) && wd.landmarks.length !== wd.monthlySummaries.length) {
+        errors.push(`landmarks (${wd.landmarks.length}) and monthlySummaries (${wd.monthlySummaries.length}) must have matching lengths`);
+      }
+    } else if (wd.landmarks.length !== 12) {
+      errors.push(`landmarks must have 12 month-by-month entries Jan..Dec (found ${wd.landmarks.length})`);
+    }
   }
   if (!Array.isArray(wd.peakMoments)) {
     errors.push('peakMoments must be an array');
@@ -131,6 +143,14 @@ export function validateWrappedBundle(rootDir = ROOT, { denylistFile = process.e
   }
   for (const lm of wd.landmarks || []) {
     checkLocalMediaRef(lm.photo);
+    if (Array.isArray(lm.chapters)) {
+      for (const ch of lm.chapters) {
+        if (ch?.photo) checkLocalMediaRef(ch.photo);
+        if (Array.isArray(ch?.photoSrcs)) {
+          for (const s of ch.photoSrcs) checkLocalMediaRef(s);
+        }
+      }
+    }
   }
   if (fineGpsCount > 0) {
     errors.push(`Found ${fineGpsCount} coordinate(s) with finer-than-0.1-deg GPS precision (quantize to 0.1 deg for coarse privacy)`);

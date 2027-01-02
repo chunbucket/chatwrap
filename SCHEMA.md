@@ -1,22 +1,22 @@
 # Data & UI Contract (`SCHEMA.md`)
 
-The front end (`index.html` + `js/wrapped.js`) is 100% data-driven. Populating `data/wrapped-data.json` and `data/vault-data.json` updates every view, member filter, color class, title bar, Buddy List, and closing card without modifying HTML, CSS, or JS.
+The front end (`index.html` + `js/wrapped.js`) is 100% data-driven. Populating `data/wrapped-data.json` and `data/vault-data.json` updates every view, member filter, color class, title bar, and closing card without modifying HTML, CSS, or JS.
 
 ## 1. `data/wrapped-data.json`
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `meta` | `object` | `{ title, year, subtitle?, closingQuote?, closingAttr?, members: [{ id, label?, color? }] }`. Supports 2–6+ members; member CSS classes (`.c-<id>`, leaderboard bars, photo badges, AIM handles) are injected dynamically at runtime. |
+| `meta` | `object` | `{ title, year, scope?, yearLabel?, subtitle?, closingQuote?, closingAttr?, members: [{ id, label?, color? }] }`. Supports DMs and 2–30+ member group chats, single year or `scope: "all_time"` (`yearLabel: "2023–2026"`). Member CSS classes (`.c-<id>`, leaderboard bars, photo badges, AIM handles) are injected dynamically at runtime. |
 | `totals` | `object` | `{ messages, tapbacks, threads, photos }` |
-| `daily` | `array` | 365/366 daily objects: `{ date: "YYYY-MM-DD", total: number, [memberId]: number }`. |
-| `monthlySummaries` | `string[12]` | One short narrative line per month (`Jan`..`Dec`) shown in the XP yellow InfoBar. |
+| `daily` | `array` | 365/366 daily objects (or full date span in `all_time` mode): `{ date: "YYYY-MM-DD", total: number, [memberId]: number }`. |
+| `monthlySummaries` | `string[]` | One short narrative line per period (`12` entries `Jan`..`Dec` for a single year, or matching `landmarks.length` in `all_time` mode) shown in the XP yellow InfoBar. |
 | `dailyLocs` | `array` | Optional daily city snapshots `{ date, [memberId]: city }`. |
-| `worldCities` | `array` | Coarse city dots for `Year to Date` mode: `{ city, lat, lon, count, firstDate }` (`lat`/`lon` quantized to `0.1°`). |
+| `worldCities` | `array` | Coarse city dots for `Year to Date` / `All Time` mode: `{ city, lat, lon, count, firstDate }` (`lat`/`lon` quantized to `0.1°`). |
 | `travelArcs` | `array` | Flight arcs: `{ date, who, from, to, lat1, lon1, lat2, lon2 }` (coarse `0.1°`). |
-| `landmarks` | `array[12]` | 12 month-by-month breakdowns (`Jan`..`Dec`): `{ month, date, dateLabel, city, cities, title, subtitle, quote, quoteWho, quoteDate, photo, msgCount, photoDate, photoCity, photoWho, photoCaption }`. Fresh load starts at index `0` (January). Empty `quote` (`""`) is omitted cleanly; empty `photo` (`""`) renders a neutral month placeholder; `cities` may be a string or string array. |
-| `peakMoments` | `array` | 2004 AIM highlight tabs: `{ tab, title, date, stat, photo?, photoLabel?, lines: [{ who, time, text, react? }] }`. May be `[]` in metadata-only Option A bundles (renders an intentional empty state). |
-| `principles` | `array` | Core principles: `{ num, rule, detail, citations: [{ who, date, badge, quote }] }`. May be `[]` in metadata-only Option A bundles (renders an intentional empty state + closing summary card). |
-| `photos` | `array` | Photo timeline + map pins: `{ src, date, month, who, city, lat, lon, caption?, reacts? }`. **`lat`/`lon` must be quantized to `0.1°` (~11 km) or `null`; local JPEGs must be EXIF/XMP-stripped.** |
+| `landmarks` | `array` | 12 month-by-month breakdowns (`Jan`..`Dec`, or active `YYYY-MM` periods in `all_time` mode): `{ month, date, dateLabel, city, cities, title, subtitle, takeaways?: string[], chapters?: [{ date, title, summary, who?, quote?, quoteWho?, photoSrcs?: string[] }], quote, quoteWho, quoteDate, photo, msgCount, photoDate, photoCity, photoWho, photoCaption }`. Fresh load starts at index `0`. Empty `quote` (`""`) is omitted cleanly; empty `photo` (`""`) renders a neutral month placeholder; `cities` may be a string or string array. |
+| `peakMoments` | `array` | 2004 AIM highlight tabs (retro opposing bubbles): `{ tab, title, date, stat, photo?, photoLabel?, lines: [{ who, time, text, react? }] }`. May be `[]` in metadata-only bundles (renders an intentional empty state). |
+| `principles` | `array` | Core principles: `{ num, rule, detail, citations: [{ who, date, badge, quote }] }`. May be `[]` in metadata-only bundles (renders an intentional empty state + closing summary card). |
+| `photos` | `array` | Photo timeline + map pins: `{ src, date, month, who, city, lat, lon, caption?, context?, reacts? }`. **`lat`/`lon` must be quantized to `0.1°` (~11 km) or `null`; local JPEGs must be EXIF/XMP-stripped.** |
 
 Redacted strings wrapped in block characters (`████`) render automatically as solid black redaction bars via `colorize()`.
 
