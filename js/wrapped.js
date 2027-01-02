@@ -3180,9 +3180,10 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
     aimTitleEl.innerHTML = colorize(m.title);
     aimSubEl.innerHTML = `<button type="button" class="xp-date-jump" data-jump-date="${esc(m.date)}" title="Jump to ${esc(m.date)} on 01 Map &amp; Timeline">${esc(m.date)}</button> · ${colorize(m.stat)}`;
     aimWinTitleEl.textContent = `${CHAT_TITLE} — ${m.title} — Instant Message`;
+    const lastWho = m.lines[m.lines.length - 1]?.who || MEMBER_IDS[0] || 'A';
     aimTypingEl.textContent = aimFilterWho
       ? `Highlighting ${aimFilterWho} in room · click buddy again to clear`
-      : `${m.lines[m.lines.length - 1]?.who || MEMBER_IDS[0] || 'A'} was last active in room`;
+      : `${lastWho === 'You' ? 'You were' : `${lastWho} was`} last active in room`;
 
     aimTabsEl.innerHTML = peakMoments.map((mo, i) => `
       <button type="button" class="aim-tab ${i === activeAimIdx ? 'on' : ''}" data-idx="${i}" role="tab" aria-selected="${i === activeAimIdx}">
@@ -3193,22 +3194,53 @@ async function mountChatSession({ chatId = null, preserveView = null } = {}) {
       b.addEventListener('click', () => renderAimLog(Number(b.dataset.idx)));
     });
 
+    const lines = Array.isArray(m.lines) ? m.lines : [];
+    const isGroup = MEMBER_IDS.length > 2;
+    const firstQuote = lines[0]?.text || m.title || '';
+    const firstWho = lines[0]?.who || '';
+    let lastTime = '';
+    const bubbleParts = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      const prev = i > 0 ? lines[i - 1] : null;
+      const next = i < lines.length - 1 ? lines[i + 1] : null;
+      const curT = String(ln.time || '').trim();
+      const showTime = Boolean(curT && (i === 0 || (lastTime && curT !== lastTime && Math.abs((timeToMin(curT) ?? 0) - (timeToMin(lastTime) ?? 0)) >= 5)));
+      if (showTime) {
+        bubbleParts.push(`<div class="qctx-time-div">${esc(curT)}</div>`);
+      }
+      if (curT) lastTime = curT;
+
+      const me = isSelfSender(ln.who);
+      const prevSame = Boolean(prev && !showTime && prev.who === ln.who);
+      const nextT = next ? String(next.time || '').trim() : '';
+      const nextGap = Boolean(next && curT && nextT && curT !== nextT && Math.abs((timeToMin(nextT) ?? 0) - (timeToMin(curT) ?? 0)) >= 5);
+      const nextSame = Boolean(next && !nextGap && next.who === ln.who);
+      const showSender = !me && !prevSame && (isGroup || Boolean(ln.who));
+      const hi = aimFilterWho && ln.who === aimFilterWho;
+      const dim = aimFilterWho && ln.who !== aimFilterWho;
+      const rx = ln.react ? `<span class="qctx-rx">${esc(ln.react)}</span>` : '';
+      const whoCls = ln.who ? `c-${memberCssKey(ln.who)}` : '';
+      const rowCls = [
+        'qctx-line',
+        me ? 'is-me' : 'is-them',
+        prevSame ? 'cont-prev' : 'grp-start',
+        nextSame ? 'cont-next' : 'grp-end',
+        rx ? 'has-rx' : '',
+        hi ? 'is-hi' : '',
+        dim ? 'is-dim' : '',
+      ].filter(Boolean).join(' ');
+      const cleanLine = String(ln.text || '').trim();
+      bubbleParts.push(`<div class="${rowCls}">${showSender ? `<div class="qctx-sender ${whoCls}">${esc(ln.who)}</div>` : ''}<div class="qctx-bubble-row"><div class="qctx-bubble aim-ctx-bubble" role="button" tabindex="0" title="${esc(`${ln.who || ''} · ${m.date || ''} ${curT} — click to read surrounding thread`.trim())}" data-ctx-quote="${esc(cleanLine)}" data-ctx-date="${esc(m.date || '')}" data-ctx-who="${esc(ln.who || '')}"><span class="qctx-text">${formatQctxBubbleText(cleanLine)}</span>${rx}</div></div></div>`);
+    }
+
     aimTransEl.innerHTML = `
-      <div class="aim-sys">*** Topic: "${colorize(m.title)}" (${esc(m.date)})</div>
-      ${m.lines.map(ln => {
-        const hi = aimFilterWho && ln.who === aimFilterWho;
-        const dim = aimFilterWho && ln.who !== aimFilterWho;
-        return `
-        <div class="aim-line${hi ? ' is-hi' : ''}${dim ? ' is-dim' : ''}">
-          <div class="aim-who-col">
-            <span class="aim-handle m-${memberCssKey(ln.who)}">${esc(ln.who)}:</span>
-            <span class="aim-ts">${esc(ln.time || '')}</span>
-          </div>
-          <div class="aim-txt">${colorize(ln.text)}</div>
-          ${ln.react ? `<span class="aim-react">${esc(ln.react)}</span>` : '<span></span>'}
-        </div>
-      `;
-      }).join('')}
+      <div class="aim-sys">
+        <span>*** Topic: "${colorize(m.title)}" (${esc(m.date)})</span>
+        <button type="button" class="xp-btn aim-open-ctx-btn" data-ctx-quote="${esc(firstQuote)}" data-ctx-date="${esc(m.date || '')}" data-ctx-who="${esc(firstWho)}">View full thread ↗</button>
+      </div>
+      <div class="qctx-lines aim-bubble-list">${bubbleParts.join('')}</div>
     `;
 
     if (m.photo) {
