@@ -20,9 +20,9 @@ function walkFiles(dir, out = []) {
 test('synthetic fixture bundle passes schema and coarse-privacy validation', () => {
   const res = validateWrappedBundle(ROOT);
   assert.equal(res.ok, true, `Validation errors: ${res.errors.join('; ')}`);
-  assert.equal(res.summary.title, 'SUNSET CLUB');
+  assert.equal(res.summary.title, 'WAGMI');
   assert.equal(res.summary.year, 2026);
-  assert.deepEqual(res.summary.members, ['A', 'B', 'C']);
+  assert.deepEqual(res.summary.members, ['M', 'J', 'T', 'S']);
   assert.equal(res.summary.landmarksCount, 12);
   assert.ok(res.summary.photosCount >= 30);
   assert.ok(res.summary.vaultLinksCount >= 10);

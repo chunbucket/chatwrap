@@ -59,7 +59,7 @@ function createIsolatedAppDir(tmpDir) {
   for (const rel of ['serve.mjs', 'index.html', 'loading.html']) {
     fs.copyFileSync(path.join(ROOT, rel), path.join(tmpDir, rel));
   }
-  for (const scriptName of ['select-chat.py', 'extract-chat.py']) {
+  for (const scriptName of ['select-chat.py', 'extract-chat.py', 'agent-bridge.mjs']) {
     fs.copyFileSync(path.join(ROOT, 'scripts', scriptName), path.join(tmpDir, 'scripts', scriptName));
   }
   fs.copyFileSync(path.join(ROOT, 'data', 'land.geojson'), path.join(tmpDir, 'data', 'land.geojson'));
@@ -312,4 +312,78 @@ test('serve.mjs renders clean Windows XP recovery page when chat.db is unavailab
     try { srv.proc.kill('SIGTERM'); } catch {}
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('serve.mjs local agent bridge exposes engine detection and enforces strict localhost Origin/CSRF guards', async () => {
+  const tmpDir = fs.mkdtempSync(path.join('/tmp', 'chatwrap-nav-agent-'));
+  createIsolatedAppDir(tmpDir);
+  const srv = await startServer(tmpDir);
+  try {
+    // Trusted localhost engine probe succeeds
+    const eng = await httpReq({ port: srv.port, reqPath: '/api/agent/engines' });
+    assert.equal(eng.status, 200);
+    const parsed = JSON.parse(eng.body);
+    assert.equal(parsed.ok, true);
+    assert.deepEqual(parsed.engines.map(e => e.id), ['agy', 'claude', 'codex', 'ollama']);
+
+    // Cross-origin CSRF attempts must be rejected with 403
+    const evilEng = await httpReq({
+      port: srv.port,
+      reqPath: '/api/agent/engines',
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(evilEng.status, 403);
+
+    const evilChat = await httpReq({
+      port: srv.port,
+      method: 'POST',
+      reqPath: '/api/agent/chat',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+      body: JSON.stringify({ engine: 'claude', message: 'hi' }),
+    });
+    assert.equal(evilChat.status, 403);
+
+    // Empty message on trusted localhost returns 400 cleanly
+    const emptyChat = await httpReq({
+      port: srv.port,
+      method: 'POST',
+      reqPath: '/api/agent/chat',
+      headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${srv.port}` },
+      body: JSON.stringify({ engine: 'claude', message: '   ' }),
+    });
+    assert.equal(emptyChat.status, 400);
+
+    // Stop endpoint works on trusted localhost and rejects evil origin
+    const stopOk = await httpReq({
+      port: srv.port,
+      method: 'POST',
+      reqPath: '/api/agent/stop',
+      headers: { Origin: `http://127.0.0.1:${srv.port}` },
+    });
+    assert.equal(stopOk.status, 200);
+    assert.equal(JSON.parse(stopOk.body).ok, true);
+  } finally {
+    try { srv.proc.kill('SIGTERM'); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('scripts/query-archive.py returns structured principles candidates, month, and search results', () => {
+  const script = path.join(ROOT, 'scripts', 'query-archive.py');
+  const wrapped = path.join(ROOT, 'data', 'wrapped-data.json');
+
+  const cand = JSON.parse(
+    execFileSync('python3', [script, '--wrapped', wrapped, '--mode', 'principles-candidates'], { encoding: 'utf8' })
+  );
+  assert.equal(cand.ok, true);
+  assert.equal(cand.existingPrinciples.length, 5);
+  assert.ok(cand.existingPrinciples[0].rule.length > 5);
+  assert.ok(cand.landmarkThemes.length === 12);
+  assert.ok(cand.highlightLines.length > 0);
+
+  const srch = JSON.parse(
+    execFileSync('python3', [script, '--wrapped', wrapped, '--mode', 'search', '--q', 'tokyo'], { encoding: 'utf8' })
+  );
+  assert.equal(srch.ok, true);
+  assert.ok(srch.results.length > 0);
 });

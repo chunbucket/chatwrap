@@ -209,44 +209,116 @@ def query_chats(db_path: str, year: int, limit: int, contact_book=None):
     try:
         cur = conn.cursor()
         chat_cols = {r[1] for r in cur.execute("PRAGMA table_info(chat)").fetchall()}
+        cmj_cols = {r[1] for r in cur.execute("PRAGMA table_info(chat_message_join)").fetchall()}
         ident_expr = "c.chat_identifier" if "chat_identifier" in chat_cols else "NULL"
-        cur.execute(
-            f"""
-            WITH active_chats AS (
-                SELECT cmj.chat_id, COUNT(cmj.message_id) AS year_msgs
-                FROM chat_message_join cmj
-                JOIN message m ON m.ROWID = cmj.message_id
-                WHERE m.date >= ? AND m.date < ?
-                GROUP BY cmj.chat_id
-            ),
-            handle_counts AS (
-                SELECT chj.chat_id, COUNT(DISTINCT chj.handle_id) + 1 AS member_count
-                FROM chat_handle_join chj
-                JOIN active_chats ac ON ac.chat_id = chj.chat_id
-                GROUP BY chj.chat_id
+
+        # Fast two-step query: rank top N active chats for the selected year FIRST
+        # (using message_date / message.date index), then compute all-time totals/spans
+        # ONLY for those top N chats instead of scanning the entire multi-year DB.
+        if "message_date" in cmj_cols:
+            cur.execute(
+                """
+                WITH active_chats AS (
+                    SELECT cmj.chat_id, COUNT(cmj.message_id) AS year_msgs
+                    FROM chat_message_join cmj
+                    WHERE cmj.message_date >= ? AND cmj.message_date < ?
+                    GROUP BY cmj.chat_id
+                ),
+                handle_counts AS (
+                    SELECT chj.chat_id, COUNT(DISTINCT chj.handle_id) + 1 AS member_count
+                    FROM chat_handle_join chj
+                    JOIN active_chats ac ON ac.chat_id = chj.chat_id
+                    GROUP BY chj.chat_id
+                )
+                SELECT ac.chat_id, ac.year_msgs, COALESCE(hc.member_count, 1) AS member_count
+                FROM active_chats ac
+                LEFT JOIN handle_counts hc ON hc.chat_id = ac.chat_id
+                WHERE COALESCE(hc.member_count, 1) >= 2
+                ORDER BY ac.year_msgs DESC
+                LIMIT ?
+                """,
+                (start_ns, end_ns, limit),
             )
-            SELECT
-                c.ROWID AS chat_id,
-                c.display_name,
-                {ident_expr} AS chat_identifier,
-                COALESCE(hc.member_count, 1) AS member_count,
-                COUNT(cmj.message_id) AS total_msgs,
-                ac.year_msgs AS year_msgs,
-                date(MIN(m.date)/1000000000 + 978307200, 'unixepoch', 'localtime') AS first_day,
-                date(MAX(m.date)/1000000000 + 978307200, 'unixepoch', 'localtime') AS last_day
-            FROM active_chats ac
-            JOIN chat c ON c.ROWID = ac.chat_id
-            LEFT JOIN handle_counts hc ON hc.chat_id = ac.chat_id
-            JOIN chat_message_join cmj ON cmj.chat_id = ac.chat_id
-            JOIN message m ON m.ROWID = cmj.message_id
-            WHERE COALESCE(hc.member_count, 1) >= 2
-            GROUP BY c.ROWID
-            ORDER BY ac.year_msgs DESC, total_msgs DESC
-            LIMIT ?
-            """,
-            (start_ns, end_ns, limit),
-        )
-        rows = cur.fetchall()
+            top = cur.fetchall()
+            if not top:
+                rows = []
+            else:
+                top_ids = [int(r[0]) for r in top]
+                ym_map = {int(r[0]): (int(r[1]), int(r[2])) for r in top}
+                ph = ",".join("?" for _ in top_ids)
+                stats_by_cid = {}
+                for cid, tot, fday, lday in cur.execute(
+                    f"""
+                    SELECT
+                        chat_id,
+                        COUNT(message_id) AS total_msgs,
+                        date(MIN(message_date)/1000000000 + 978307200, 'unixepoch', 'localtime') AS first_day,
+                        date(MAX(message_date)/1000000000 + 978307200, 'unixepoch', 'localtime') AS last_day
+                    FROM chat_message_join
+                    WHERE chat_id IN ({ph}) AND message_date > 0
+                    GROUP BY chat_id
+                    """,
+                    top_ids,
+                ).fetchall():
+                    stats_by_cid[int(cid)] = (int(tot or 0), fday, lday)
+
+                meta_by_cid = {}
+                for cid, disp, ident in cur.execute(
+                    f"SELECT c.ROWID, c.display_name, {ident_expr} FROM chat c WHERE c.ROWID IN ({ph})",
+                    top_ids,
+                ).fetchall():
+                    meta_by_cid[int(cid)] = (disp, ident)
+
+                rows = []
+                for cid in top_ids:
+                    ymsgs, mcnt = ym_map[cid]
+                    disp, ident = meta_by_cid.get(cid, ("", None))
+                    tot, fday, lday = stats_by_cid.get(cid, (ymsgs, None, None))
+                    rows.append((cid, disp, ident, mcnt, tot, ymsgs, fday, lday))
+                rows.sort(key=lambda r: (-r[5], -r[4]))
+        else:
+            cur.execute(
+                f"""
+                WITH active_chats AS (
+                    SELECT cmj.chat_id, COUNT(cmj.message_id) AS year_msgs
+                    FROM chat_message_join cmj
+                    JOIN message m ON m.ROWID = cmj.message_id
+                    WHERE m.date >= ? AND m.date < ?
+                    GROUP BY cmj.chat_id
+                ),
+                handle_counts AS (
+                    SELECT chj.chat_id, COUNT(DISTINCT chj.handle_id) + 1 AS member_count
+                    FROM chat_handle_join chj
+                    JOIN active_chats ac ON ac.chat_id = chj.chat_id
+                    GROUP BY chj.chat_id
+                ),
+                top_chats AS (
+                    SELECT ac.chat_id, ac.year_msgs, COALESCE(hc.member_count, 1) AS member_count
+                    FROM active_chats ac
+                    LEFT JOIN handle_counts hc ON hc.chat_id = ac.chat_id
+                    WHERE COALESCE(hc.member_count, 1) >= 2
+                    ORDER BY ac.year_msgs DESC
+                    LIMIT ?
+                )
+                SELECT
+                    c.ROWID AS chat_id,
+                    c.display_name,
+                    {ident_expr} AS chat_identifier,
+                    tc.member_count,
+                    COUNT(cmj.message_id) AS total_msgs,
+                    tc.year_msgs AS year_msgs,
+                    date(MIN(m.date)/1000000000 + 978307200, 'unixepoch', 'localtime') AS first_day,
+                    date(MAX(m.date)/1000000000 + 978307200, 'unixepoch', 'localtime') AS last_day
+                FROM top_chats tc
+                JOIN chat c ON c.ROWID = tc.chat_id
+                JOIN chat_message_join cmj ON cmj.chat_id = tc.chat_id
+                JOIN message m ON m.ROWID = cmj.message_id
+                GROUP BY c.ROWID
+                ORDER BY tc.year_msgs DESC, total_msgs DESC
+                """,
+                (start_ns, end_ns, limit),
+            )
+            rows = cur.fetchall()
         handles_by_chat = {}
         if rows and contact_book and (contact_book.get("phones") or contact_book.get("emails")):
             cids = [int(r[0]) for r in rows]
@@ -377,6 +449,7 @@ def write_selection(
     label_self_as_you: bool = False,
     chat_name: str = "",
     is_dm: bool = False,
+    queue=None,
 ):
     clean_title = re.sub(r"[\r\n\t]+", " ", (title or "").strip())[:48]
     clean_chat_name = re.sub(r"[\r\n\t]+", " ", (chat_name or clean_title).strip())[:64]
@@ -408,6 +481,8 @@ def write_selection(
         "has_denylist": has_denylist,
         "selected_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
     }
+    if queue and len(queue) > 1:
+        payload["queue"] = queue
     write_text_atomic(state_path, json.dumps(payload, indent=2) + "\n", mode=0o600)
 
     if has_denylist:
@@ -415,15 +490,19 @@ def write_selection(
         write_text_atomic(deny_path, "\n".join(denylist_terms) + "\n", mode=0o600)
 
     status_path = state_path.parent / "build-status.json"
+    is_batch = bool(queue and len(queue) > 1)
     status_payload = {
         "phase": "starting",
         "step": 1,
         "totalSteps": 5 if payload["mode"] == "full_consented" else 3,
         "progress": 4,
         "year": payload["year"],
-        "label": "Dialing into your local Messages archive...",
+        "label": f"Building chat 1 of {len(queue)}..." if is_batch else "Dialing into your local Messages archive...",
         "updatedAt": payload["selected_at"],
     }
+    if is_batch:
+        status_payload["batchIndex"] = 1
+        status_payload["batchTotal"] = len(queue)
     if clean_chat_name:
         status_payload["chatName"] = clean_chat_name
     if is_dm and not clean_title:
@@ -436,7 +515,7 @@ def write_selection(
     return payload
 
 
-def render_page(chats, year: int, token: str, state_label: str, back_url: str = "", base_path: str = "") -> bytes:
+def render_page(chats, year: int, token: str, state_label: str, back_url: str = "", base_path: str = "", embed: bool = False) -> bytes:
     dm_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3CradialGradient id='bh' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23e3f8ff'/%3E%3Cstop offset='45%25' stop-color='%2369ccf8'/%3E%3Cstop offset='100%25' stop-color='%231976c8'/%3E%3C/radialGradient%3E%3ClinearGradient id='bb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23b7eeff'/%3E%3Cstop offset='40%25' stop-color='%2348b3f2'/%3E%3Cstop offset='100%25' stop-color='%231160ad'/%3E%3C/linearGradient%3E%3CradialGradient id='gh' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ebffdc'/%3E%3Cstop offset='45%25' stop-color='%236de052'/%3E%3Cstop offset='100%25' stop-color='%231f8c1d'/%3E%3C/radialGradient%3E%3ClinearGradient id='gb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c8fba9'/%3E%3Cstop offset='40%25' stop-color='%2349c938'/%3E%3Cstop offset='100%25' stop-color='%23187816'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M12 24.5c0-5 3.1-8.5 7.4-8.5s7.4 3.5 7.4 8.5c0 1.3-1.2 2-3.2 2h-8.4c-2 0-3.2-.7-3.2-2z' fill='url(%23bb)' stroke='%2308326b' stroke-width='1.6'/%3E%3Ccircle cx='19.4' cy='10.2' r='4.9' fill='url(%23bh)' stroke='%2308326b' stroke-width='1.6'/%3E%3Cpath d='M4.2 26.8c0-5.4 3.4-9.3 8.2-9.3s8.2 3.9 8.2 9.3c0 1.4-1.3 2.2-3.5 2.2H7.7c-2.2 0-3.5-.8-3.5-2.2z' fill='url(%23gb)' stroke='%230c4710' stroke-width='1.7'/%3E%3Ccircle cx='12.4' cy='11.6' r='5.4' fill='url(%23gh)' stroke='%230c4710' stroke-width='1.7'/%3E%3C/svg%3E"
     grp_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='o' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ffd08a'/%3E%3Cstop offset='100%25' stop-color='%23d45500'/%3E%3C/linearGradient%3E%3ClinearGradient id='c' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c4f3ff'/%3E%3Cstop offset='100%25' stop-color='%231479cc'/%3E%3C/linearGradient%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23c9fdaa'/%3E%3Cstop offset='100%25' stop-color='%231b8519'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M2.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5H4.4c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='11.8' r='4' fill='url(%23o)' stroke='%235c2100' stroke-width='1.5'/%3E%3Cpath d='M18.2 24.4c0-4.1 2.4-7 5.8-7s5.8 2.9 5.8 7c0 1-.8 1.5-2.2 1.5h-7.2c-1.4 0-2.2-.5-2.2-1.5z' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Ccircle cx='24' cy='11.8' r='4' fill='url(%23c)' stroke='%23073169' stroke-width='1.5'/%3E%3Cpath d='M8.8 27.2c0-4.9 3.1-8.5 7.2-8.5s7.2 3.6 7.2 8.5c0 1.2-1 1.9-2.8 1.9h-8.8c-1.8 0-2.8-.7-2.8-1.9z' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3Ccircle cx='16' cy='12.5' r='4.8' fill='url(%23g)' stroke='%230b460f' stroke-width='1.7'/%3E%3C/svg%3E"
     chat_icon_uri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='yb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23fff8b8'/%3E%3Cstop offset='50%25' stop-color='%23ffd23f'/%3E%3Cstop offset='100%25' stop-color='%23e59a00'/%3E%3C/linearGradient%3E%3ClinearGradient id='wb' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='65%25' stop-color='%23e6f1ff'/%3E%3Cstop offset='100%25' stop-color='%23bdd6f5'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M12.5 5.2h12.8c2.2 0 3.9 1.6 3.9 3.7v7.6c0 2.1-1.7 3.7-3.9 3.7h-1.6l1.8 3.9-5.3-3.9h-7.7c-2.2 0-3.9-1.6-3.9-3.7V8.9c0-2.1 1.7-3.7 3.9-3.7z' fill='url(%23yb)' stroke='%236e4200' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M6.4 10.6h13.4c2.2 0 4 1.6 4 3.7v7.6c0 2.1-1.8 3.7-4 3.7h-8.1L6 29.5l1.9-3.9H6.4c-2.2 0-4-1.6-4-3.7v-7.6c0-2.1 1.8-3.7 4-3.7z' fill='url(%23wb)' stroke='%23093275' stroke-width='1.7' stroke-linejoin='round'/%3E%3Ccircle cx='8.8' cy='18.1' r='1.6' fill='%230054e3'/%3E%3Ccircle cx='13.2' cy='18.1' r='1.6' fill='%230054e3'/%3E%3Ccircle cx='17.6' cy='18.1' r='1.6' fill='%230054e3'/%3E%3C/svg%3E"
@@ -450,7 +529,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
         rows_html.append(
             f"""
             <label class="row" data-search="{html.escape((c['name'] + (' dm direct message' if c.get('is_dm') else '') + ' ' + str(c['members']) + ' members ' + span).lower())}">
-              <input type="radio" name="chat_id" value="{c['chat_id']}"{checked} required>
+              <input type="checkbox" name="chat_id" value="{c['chat_id']}"{checked}>
               <img class="row-ico" src="{row_ico}" width="18" height="18" alt="">
               <span class="row-main">
                 <span class="row-name">{html.escape(c['name'])}{dm_pill}</span>
@@ -468,60 +547,141 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
         submit_attr = " disabled"
 
     back_link_html = (
-        f'<a class="xp-link-btn" href="{html.escape(back_url)}">← Back to chatwrap</a>'
+        f'<a class="xp-link-btn" href="{html.escape(back_url)}">← Back to Chatwrap</a>'
         if back_url
         else ""
+    )
+    year_choices = sorted(set(range(min(year, 2016), max(year, 2026) + 1)), reverse=True)
+    year_options_html = "\n".join(
+        f'<option value="{y}"{" selected" if y == year else ""}>{y}</option>' for y in year_choices
     )
     norm_base = base_path.rstrip("/") if base_path else ""
     year_action = norm_base or "/"
     select_action = f"{norm_base}/select"
     cancel_action = f"{norm_base}/cancel"
     year_token_input = "" if norm_base else f'<input type="hidden" name="token" value="{html.escape(token)}">'
+    embed_hidden_input = '<input type="hidden" name="embed" value="1">' if embed else ""
+    html_cls = ' class="is-embed"' if embed else ""
+    crt_attr = "off" if embed else "on"
 
     doc = f"""<!doctype html>
-<html lang="en" data-crt="on">
+<html lang="en"{html_cls} data-crt="{crt_attr}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>chatwrap</title>
-  <link rel="icon" type="image/svg+xml" href="{chat_icon_uri}">
+  <title>Chatwrap</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/xp-computer.svg?v=2">
+  <link rel="stylesheet" href="/styles/crt.css">
   <style>
     * {{ box-sizing: border-box; }}
     body {{
-      margin: 0; padding: 24px 16px; min-height: 100vh;
+      margin: 0; padding: 14px 16px 48px; height: 100vh; overflow: hidden;
       font: 13px/1.45 Tahoma, "Segoe UI", -apple-system, sans-serif;
-      background: linear-gradient(180deg, #4b8fe2 0%, #86b7f0 55%, #5b9c39 100%);
+      background: #3a7bd5 url("/assets/xp-bliss.jpg") center/cover no-repeat fixed;
       color: #162238;
-      display: flex; align-items: flex-start; justify-content: center;
+      display: flex; align-items: center; justify-content: center;
+    }}
+    .xp-desktop-icons {{
+      position: fixed; top: 18px; left: 18px; z-index: 1;
+      display: flex; flex-direction: column; gap: 14px;
+      pointer-events: none; user-select: none;
+    }}
+    .xp-desk-icon {{
+      width: 72px; padding: 5px 4px; display: flex; flex-direction: column;
+      align-items: center; gap: 4px; text-align: center;
+    }}
+    .xp-desk-icon img {{
+      display: block; width: 44px; height: 44px;
+      filter: drop-shadow(0 2px 3px rgba(0, 14, 42, 0.55));
+    }}
+    .xp-desk-icon span {{
+      font: 600 11px/1.2 Tahoma, sans-serif; color: #ffffff;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 4px rgba(0, 0, 0, 0.78);
     }}
     .win {{
-      width: 100%; max-width: 680px; background: #ece9d8;
+      position: relative; z-index: 2;
+      width: 100%; max-width: 680px; max-height: 100%; background: #ece9d8;
       border: 2px solid #0054e3; border-radius: 8px 8px 4px 4px;
-      box-shadow: 0 14px 36px rgba(0, 20, 60, 0.38); overflow: hidden;
+      box-shadow: 0 14px 36px rgba(0, 20, 60, 0.42); overflow: hidden;
+      display: flex; flex-direction: column;
     }}
     .tb {{
+      flex: none;
       background: linear-gradient(180deg, #3a83f1 0%, #245edb 18%, #1d52c4 86%, #133c9e 100%);
-      color: #fff; font-weight: 700; padding: 8px 12px;
-      display: flex; justify-content: space-between; align-items: center;
-      text-shadow: 0 1px 1px rgba(0,0,0,0.4);
+      color: #fff; font-weight: 700; padding: 6px 8px 6px 10px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      text-shadow: 0 1px 1px rgba(0,0,0,0.45);
     }}
-    .badge {{ font-size: 11px; font-weight: 600; background: rgba(255,255,255,0.18); padding: 2px 8px; border-radius: 10px; }}
-    .body {{ padding: 14px; }}
+    .tb-right {{ display: flex; align-items: center; gap: 8px; }}
+    .badge {{ font-size: 10.5px; font-weight: 600; background: rgba(255,255,255,0.18); padding: 2px 8px; border-radius: 10px; }}
+    .xp-caption-btns {{ display: flex; gap: 3px; }}
+    .xp-cap {{
+      width: 21px; height: 21px; border-radius: 3px; position: relative;
+      border: 1px solid rgba(255, 255, 255, 0.75);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+      display: inline-block;
+    }}
+    .xp-min, .xp-max {{ background: linear-gradient(180deg, #5ba4ff 0%, #1d64dc 60%, #1248b3 100%); }}
+    .xp-cls {{ background: linear-gradient(180deg, #f07b65 0%, #d4381f 55%, #b5240e 100%); }}
+    .xp-min::after {{ content: ''; position: absolute; left: 5px; right: 5px; bottom: 5px; height: 2px; background: #fff; }}
+    .xp-max::after {{ content: ''; position: absolute; left: 4px; right: 4px; top: 4px; bottom: 4px; border: 2px solid #fff; border-top-width: 3px; }}
+    .xp-cls::before, .xp-cls::after {{ content: ''; position: absolute; left: 9px; top: 4px; width: 2px; height: 11px; background: #fff; }}
+    .xp-cls::before {{ transform: rotate(45deg); }}
+    .xp-cls::after {{ transform: rotate(-45deg); }}
+    .xp-taskbar {{
+      position: fixed; left: 0; right: 0; bottom: 0; height: 34px; z-index: 40;
+      display: flex; align-items: center; gap: 8px;
+      background: linear-gradient(180deg, #3168d5 0%, #4993e6 8%, #245edb 18%, #2157d5 58%, #1941a5 92%, #14368a 100%);
+      box-shadow: 0 -1px 4px rgba(0, 14, 48, 0.45);
+    }}
+    .xp-start-btn {{
+      appearance: none; border: 0; cursor: pointer; text-decoration: none;
+      height: 100%; padding: 0 15px 0 10px;
+      display: flex; align-items: center; gap: 6px; color: #ffffff;
+      font: italic 700 14.5px/1 "Trebuchet MS", Tahoma, sans-serif; text-shadow: 1px 1px 2px rgba(8, 52, 4, 0.85);
+      border-radius: 0 12px 12px 0;
+      background: linear-gradient(180deg, #8ae474 0%, #4eb63e 16%, #3c9c2d 55%, #2f8821 90%, #246f18 100%);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.45);
+    }}
+    .xp-tb-items {{ display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow: hidden; padding: 0 6px 0 4px; }}
+    .xp-tb-pill {{
+      appearance: none; cursor: default;
+      height: 25px; width: 196px; max-width: 100%; padding: 0 10px 0 8px; border-radius: 3px;
+      display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px;
+      color: #ffffff; font: 700 11px/1 Tahoma, sans-serif; white-space: nowrap; overflow: hidden;
+      text-shadow: 0 1px 1px rgba(0, 18, 64, 0.72);
+      background: linear-gradient(180deg, #163fa3 0%, #1c4cc0 22%, #245cd0 84%, #1945ae 100%);
+      border: 1px solid #0d2b74;
+      box-shadow: inset 1px 1px 2px rgba(0, 12, 46, 0.48), inset 0 -1px 0 rgba(126, 182, 255, 0.28);
+    }}
+    .xp-tb-pill img {{ flex: none; }}
+    .xp-tb-pill span {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+    .xp-tray {{
+      height: 100%; padding: 0 11px; display: flex; align-items: center; gap: 7px;
+      color: #ffffff; font: 11px/1 Tahoma, sans-serif; white-space: nowrap;
+      background: linear-gradient(180deg, #1290e9 0%, #19a0f5 12%, #0e7bd6 88%, #0a63b8 100%);
+      border-left: 1px solid #095296;
+    }}
+    .tray-dot {{ width: 8px; height: 8px; border-radius: 50%; background: #64e85c; border: 1px solid #176b12; }}
+    .xp-clock {{ font-weight: 700; }}
+    .body {{ padding: 12px 14px; flex: 1; min-height: 0; overflow-y: auto; }}
     .note {{
       background: #ffffe1; border: 1px solid #b8ab72; padding: 8px 10px;
       border-radius: 3px; margin-bottom: 12px; font-size: 12px;
     }}
     .yearbar {{ display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }}
-    .yearbar input[type="number"], .yearbar input[type="search"], .field input[type="text"], .field textarea {{
+    .yearbar select, .yearbar input[type="number"], .yearbar input[type="search"], .field input[type="text"], .field textarea {{
       padding: 5px 7px; border: 1px solid #7f9db9; background: #fff; font: inherit; border-radius: 2px;
     }}
-    .yearbar input[type="number"] {{ width: 88px; }}
+    .yearbar select {{ min-width: 82px; font-weight: 700; color: #0a246a; cursor: pointer; }}
+    .year-loading {{ font-size: 11px; color: #4d5970; font-style: italic; }}
+    .year-loading[hidden] {{ display: none; }}
     .filter-input {{ flex: 1; min-width: 180px; }}
     .row[hidden] {{ display: none; }}
     .custom-labels-box[hidden] {{ display: none; }}
     .list {{
-      max-height: 240px; overflow: auto; background: #fff;
-      border: 1px solid #7f9db9; border-radius: 2px; margin-bottom: 12px;
+      min-height: 112px; max-height: 210px; overflow: auto; background: #fff;
+      border: 1px solid #7f9db9; border-radius: 2px; margin-bottom: 10px;
     }}
     .row {{
       display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px;
@@ -529,7 +689,13 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     }}
     .row:last-child {{ border-bottom: 0; }}
     .row:hover {{ background: #eef4ff; }}
-    .row input {{ margin-top: 3px; }}
+    .row:has(input:checked) {{ background: #e6f0ff; }}
+    .row input {{ margin-top: 3px; cursor: pointer; }}
+    .sel-count {{
+      font-size: 11px; font-weight: 700; color: #1d52c4;
+      background: #e8f1ff; border: 1px solid #b4c9e8; border-radius: 3px;
+      padding: 3px 7px; white-space: nowrap; font-variant-numeric: tabular-nums;
+    }}
     .row-ico {{ flex: none; margin-top: 1px; display: block; }}
     .row-main {{ display: flex; flex-direction: column; gap: 2px; }}
     .row-name {{ font-weight: 700; color: #0a246a; display: inline-flex; align-items: center; gap: 6px; }}
@@ -574,99 +740,98 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     }}
     button:disabled {{ opacity: 0.5; cursor: not-allowed; }}
     .foot {{ font-size: 11px; color: #4d5970; margin-top: 10px; }}
-    .crt-optics, .crt-bloom, .crt-phosphor, .crt-glass {{
-      position: fixed; inset: 0; pointer-events: none; z-index: 9990; overflow: hidden;
+
+    /* Seamless In-Window Embed Mode (inside Chatwrap's main XP stage) */
+    html.is-embed, html.is-embed body {{
+      height: 100%; margin: 0; padding: 0; overflow: hidden;
+      background: #ece9d8;
     }}
-    html[data-crt="off"] .crt-optics {{ display: none; }}
-    .crt-bloom {{
-      mix-blend-mode: screen;
-      background: radial-gradient(ellipse 76% 68% at 50% 47%, rgba(175,222,255,0.085) 0%, rgba(128,188,255,0.032) 54%, rgba(18,36,68,0.045) 100%);
+    html.is-embed .xp-desktop-icons,
+    html.is-embed .tb,
+    html.is-embed .xp-taskbar,
+    html.is-embed .crt-optics,
+    html.is-embed .xp-link-btn,
+    html.is-embed .foot {{ display: none !important; }}
+    html.is-embed .win {{
+      max-width: none; width: 100%; height: 100%; max-height: none;
+      border: 0; border-radius: 0; box-shadow: none; background: #ece9d8;
     }}
-    .crt-phosphor {{
-      inset: -4px 0;
-      background-image:
-        repeating-linear-gradient(180deg, rgba(220,232,255,0.03) 0px, rgba(220,232,255,0.03) 1.5px, rgba(0,8,24,0.062) 1.5px, rgba(0,8,24,0.062) 3px),
-        repeating-linear-gradient(90deg, rgba(255,52,52,0.032) 0px, rgba(255,52,52,0.032) 1px, rgba(56,255,112,0.025) 1px, rgba(56,255,112,0.025) 2px, rgba(64,152,255,0.036) 2px, rgba(64,152,255,0.036) 3px);
-      animation: crtScanHum 0.52s steps(1, end) infinite;
+    html.is-embed .body {{
+      height: 100%; padding: 10px 12px; overflow: hidden;
+      display: grid;
+      grid-template-columns: minmax(0, 1.12fr) minmax(320px, 0.88fr);
+      grid-template-rows: auto auto minmax(0, 1fr) auto;
+      gap: 8px 12px;
     }}
-    .crt-grain {{
-      position: absolute; inset: -240px; pointer-events: none;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.18'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.95'/%3E%3C/svg%3E");
-      background-size: 168px 168px; background-repeat: repeat;
-      mix-blend-mode: overlay; opacity: 0.17; will-change: transform;
-      animation: crtGrainBoil 0.54s steps(1, end) infinite;
+    html.is-embed .note {{ grid-column: 1 / -1; grid-row: 1; margin: 0; }}
+    html.is-embed .yearbar {{ grid-column: 1; grid-row: 2; margin: 0; }}
+    html.is-embed #select-form {{ display: contents; }}
+    html.is-embed #chat-list {{
+      grid-column: 1; grid-row: 3 / 5;
+      max-height: none; min-height: 0; height: 100%; margin: 0;
     }}
-    html[data-crt="deep"] .crt-grain {{ opacity: 0.28; }}
-    @keyframes crtGrainBoil {{
-      0% {{ transform: translate3d(0px, 0px, 0); }}
-      12% {{ transform: translate3d(-73px, -31px, 0); }}
-      25% {{ transform: translate3d(59px, -89px, 0); }}
-      37% {{ transform: translate3d(-41px, 67px, 0); }}
-      50% {{ transform: translate3d(97px, 23px, 0); }}
-      62% {{ transform: translate3d(-83px, 53px, 0); }}
-      75% {{ transform: translate3d(37px, -47px, 0); }}
-      87% {{ transform: translate3d(-29px, -79px, 0); }}
+    html.is-embed .panel {{
+      grid-column: 2; grid-row: 2 / 4;
+      margin: 0; min-height: 0; overflow-y: auto; align-content: start;
     }}
-    @keyframes crtScanHum {{
-      0% {{ transform: translate3d(0, 0px, 0); }}
-      20% {{ transform: translate3d(0, 0.28px, 0); }}
-      40% {{ transform: translate3d(0, -0.22px, 0); }}
-      60% {{ transform: translate3d(0, 0.18px, 0); }}
-      80% {{ transform: translate3d(0, -0.28px, 0); }}
+    html.is-embed .actions {{
+      grid-column: 2; grid-row: 4; margin: 0; align-items: center;
     }}
-    @media (prefers-reduced-motion: reduce) {{
-      .crt-phosphor, .crt-grain {{ animation: none; }}
-    }}
-    .crt-glass {{
-      background:
-        radial-gradient(ellipse 64% 30% at 24% 3%, rgba(255,255,255,0.145) 0%, rgba(220,242,255,0.048) 44%, rgba(255,255,255,0) 72%),
-        radial-gradient(ellipse 44% 22% at 85% 93%, rgba(195,228,255,0.055) 0%, rgba(195,228,255,0) 68%),
-        radial-gradient(ellipse 84% 82% at 50% 49%, rgba(0,0,0,0) 56%, rgba(4,14,34,0.13) 80%, rgba(2,8,22,0.34) 100%);
-      box-shadow: inset 0 0 32px rgba(0,10,28,0.34), inset 0 0 6px rgba(0,6,18,0.44), inset 0 1px 0 rgba(255,255,255,0.22);
-    }}
-    html[data-crt="on"] .win {{
-      filter: contrast(1.055) brightness(1.02) saturate(1.10);
-      box-shadow: 0 0 26px rgba(138,202,255,0.22), 0 18px 46px rgba(0,16,54,0.48);
-    }}
-    html[data-crt="deep"] .win {{
-      filter: contrast(1.09) brightness(1.035) saturate(1.16);
-      box-shadow: 0 0 42px rgba(120,198,255,0.34), 0 20px 52px rgba(0,12,42,0.58);
-    }}
-    html[data-crt="deep"] .crt-glass {{
-      box-shadow: inset 0 0 60px rgba(0,8,24,0.56), inset 0 0 12px rgba(0,5,16,0.65), inset 0 1px 0 rgba(255,255,255,0.26);
+    @media (max-width: 820px) {{
+      html.is-embed .body {{ display: block; overflow-y: auto; }}
+      html.is-embed #select-form {{ display: block; }}
+      html.is-embed .note, html.is-embed .yearbar, html.is-embed #chat-list, html.is-embed .panel {{ margin-bottom: 10px; }}
+      html.is-embed #chat-list {{ max-height: 240px; height: auto; }}
+      html.is-embed .actions {{ margin-top: 8px; }}
     }}
   </style>
 </head>
 <body>
+  <div class="xp-desktop-icons" aria-hidden="true">
+    <div class="xp-desk-icon">
+      <img src="/assets/chatwrap-icon.svg" alt="" width="44" height="44">
+      <span>Chatwrap</span>
+    </div>
+  </div>
   <main class="win">
     <header class="tb">
-      <span style="display:inline-flex;align-items:center;gap:7px;"><img src="{chat_icon_uri}" width="18" height="18" alt=""><span>chatwrap</span></span>
-      <span class="badge">127.0.0.1 only</span>
+      <span style="display:inline-flex;align-items:center;gap:7px;"><img src="/assets/chatwrap-icon.svg" width="18" height="18" alt=""><span>Chatwrap</span></span>
+      <span class="tb-right">
+        <span class="badge">127.0.0.1 only</span>
+        <span class="xp-caption-btns" aria-hidden="true">
+          <span class="xp-cap xp-min"></span>
+          <span class="xp-cap xp-max"></span>
+          <span class="xp-cap xp-cls"></span>
+        </span>
+      </span>
     </header>
     <div class="body">
       <div class="note">
         <strong>Private local chooser:</strong> Chat names, counts, dates, and this session token stay in this local browser tab and are <strong>never</strong> printed to stdout or sent to your coding agent. Saving writes only into gitignored <code>{html.escape(state_label)}</code>.
       </div>
-      <form class="yearbar" method="get" action="{html.escape(year_action)}">
+      <form class="yearbar" id="year-form" method="get" action="{html.escape(year_action)}">
         {year_token_input}
-        <label for="year-input"><strong>Calendar year:</strong></label>
-        <input id="year-input" type="number" name="year" value="{year}" min="2008" max="2100" required>
-        <button type="submit">Load Year</button>
+        {embed_hidden_input}
+        <label for="year-input"><strong>Year:</strong></label>
+        <select id="year-input" name="year" aria-label="Calendar year">
+          {year_options_html}
+        </select>
+        <noscript><button type="submit">Load Year</button></noscript>
+        <span id="year-loading" class="year-loading" hidden>Loading...</span>
         <input id="chat-filter" class="filter-input" type="search" placeholder="Filter chats by name..." aria-label="Filter chats by name">
+        <span class="sel-count" id="sel-count">1 selected</span>
       </form>
       <form method="post" action="{html.escape(select_action)}" id="select-form">
         <input type="hidden" name="token" value="{html.escape(token)}">
-        <input type="hidden" name="year" value="{year}">
-        <div class="list" id="chat-list" role="radiogroup" aria-label="Local chats">
+        <input type="hidden" name="year" id="select-year-hidden" value="{year}">
+        {embed_hidden_input}
+        <div class="list" id="chat-list" role="group" aria-label="Local chats (select one or more)">
           {list_body}
           <div class="empty" id="filter-empty" hidden>No chats match your filter.</div>
         </div>
 
         <div class="panel">
-          <label class="chk-row">
-            <input type="checkbox" name="export_media" value="yes" checked>
-            <span>Include EXIF-stripped photos &amp; coarse 0.1° map pins</span>
-          </label>
+          <input type="hidden" name="export_media" value="yes">
 
           <label class="chk-row">
             <input type="hidden" name="anonymize_initials_present" value="1">
@@ -689,7 +854,7 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
           <label class="mode-card">
             <input type="radio" name="mode" value="full_consented" checked>
             <span>
-              <strong>Full chatwrap (Recommended — Stories, 2004 AIM Highlights, Core Principles &amp; Vault Links)</strong><br>
+              <strong>Full Chatwrap (Recommended — Stories, 2004 AIM Highlights, Core Principles &amp; Vault Links)</strong><br>
               <small>Pre-redacts phones, emails, handles &amp; tokens locally into <code>scratch/redacted-excerpts.json</code>, then uses your coding agent (cloud or local model) to run full semantic analysis and detect employers/companies to redact with ████.</small>
             </span>
           </label>
@@ -711,25 +876,51 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
         <div class="actions">
           {back_link_html}
           <button type="submit" formaction="{html.escape(cancel_action)}" formnovalidate>Cancel</button>
-          <button type="submit" class="primary" id="build-btn"{submit_attr}>Build chatwrap →</button>
+          <button type="submit" class="primary" id="build-btn"{submit_attr}>Build Chatwrap →</button>
         </div>
       </form>
       <div class="foot">Read-only SQLite query against local Messages database. This temporary chooser closes automatically after you choose.</div>
     </div>
   </main>
+  <!-- Authentic Windows XP Blue Taskbar (single active app slot inside Archive OS) -->
+  <footer class="xp-taskbar" aria-label="Windows XP Taskbar">
+    <a class="xp-start-btn" href="{html.escape(back_url or '/')}" title="Archive OS Start">
+      <img src="/assets/xp-flag.svg" alt="" width="18" height="18">
+      <span>start</span>
+    </a>
+    <div class="xp-tb-items">
+      <button type="button" class="xp-tb-pill on" aria-pressed="true" title="Chatwrap">
+        <img src="/assets/chatwrap-icon.svg" alt="" width="16" height="16">
+        <span>Chatwrap</span>
+      </button>
+    </div>
+    <div class="xp-tray">
+      <span class="tray-dot" aria-hidden="true"></span>
+      <span id="xp-clock" class="xp-clock"></span>
+    </div>
+  </footer>
   <div class="crt-optics" aria-hidden="true">
     <div class="crt-bloom"></div>
     <div class="crt-phosphor"></div>
     <div class="crt-grain"></div>
+    <div class="crt-dust"></div>
     <div class="crt-glass"></div>
   </div>
   <script>
-    try {{
-      const savedCrt = localStorage.getItem('chatwrap-crt');
-      if (savedCrt === 'on' || savedCrt === 'deep' || savedCrt === 'off') {{
-        document.documentElement.dataset.crt = savedCrt;
-      }}
-    }} catch {{}}
+    (function initChrome() {{
+      const isEmbed = document.documentElement.classList.contains('is-embed');
+      document.documentElement.dataset.crt = isEmbed ? 'off' : 'on';
+      const clockEl = document.getElementById('xp-clock');
+      const tickClock = () => {{
+        if (!clockEl) return;
+        const d = new Date();
+        const h = d.getHours();
+        const m = String(d.getMinutes()).padStart(2, '0');
+        clockEl.textContent = `${{h % 12 || 12}}:${{m}} ${{h >= 12 ? 'PM' : 'AM'}}`;
+      }};
+      tickClock();
+      setInterval(tickClock, 15000);
+    }})();
     const modeRadios = [...document.querySelectorAll('input[name="mode"]')];
     const consentBox = document.getElementById('consent-box');
     const consentChk = document.getElementById('consent-chk');
@@ -737,17 +928,34 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     const customLabelsBox = document.getElementById('custom-labels-box');
     const customLabelsInput = document.getElementById('labels-input');
     const filterInput = document.getElementById('chat-filter');
-    const filterEmpty = document.getElementById('filter-empty');
-    const chatRows = [...document.querySelectorAll('#chat-list label.row')];
+    const chatListEl = document.getElementById('chat-list');
+    const yearForm = document.getElementById('year-form');
+    const yearInput = document.getElementById('year-input');
+    const yearLoadingEl = document.getElementById('year-loading');
+    const selectYearHidden = document.getElementById('select-year-hidden');
+    const selCountEl = document.getElementById('sel-count');
+    let filterEmpty = document.getElementById('filter-empty');
+    let chatRows = [...document.querySelectorAll('#chat-list label.row')];
     const buildBtn = document.getElementById('build-btn');
-    const initiallyDisabled = buildBtn.disabled;
+    let yearReqSeq = 0;
+
+    function getCheckedBoxes() {{
+      return chatRows
+        .map(r => r.querySelector('input[type="checkbox"]'))
+        .filter(cb => cb && cb.checked);
+    }}
+
     function syncMode() {{
       const isFull = document.querySelector('input[name="mode"]:checked')?.value === 'full_consented';
       consentBox.hidden = !isFull;
       consentChk.required = isFull;
       if (!isFull) consentChk.checked = false;
-      const anyVisible = !chatRows.length || chatRows.some(r => !r.hidden);
-      buildBtn.disabled = initiallyDisabled || !anyVisible || (isFull && !consentChk.checked);
+      const checkedCount = getCheckedBoxes().length;
+      if (selCountEl) selCountEl.textContent = `${{checkedCount}} selected`;
+      buildBtn.textContent = checkedCount > 1
+        ? `Build ${{checkedCount}} Chatwraps →`
+        : 'Build Chatwrap →';
+      buildBtn.disabled = checkedCount === 0 || (isFull && !consentChk.checked);
     }}
     function syncAnon() {{
       const useInitials = anonChk.checked;
@@ -757,28 +965,75 @@ def render_page(chats, year: int, token: str, state_label: str, back_url: str = 
     function syncFilter() {{
       const q = (filterInput.value || '').trim().toLowerCase();
       let visibleCount = 0;
-      let checkedVisible = false;
       for (const row of chatRows) {{
         const match = !q || (row.dataset.search || '').includes(q);
         row.hidden = !match;
-        if (match) {{
-          visibleCount++;
-          if (row.querySelector('input[type="radio"]')?.checked) checkedVisible = true;
-        }}
-      }}
-      if (visibleCount > 0 && !checkedVisible) {{
-        const firstVis = chatRows.find(r => !r.hidden)?.querySelector('input[type="radio"]');
-        if (firstVis) firstVis.checked = true;
+        if (match) visibleCount++;
       }}
       if (filterEmpty) filterEmpty.hidden = !chatRows.length || visibleCount > 0;
       syncMode();
     }}
+    chatListEl?.addEventListener('change', (e) => {{
+      if (e.target && e.target.matches('input[type="checkbox"]')) syncMode();
+    }});
+    async function loadYearInline(nextYear) {{
+      const yr = parseInt(nextYear, 10);
+      if (!Number.isFinite(yr) || yr < 2008 || yr > 2100) return;
+      const seq = ++yearReqSeq;
+      const showTimer = setTimeout(() => {{
+        if (seq === yearReqSeq && yearLoadingEl) {{
+          yearLoadingEl.textContent = `Loading ${{yr}}...`;
+          yearLoadingEl.hidden = false;
+        }}
+      }}, 80);
+      if (chatListEl) chatListEl.style.opacity = '0.55';
+      try {{
+        const actionUrl = new URL(yearForm.getAttribute('action') || window.location.pathname, window.location.origin);
+        const fd = new FormData(yearForm);
+        fd.set('year', String(yr));
+        for (const [k, v] of fd.entries()) actionUrl.searchParams.set(k, String(v));
+        const res = await fetch(actionUrl.toString(), {{ cache: 'no-store' }});
+        if (!res.ok || seq !== yearReqSeq) return;
+        const text = await res.text();
+        if (seq !== yearReqSeq) return;
+        const doc = new DOMParser().parseFromString(text, 'text/html');
+        const nextList = doc.getElementById('chat-list');
+        if (nextList && chatListEl) {{
+          chatListEl.innerHTML = nextList.innerHTML;
+          chatListEl.scrollTop = 0;
+          filterEmpty = document.getElementById('filter-empty');
+          chatRows = [...document.querySelectorAll('#chat-list label.row')];
+          if (selectYearHidden) selectYearHidden.value = String(yr);
+          syncFilter();
+        }}
+      }} catch {{
+        if (seq === yearReqSeq) yearForm.submit();
+      }} finally {{
+        clearTimeout(showTimer);
+        if (seq === yearReqSeq) {{
+          if (yearLoadingEl) yearLoadingEl.hidden = true;
+          if (chatListEl) chatListEl.style.opacity = '';
+        }}
+      }}
+    }}
+    yearInput?.addEventListener('change', () => {{ void loadYearInline(yearInput.value); }});
+    yearForm?.addEventListener('submit', (e) => {{
+      e.preventDefault();
+      if (yearInput) void loadYearInline(yearInput.value);
+    }});
     modeRadios.forEach(r => r.addEventListener('change', syncMode));
     consentChk.addEventListener('change', syncMode);
     anonChk.addEventListener('change', syncAnon);
     filterInput.addEventListener('input', syncFilter);
     document.getElementById('select-form').addEventListener('submit', (e) => {{
-      if (e.submitter && (e.submitter.getAttribute('formaction') || '').endsWith('/cancel')) return;
+      const isCancel = e.submitter && (e.submitter.getAttribute('formaction') || '').endsWith('/cancel');
+      if (isCancel) {{
+        if (document.documentElement.classList.contains('is-embed') && window.parent && window.parent !== window) {{
+          e.preventDefault();
+          window.parent.postMessage({{ type: 'chatwrap-picker-cancel' }}, window.location.origin);
+        }}
+        return;
+      }}
       buildBtn.textContent = 'Launching...';
       buildBtn.style.opacity = '0.82';
     }});
@@ -805,7 +1060,7 @@ def render_done_page(title: str, detail: str, redirect_url: str = "", back_url: 
         else ""
     )
     back_html = (
-        f'<div style="margin-top:14px;"><a class="xp-link" href="{html.escape(back_url)}">← Back to chatwrap</a></div>'
+        f'<div style="margin-top:14px;"><a class="xp-link" href="{html.escape(back_url)}">← Back to Chatwrap</a></div>'
         if (back_url and not redirect_url)
         else ""
     )
@@ -814,7 +1069,7 @@ def render_done_page(title: str, detail: str, redirect_url: str = "", back_url: 
 <head>
   <meta charset="utf-8">
   {redir_meta}
-  <title>chatwrap — {html.escape(title)}</title>
+  <title>Chatwrap — {html.escape(title)}</title>
   <style>
     body {{
       margin: 0; padding: 36px 16px; min-height: 100vh;
@@ -848,7 +1103,7 @@ def render_done_page(title: str, detail: str, redirect_url: str = "", back_url: 
 </head>
 <body>
   <main class="card">
-    <header class="tb">chatwrap — Local Chat Chooser</header>
+    <header class="tb">Chatwrap — Local Chat Chooser</header>
     <div class="body">
       <h1>{html.escape(title)}</h1>
       <p>{html.escape(detail)}</p>
@@ -957,6 +1212,38 @@ def main(argv=None):
     valid_ids_by_year = {}
     names_by_year = {}
     is_dm_by_year = {}
+    chats_cache = {}
+    page_cache = {}
+    cache_lock = threading.Lock()
+
+    def get_db_sig():
+        try:
+            st = os.stat(args.db)
+            return f"{st.st_size}:{int(st.st_mtime_ns)}"
+        except OSError:
+            return ""
+
+    def get_cached_page(yr: int, embed: bool = False):
+        sig = get_db_sig()
+        cache_key = (yr, bool(embed))
+        with cache_lock:
+            hit = page_cache.get(cache_key)
+            if hit and hit[0] == sig:
+                return hit[1]
+            chats_hit = chats_cache.get(yr)
+        if chats_hit and chats_hit[0] == sig:
+            chats = chats_hit[1]
+        else:
+            chats = query_chats(args.db, yr, args.limit, contact_book=contact_book)
+            with cache_lock:
+                chats_cache[yr] = (sig, chats)
+                valid_ids_by_year[yr] = {c["chat_id"] for c in chats}
+                names_by_year[yr] = {c["chat_id"]: c["name"] for c in chats}
+                is_dm_by_year[yr] = {c["chat_id"]: bool(c.get("is_dm")) for c in chats}
+        page_bytes = render_page(chats, yr, token, state_label, back_url=back_url, base_path=base_path, embed=embed)
+        with cache_lock:
+            page_cache[cache_key] = (sig, page_bytes)
+        return page_bytes
 
     class ChooserHandler(BaseHTTPRequestHandler):
         def log_message(self, format, *log_args):
@@ -989,12 +1276,39 @@ def main(argv=None):
             host = (self.headers.get("Host") or "").strip().lower()
             return host in expected_hosts
 
+        STATIC_ASSETS = {
+            "/assets/xp-bliss.jpg": ("assets/xp-bliss.jpg", "image/jpeg"),
+            "/assets/xp-flag.svg": ("assets/xp-flag.svg", "image/svg+xml"),
+            "/assets/xp-chat.svg": ("assets/xp-chat.svg", "image/svg+xml"),
+            "/assets/chatwrap-icon.svg": ("assets/chatwrap-icon.svg", "image/svg+xml"),
+            "/assets/xp-computer.svg": ("assets/xp-computer.svg", "image/svg+xml"),
+            "/assets/texture-grain.jpg": ("assets/texture-grain.jpg", "image/jpeg"),
+            "/styles/crt.css": ("styles/crt.css", "text/css; charset=utf-8"),
+            "/js/crt-warp.js": ("js/crt-warp.js", "text/javascript; charset=utf-8"),
+        }
+
         def do_GET(self):
             if not self.valid_host():
                 self.send_html(403, render_done_page("Forbidden", "Invalid local host header.", back_url=back_url))
                 return
             parsed = urllib.parse.urlparse(self.path)
             req_path = self.normalize_req_path(parsed.path)
+            if req_path in self.STATIC_ASSETS:
+                rel_asset, ctype = self.STATIC_ASSETS[req_path]
+                asset_path = REPO_ROOT / rel_asset
+                if asset_path.is_file():
+                    data = asset_path.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Cache-Control", "public, max-age=3600")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Connection", "close")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
             if req_path != "/":
                 self.send_html(404, render_done_page("Not Found", "Unknown path.", back_url=back_url))
                 return
@@ -1009,15 +1323,13 @@ def main(argv=None):
                     yr = args.year
             except ValueError:
                 yr = args.year
+            embed_mode = (qs.get("embed") or [""])[0] == "1"
             try:
-                chats = query_chats(args.db, yr, args.limit, contact_book=contact_book)
+                page_bytes = get_cached_page(yr, embed=embed_mode)
             except sqlite3.Error:
                 self.send_html(500, render_done_page("Database Error", "Could not read local Messages database. Check macOS Full Disk Access.", back_url=back_url))
                 return
-            valid_ids_by_year[yr] = {c["chat_id"] for c in chats}
-            names_by_year[yr] = {c["chat_id"]: c["name"] for c in chats}
-            is_dm_by_year[yr] = {c["chat_id"]: bool(c.get("is_dm")) for c in chats}
-            self.send_html(200, render_page(chats, yr, token, state_label, back_url=back_url, base_path=base_path))
+            self.send_html(200, page_bytes)
 
         def do_POST(self):
             if not self.valid_host():
@@ -1054,10 +1366,21 @@ def main(argv=None):
                 return
 
             try:
-                chat_id = int((form.get("chat_id") or [""])[0])
+                raw_ids = form.get("chat_id") or []
+                chat_ids = []
+                seen_cids = set()
+                for raw_cid in raw_ids:
+                    cid = int(raw_cid)
+                    if cid not in seen_cids:
+                        seen_cids.add(cid)
+                        chat_ids.append(cid)
+                chat_ids = chat_ids[:12]
+                if not chat_ids:
+                    raise ValueError("empty")
+                chat_id = chat_ids[0]
                 yr = int((form.get("year") or [str(args.year)])[0])
             except ValueError:
-                self.send_html(400, render_done_page("Invalid Input", "Please select a valid chat and year."))
+                self.send_html(400, render_done_page("Invalid Input", "Please select at least one valid chat and year."))
                 return
 
             mode = (form.get("mode") or ["metadata_only"])[0]
@@ -1083,23 +1406,27 @@ def main(argv=None):
             deny_lines = [part.strip() for part in re.split(r"[,\r\n]+", raw_deny) if part.strip()]
 
             cached_ids = valid_ids_by_year.get(yr)
-            if cached_ids is not None and chat_id in cached_ids:
-                is_valid = True
-            else:
-                try:
-                    is_valid = verify_chat_exists(args.db, chat_id, yr)
-                except sqlite3.Error:
-                    self.send_html(500, render_done_page("Database Error", "Could not verify selection against local Messages database."))
+            valid_queue = []
+            for cid in chat_ids:
+                if cached_ids is not None and cid in cached_ids:
+                    is_valid = True
+                else:
+                    try:
+                        is_valid = verify_chat_exists(args.db, cid, yr)
+                    except sqlite3.Error:
+                        self.send_html(500, render_done_page("Database Error", "Could not verify selection against local Messages database."))
+                        return
+                if not is_valid:
+                    self.send_html(400, render_done_page("Invalid Selection", "One or more selected chats were not found for that year."))
                     return
+                cname = (title if len(chat_ids) == 1 else "") or (names_by_year.get(yr, {}).get(cid, ""))
+                if cname in ("(Direct message)",) or cname.startswith("(Unnamed group"):
+                    cname = ""
+                c_is_dm = bool(is_dm_by_year.get(yr, {}).get(cid, False)) and not bool(title.strip() if len(chat_ids) == 1 else False)
+                valid_queue.append({"chat_id": cid, "chat_name": cname, "is_dm": c_is_dm})
 
-            if not is_valid:
-                self.send_html(400, render_done_page("Invalid Selection", "Selected chat was not found for that year."))
-                return
-
-            chosen_name = title or (names_by_year.get(yr, {}).get(chat_id, ""))
-            if chosen_name in ("(Direct message)",) or chosen_name.startswith("(Unnamed group"):
-                chosen_name = ""
-            chosen_is_dm = bool(is_dm_by_year.get(yr, {}).get(chat_id, False)) and not bool(title.strip())
+            chosen_name = valid_queue[0]["chat_name"]
+            chosen_is_dm = valid_queue[0]["is_dm"]
 
             saved = write_selection(
                 state_path,
@@ -1108,28 +1435,34 @@ def main(argv=None):
                 mode=mode,
                 consent=consent,
                 export_media=export_media,
-                title=title,
+                title=title if len(valid_queue) == 1 else "",
                 labels=labels,
                 denylist_lines=deny_lines,
                 anonymize_initials=anonymize_initials,
                 label_self_as_you=label_self_as_you,
                 chat_name=chosen_name,
                 is_dm=chosen_is_dm,
+                queue=valid_queue if len(valid_queue) > 1 else None,
             )
             result["status"] = "selected"
             result["stateFile"] = state_label
             result["mode"] = saved["mode"]
             result["exportMedia"] = saved["export_media"]
             result["hasDenylist"] = saved["has_denylist"]
+            embed_post = (form.get("embed") or [""])[0] == "1"
             if loading_url:
+                target_loading = loading_url
+                if embed_post:
+                    sep = "&" if "?" in target_loading else "?"
+                    target_loading = f"{target_loading}{sep}embed=1"
                 self.send_html(
                     303,
                     render_done_page(
                         "Selection Saved Locally",
                         "Starting local build...",
-                        redirect_url=loading_url,
+                        redirect_url=target_loading,
                     ),
-                    extra_headers={"Location": loading_url},
+                    extra_headers={"Location": target_loading},
                 )
             else:
                 self.send_html(
@@ -1160,6 +1493,14 @@ def main(argv=None):
 
     serve_thread = threading.Thread(target=server.serve_forever, daemon=True)
     serve_thread.start()
+
+    # Pre-warm the default year HTML cache in the background so the first browser GET is instant
+    def _prewarm():
+        try:
+            get_cached_page(args.year)
+        except Exception:
+            pass
+    threading.Thread(target=_prewarm, daemon=True).start()
 
     if args.url_file:
         write_text_atomic(pathlib.Path(args.url_file), url + "\n", mode=0o600)

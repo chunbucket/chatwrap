@@ -3,20 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>chatwrap</title>
+  <title>Chatwrap</title>
   <meta name="description" content="Retro Windows XP interactive group chat archive — MapQuest atlas with progressive city drill-down, photo timeline, vault gallery, 2004 AIM highlights, core principles, and 9:16 share studio.">
-  <link rel="icon" href="assets/xp-chat.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles/wrapped.css">
-  <link rel="stylesheet" href="styles/crt.css">
+  <link rel="icon" href="assets/xp-computer.svg?v=2" type="image/svg+xml">
+  <link rel="stylesheet" href="styles/wrapped.css?v=21">
+  <link rel="stylesheet" href="styles/crt.css?v=11">
+  <link rel="stylesheet" href="styles/agent-drawer.css?v=13">
 </head>
 <body>
-  <main class="xp-desktop-wrap">
+  <!-- Windows XP Archive OS Desktop Icon (interactive: click/dblclick to open or restore) -->
+  <div class="xp-desktop-icons">
+    <button type="button" class="xp-desk-icon" id="xp-desk-chatwrap" title="Open Chatwrap">
+      <img src="assets/chatwrap-icon.svg" alt="" width="44" height="44">
+      <span>Chatwrap</span>
+    </button>
+  </div>
+  <main class="xp-desktop-wrap" id="xp-desktop-wrap">
     <!-- Single-Viewport Windows XP Luna Application Window -->
     <div class="xp-window" id="main-window">
-      <header class="xp-titlebar">
+      <header class="xp-titlebar" id="xp-titlebar">
         <div class="xp-title-left">
-          <img src="assets/xp-chat.svg" alt="" width="18" height="18">
-          <span id="xp-window-title">chatwrap</span>
+          <img src="assets/chatwrap-icon.svg" alt="" width="18" height="18">
+          <span id="xp-window-title">Chatwrap</span>
         </div>
         <div class="xp-title-stats" aria-hidden="true">
           <span id="tb-msg-count">0 msgs &amp; tapbacks</span>
@@ -25,29 +33,31 @@
           <span>·</span>
           <span id="tb-vault-count">0 links &amp; files</span>
         </div>
-        <div class="xp-caption-btns" aria-hidden="true">
-          <span class="xp-cap xp-min"></span>
-          <span class="xp-cap xp-max"></span>
-          <span class="xp-cap xp-cls"></span>
+        <div class="xp-caption-btns">
+          <button type="button" class="xp-cap xp-min" id="btn-win-min" title="Minimize" aria-label="Minimize window"></button>
+          <button type="button" class="xp-cap xp-max" id="btn-win-max" title="Maximize" aria-label="Maximize window" aria-pressed="false"></button>
+          <button type="button" class="xp-cap xp-cls" id="btn-win-cls" title="Close" aria-label="Close window"></button>
         </div>
       </header>
 
       <!-- Local Multi-Chat Switcher & Back-to-Picker Strip (shown automatically on localhost server) -->
       <nav class="xp-chat-strip" id="xp-chat-strip" aria-label="Saved chats" hidden>
-        <a href="/picker" class="xp-chat-action" id="btn-pick-chat" title="Go back and select another iMessage chat">← Pick Chat</a>
+        <a href="/picker" class="xp-chat-action" id="btn-pick-chat" title="Home — pick or wrap another iMessage chat" aria-label="Home — pick a chat">
+          <img class="xp-chat-home-ico" src="assets/xp-home.svg" alt="" width="17" height="17">
+        </a>
         <div class="xp-chat-tabs" id="xp-chat-tabs" role="tablist" aria-label="Saved chats"></div>
         <a href="/picker" class="xp-chat-add" id="btn-add-chat" title="Wrap another chat">+</a>
       </nav>
 
       <!-- Authentic XP Explorer Toolbar + Instant View Switcher -->
-      <nav class="xp-toolbar" aria-label="chatwrap views">
+      <nav class="xp-toolbar" aria-label="Chatwrap views">
         <div class="xp-nav-arrows">
           <button type="button" class="xp-green-dot" id="btn-view-prev" title="Previous view">◀</button>
           <button type="button" class="xp-green-dot" id="btn-view-next" title="Next view">▶</button>
         </div>
         <div class="xp-address-bar">
           <span class="xp-addr-lbl">Address</span>
-          <div class="xp-addr-input" id="xp-addr-text">chatwrap \ 01 Map &amp; Timeline</div>
+          <div class="xp-addr-input" id="xp-addr-text">Chatwrap \ 01 Map &amp; Timeline</div>
         </div>
         <div class="xp-jump-tabs" role="tablist">
           <button type="button" class="xp-tab on" data-view="map" role="tab" aria-selected="true">01 Map</button>
@@ -57,9 +67,14 @@
           <button type="button" class="xp-tab" data-view="principles" role="tab" aria-selected="false">05 Principles</button>
           <button type="button" class="xp-tab" data-view="share" role="tab" aria-selected="false">06 Share</button>
         </div>
+        <button type="button" class="xp-agent-toggle" id="btn-agent-drawer" hidden aria-expanded="false" aria-controls="xp-agent-drawer" title="Talk to Merlin, your local archive wizard (⌘K)">
+          <img class="xp-merlin-ico" src="assets/xp-merlin.png" alt="" width="18" height="18">
+          <span>Merlin</span>
+        </button>
       </nav>
 
-      <!-- Single-Viewport Content Stage -->
+      <!-- Single-Viewport Content Stage + Docked Local Agent Companion Drawer -->
+      <div class="xp-body-split">
       <div class="xp-stage">
         <!-- ============================================================ -->
         <!-- VIEW 01: MAPQUEST ATLAS + TIMELINE + LEADERBOARD + SLIDESHOW -->
@@ -151,6 +166,17 @@
                 </div>
                 <div class="lm-slide-media" id="lm-slide-media"></div>
                 <div class="lm-slide-copy" id="lm-slide-copy"></div>
+                <div class="lm-more-bar" id="lm-more-bar">
+                  <span class="lm-more-meta" id="lm-more-meta"></span>
+                  <button type="button" class="xp-btn lm-more-btn" id="lm-more-btn" aria-expanded="false" aria-controls="lm-month-timeline">See more →</button>
+                </div>
+                <div class="lm-month-timeline" id="lm-month-timeline" hidden role="region" aria-label="Monthly chronological timeline">
+                  <div class="lm-tl-head">
+                    <button type="button" class="xp-btn lm-tl-back" id="lm-tl-back">← Summary</button>
+                    <span class="lm-tl-meta" id="lm-tl-meta"></span>
+                  </div>
+                  <div class="lm-tl-scroll" id="lm-tl-scroll"></div>
+                </div>
                 <div class="lm-slide-dots" id="lm-slide-dots" role="group" aria-label="Select month January through December"></div>
               </div>
             </aside>
@@ -168,6 +194,10 @@
               </div>
               <div class="photos-right-ctrls">
                 <span class="photos-count-lbl" id="photos-count-lbl">0 photos · 12 months</span>
+                <button type="button" class="photos-help-btn" id="photos-help-btn" title="How to download iCloud-only photos from Messages">
+                  <span class="photos-help-ico" aria-hidden="true">?</span>
+                  <span>Missing photos?</span>
+                </button>
                 <div class="density-group" id="photo-density" role="group" aria-label="Grid density">
                   <button type="button" class="xp-btn" data-dens="large">Large</button>
                   <button type="button" class="xp-btn on" data-dens="medium">Medium</button>
@@ -323,7 +353,7 @@
           <div class="share-movie-col">
             <div class="share-panel share-movie-panel">
               <div class="xp-panel-head compact">
-                <span class="xp-panel-title">chatwrap Movie (9:16)</span>
+                <span class="xp-panel-title">Chatwrap Movie (9:16)</span>
                 <div class="share-head-actions">
                   <button type="button" class="xp-btn share-mini-btn" id="share-film-mode" hidden>Live 9:16 Reel</button>
                   <button type="button" class="xp-btn share-mini-btn" id="share-film-export">Export Video</button>
@@ -401,8 +431,72 @@
           </aside>
         </div>
       </section>
+      <!-- ============================================================ -->
+      <!-- INLINE PICK CHAT VIEW (stays inside the same XP window!)     -->
+      <!-- ============================================================ -->
+      <section class="xp-view" id="view-picker" data-label="Pick a Chat">
+        <iframe class="xp-picker-frame" id="picker-frame" title="Choose a local iMessage chat"></iframe>
+      </section>
     </div>
+
+      <!-- Native Windows XP Merlin Companion Drawer (127.0.0.1 only) -->
+      <aside class="xp-agent-drawer" id="xp-agent-drawer" aria-hidden="true" aria-label="Merlin Companion">
+        <div class="agent-inner">
+          <div class="agent-head">
+            <span class="agent-head-left">
+              <img src="assets/xp-merlin.png" alt="" width="18" height="18">
+              <span>Merlin</span>
+            </span>
+            <span class="agent-head-actions">
+              <button type="button" class="agent-mini-btn" id="agent-clear-btn" title="Start a fresh chat with Merlin">Clear</button>
+              <button type="button" class="agent-close-btn" id="agent-close-btn" title="Hide Merlin" aria-label="Hide Merlin">
+                <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 6h6.5"/>
+                  <path d="M5.7 3.2L8.7 6l-3 2.8"/>
+                  <path d="M10.5 2.5v7"/>
+                </svg>
+              </button>
+            </span>
+          </div>
+          <div class="agent-merlin-stage" id="agent-merlin-stage">
+            <img class="agent-merlin-avatar" id="agent-merlin-avatar" src="assets/xp-merlin.png" alt="Merlin the Windows XP wizard assistant" width="60" height="60">
+            <div class="agent-bubble" id="agent-merlin-bubble">
+              <div class="agent-bubble-main" id="agent-bubble-text">Ask me about the year, pull a receipt, or have me tidy up the room.</div>
+              <div class="agent-bubble-ctx" id="agent-ctx-text">01 Map</div>
+            </div>
+          </div>
+          <div class="agent-log" id="agent-log" role="log" aria-live="polite"></div>
+          <div class="agent-drop-overlay" id="agent-drop-overlay" hidden aria-hidden="true">
+            <div class="agent-drop-card">Drop picture for Merlin</div>
+          </div>
+          <div class="agent-compose">
+            <div class="agent-attach-tray" id="agent-attach-tray" hidden aria-label="Attached pictures"></div>
+            <textarea id="agent-input" class="agent-input" placeholder="Ask Merlin or drop/paste a picture... (Enter to send)" aria-label="Message Merlin"></textarea>
+            <div class="agent-compose-foot">
+              <div class="agent-compose-left">
+                <button type="button" class="agent-attach-btn" id="agent-attach-btn" title="Attach a picture (or drag &amp; drop / paste)">+ Picture</button>
+                <input type="file" id="agent-file-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+                <span class="agent-compose-hint" id="agent-compose-hint">Drop/paste picture</span>
+              </div>
+              <div class="agent-compose-right">
+                <button type="button" class="agent-copy-btn" id="agent-copy-btn" hidden title="Copy prompt with current screen context">Copy Prompt</button>
+                <button type="button" class="agent-send-btn" id="agent-send-btn">Send</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+      </div>
   </div>
+  <!-- Windows XP edge & corner resize handles -->
+  <div class="xp-resize-h xp-rh-n" data-dir="n" aria-hidden="true"></div>
+  <div class="xp-resize-h xp-rh-s" data-dir="s" aria-hidden="true"></div>
+  <div class="xp-resize-h xp-rh-e" data-dir="e" aria-hidden="true"></div>
+  <div class="xp-resize-h xp-rh-w" data-dir="w" aria-hidden="true"></div>
+  <div class="xp-resize-h xp-rh-nw" data-dir="nw" aria-hidden="true"></div>
+  <div class="xp-resize-h xp-rh-ne" data-dir="ne" aria-hidden="true"></div>
+  <div class="xp-resize-h xp-rh-sw" data-dir="sw" aria-hidden="true"></div>
+  <div class="xp-resize-h xp-rh-se" data-dir="se" aria-hidden="true"></div>
 </main>
 
 <!-- Authentic Windows XP Blue Taskbar -->
@@ -412,26 +506,37 @@
     <span>start</span>
   </button>
   <div class="xp-tb-items">
-    <button type="button" class="xp-tb-pill on" data-view="map">
-      <img src="assets/xp-chat.svg" alt="" width="16" height="16">
-      <span>01 Map &amp; Timeline</span>
+    <button type="button" class="xp-tb-pill xp-tb-app on" id="xp-tb-app" aria-pressed="true" title="Chatwrap">
+      <img src="assets/chatwrap-icon.svg" alt="" width="16" height="16">
+      <span id="xp-tb-app-label">Chatwrap</span>
     </button>
-    <button type="button" class="xp-tb-pill" data-view="photos" id="tb-photos-pill">02 Photos</button>
-    <button type="button" class="xp-tb-pill" data-view="vault">03 Vault</button>
-    <button type="button" class="xp-tb-pill" data-view="aim">04 Highlights</button>
-    <button type="button" class="xp-tb-pill" data-view="principles">05 Principles</button>
-    <button type="button" class="xp-tb-pill" data-view="share">06 Share</button>
   </div>
   <div class="xp-tray">
-    <button type="button" class="xp-crt-btn" id="btn-crt-toggle" data-mode="on" title="Display optics: CRT Monitor Glow (click to cycle CRT / CRT+ / LCD)" aria-label="Toggle CRT monitor optics">
-      <span class="crt-led" aria-hidden="true"></span>
-      <span id="crt-toggle-lbl">CRT</span>
+    <button type="button" class="xp-tray-update" id="xp-update-btn" hidden title="Chatwrap update available on GitHub" aria-label="Chatwrap update available">
+      <img src="assets/xp-update.svg" alt="" width="15" height="15">
+      <span>Update</span>
     </button>
     <span class="tray-dot"></span>
     <span id="xp-tray-members">—</span>
     <span id="xp-clock" class="xp-clock"></span>
   </div>
 </footer>
+
+<!-- Classic Windows XP System Tray Update Balloon -->
+<div class="xp-update-balloon" id="xp-update-balloon" hidden role="status" aria-live="polite">
+  <div class="xp-ub-head">
+    <span class="xp-ub-title">
+      <img src="assets/xp-update.svg" alt="" width="15" height="15">
+      <strong>Updates are ready for Chatwrap</strong>
+    </span>
+    <button type="button" class="xp-ub-close" id="xp-ub-close" aria-label="Dismiss update notice">&times;</button>
+  </div>
+  <p class="xp-ub-body" id="xp-ub-body">A newer version is available on GitHub.</p>
+  <div class="xp-ub-actions">
+    <button type="button" class="xp-btn on xp-ub-btn" id="xp-ub-copy">Copy git pull</button>
+    <a class="xp-btn xp-ub-btn" id="xp-ub-link" href="https://github.com/chunbucket/chatwrap" target="_blank" rel="noopener noreferrer">View on GitHub &#8599;</a>
+  </div>
+</div>
 
   <!-- Windows Picture and Fax Viewer Lightbox -->
   <div class="viewer-backdrop" id="photo-viewer" hidden>
@@ -472,6 +577,28 @@
     </div>
   </div>
 
+  <!-- Windows XP Help Dialog: Missing iCloud Photos -->
+  <div class="viewer-backdrop" id="photos-help-modal" hidden>
+    <div class="viewer-win xp-help-win" role="dialog" aria-modal="true" aria-labelledby="photos-help-title">
+      <div class="viewer-bar">
+        <span class="xp-help-bar-title"><span class="xp-help-bar-ico" aria-hidden="true">?</span><span id="photos-help-title">Missing Photos? — Help</span></span>
+        <button type="button" class="xp-cap xp-cls" id="photos-help-close" aria-label="Close help"></button>
+      </div>
+      <div class="xp-help-body">
+        <p class="xp-help-lead">Some older iMessage photos live in <strong>iCloud</strong> and aren&rsquo;t downloaded to your Mac yet. Because Apple keeps Messages in iCloud private, Chatwrap can only export photos already stored locally.</p>
+        <ol class="xp-help-steps">
+          <li><strong>Sync Messages:</strong> Open macOS <strong>Messages &rarr; Settings &rarr; iMessage</strong> and click <strong>Sync Now</strong>.</li>
+          <li><strong>Pull older chat photos:</strong> Open this chat in <strong>Messages</strong>, click the header (or <strong>Info &#9432;</strong>) &rarr; <strong>Photos &rarr; See All</strong>, and scroll through once so macOS downloads them.</li>
+          <li><strong>Rebuild the chat:</strong> Click the <strong>Home</strong> button at the top-left of Chatwrap and rebuild this chat. Previously exported photos stay cached, and newly downloaded ones appear right away.</li>
+        </ol>
+        <div class="xp-help-note">All exported photos stay local on your Mac with EXIF metadata stripped and map pins rounded to city level.</div>
+      </div>
+      <div class="xp-help-foot">
+        <button type="button" class="xp-btn on" id="photos-help-ok">OK</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Early-2000s CRT Monitor Optical Layer (pointer-events: none; toggled from XP System Tray) -->
   <div class="crt-optics" aria-hidden="true">
     <div class="crt-bloom"></div>
@@ -481,8 +608,9 @@
     <div class="crt-glass"></div>
   </div>
 
-  <script type="module" src="js/wrapped.js"></script>
-  <!-- CRT tuning dials (uncomment to calibrate live) -->
+  <script type="module" src="js/wrapped.js?v=23"></script>
+  <script type="module" src="js/agent-drawer.js?v=15"></script>
+  <!-- CRT tuning dials (uncomment locally to calibrate) -->
   <!-- <script type="module" src="js/crt-dials.js"></script> -->
 </body>
 </html>

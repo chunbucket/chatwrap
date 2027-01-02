@@ -49,6 +49,7 @@ import urllib.parse
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_STATE = REPO_ROOT / "scratch" / "chat-selection.json"
 EXTRACT_GPS_SWIFT = REPO_ROOT / "scripts" / "extract-gps.swift"
+EXPORT_MEDIA_SWIFT = REPO_ROOT / "scripts" / "export-media.swift"
 
 APPLE_EPOCH_OFFSET = 978307200
 MONTH_NAMES = [
@@ -314,10 +315,10 @@ def export_stripped_jpeg(src_path: pathlib.Path, dst_path: pathlib.Path, max_dim
                 tp.unlink(missing_ok=True)
 
 
-def ensure_compiled_gps_bin(modcache_dir: pathlib.Path):
-    """Compile scripts/extract-gps.swift once into a cached binary for fast (~20ms) subsequent runs."""
+def ensure_compiled_swift_bin(swift_src: pathlib.Path, bin_name: str, modcache_dir: pathlib.Path):
+    """Compile a Swift helper once into scratch/<bin_name> for fast (~20ms) subsequent runs."""
     swiftc_bin = shutil.which("swiftc")
-    if not swiftc_bin or not EXTRACT_GPS_SWIFT.is_file():
+    if not swiftc_bin or not swift_src.is_file():
         return None
     cache_dir = REPO_ROOT / "scratch"
     try:
@@ -325,15 +326,15 @@ def ensure_compiled_gps_bin(modcache_dir: pathlib.Path):
     except OSError:
         cache_dir = modcache_dir.parent
         cache_dir.mkdir(parents=True, exist_ok=True)
-    bin_path = cache_dir / "extract-gps-bin"
+    bin_path = cache_dir / bin_name
     try:
-        src_mtime = EXTRACT_GPS_SWIFT.stat().st_mtime
+        src_mtime = swift_src.stat().st_mtime
         if bin_path.is_file() and os.access(str(bin_path), os.X_OK) and bin_path.stat().st_mtime >= src_mtime:
             return bin_path
     except OSError:
         pass
 
-    tmp_bin = cache_dir / f"extract-gps-bin.{os.getpid()}.tmp"
+    tmp_bin = cache_dir / f"{bin_name}.{os.getpid()}.tmp"
     modcache_dir.mkdir(parents=True, exist_ok=True)
     try:
         res = subprocess.run(
@@ -342,7 +343,7 @@ def ensure_compiled_gps_bin(modcache_dir: pathlib.Path):
                 "-O",
                 "-module-cache-path",
                 str(modcache_dir),
-                str(EXTRACT_GPS_SWIFT),
+                str(swift_src),
                 "-o",
                 str(tmp_bin),
             ],
@@ -362,6 +363,331 @@ def ensure_compiled_gps_bin(modcache_dir: pathlib.Path):
         if tmp_bin.exists():
             tmp_bin.unlink(missing_ok=True)
     return None
+
+
+def ensure_compiled_gps_bin(modcache_dir: pathlib.Path):
+    """Compile scripts/extract-gps.swift once into a cached binary for fast (~20ms) subsequent runs."""
+    return ensure_compiled_swift_bin(EXTRACT_GPS_SWIFT, "extract-gps-bin", modcache_dir)
+
+
+def media_cache_key(src_path: pathlib.Path, max_dim: int) -> str:
+    try:
+        st = src_path.stat()
+        raw = f"{os.path.abspath(str(src_path))}|{st.st_size}|{st.st_mtime_ns}|{max_dim}"
+    except OSError:
+        raw = f"{src_path}|{max_dim}"
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def copy_or_link_file(src: pathlib.Path, dst: pathlib.Path) -> bool:
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.exists():
+            dst.unlink()
+        try:
+            os.link(str(src), str(dst))
+        except OSError:
+            shutil.copy2(str(src), str(dst))
+        return dst.is_file() and dst.stat().st_size > 200
+    except OSError:
+        return False
+
+
+def export_media_batch_fast(
+    jobs: list,
+    scratch_dir: pathlib.Path,
+    modcache_dir: pathlib.Path,
+    max_dim: int = 1200,
+    progress_cb=None,
+) -> list:
+    """
+    Fast batch media exporter:
+    1. Checks persistent scratch/media-cache/ (keyed by src path+size+mtime+maxDim)
+       for instant (<0.1ms) hard-link reuse on re-runs.
+    2. Exports cache misses in ONE concurrent macOS ImageIO Swift worker process
+       (scripts/export-media.swift) with deterministic APP1..APP15/COM stripping.
+    3. Fails closed / falls back per-image to ffmpeg/sips export_stripped_jpeg()
+       for any item Swift couldn't decode (or if Swift is unavailable).
+    """
+    total = len(jobs)
+    results = [False] * total
+    if not total:
+        return results
+
+    cache_dir = REPO_ROOT / "scratch" / "media-cache"
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        cache_dir = scratch_dir / "media-cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+    misses = []
+    cache_paths = {}
+    done_count = 0
+
+    for pos, src_p, abs_dst in jobs:
+        ckey = media_cache_key(src_p, max_dim)
+        cpath = cache_dir / f"{ckey}.jpg"
+        cache_paths[pos] = cpath
+        if cpath.is_file() and cpath.stat().st_size > 400 and copy_or_link_file(cpath, abs_dst):
+            results[pos] = True
+            done_count += 1
+        else:
+            misses.append((pos, src_p, abs_dst))
+
+    if done_count and progress_cb:
+        progress_cb(done_count, total)
+
+    if not misses:
+        return results
+
+    # Try single-process concurrent Swift ImageIO batch worker for all misses
+    remaining = misses
+    swift_bin = ensure_compiled_swift_bin(EXPORT_MEDIA_SWIFT, "export-media-bin", modcache_dir)
+    if swift_bin is not None:
+        jobs_json = scratch_dir / f"export-jobs-{os.getpid()}.json"
+        res_json = scratch_dir / f"export-results-{os.getpid()}.json"
+        try:
+            payload = [
+                {"idx": pos, "src": str(src_p), "dst": str(cache_paths[pos]), "maxDim": max_dim}
+                for pos, src_p, _ in misses
+            ]
+            write_json_atomic(jobs_json, payload, mode=0o600)
+            proc = subprocess.run(
+                [str(swift_bin), str(jobs_json), str(res_json)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=max(60, len(misses) * 2),
+            )
+            if proc.returncode == 0 and res_json.is_file():
+                swift_out = json.loads(res_json.read_text(encoding="utf-8"))
+                ok_map = {int(r["idx"]): bool(r.get("ok")) for r in swift_out if isinstance(r, dict) and "idx" in r}
+                still_missing = []
+                for pos, src_p, abs_dst in misses:
+                    cpath = cache_paths[pos]
+                    # Verify non-tiny output and copy/link to target
+                    if ok_map.get(pos) and cpath.is_file() and cpath.stat().st_size > 400:
+                        if copy_or_link_file(cpath, abs_dst):
+                            results[pos] = True
+                            done_count += 1
+                            continue
+                    still_missing.append((pos, src_p, abs_dst))
+                remaining = still_missing
+                if progress_cb:
+                    progress_cb(done_count, total)
+        except Exception:
+            remaining = misses
+        finally:
+            jobs_json.unlink(missing_ok=True)
+            res_json.unlink(missing_ok=True)
+
+    # Fallback: per-image ffmpeg/sips exporter for any remaining items
+    if remaining:
+        max_workers = max(1, min(6, os.cpu_count() or 2))
+
+        def _export_one(item):
+            pos, src_p, abs_dst = item
+            cpath = cache_paths[pos]
+            ok = export_stripped_jpeg(src_p, cpath, max_dim=max_dim)
+            if ok and copy_or_link_file(cpath, abs_dst):
+                return pos, True
+            return pos, export_stripped_jpeg(src_p, abs_dst, max_dim=max_dim)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            for pos, ok in pool.map(_export_one, remaining):
+                results[pos] = ok
+                done_count += 1
+                if progress_cb and (done_count % 4 == 0 or done_count == total):
+                    progress_cb(done_count, total)
+
+    return results
+
+
+COMMON_CAP_STOP = {
+    "The", "This", "That", "There", "Their", "They", "Then", "Than", "These", "Those",
+    "What", "When", "Where", "Which", "While", "Who", "Why", "How", "Just", "Like",
+    "Yeah", "Yes", "Yep", "Nope", "Wait", "Well", "Also", "Still", "Even", "Really",
+    "Very", "Good", "Great", "Nice", "Sure", "Okay", "Haha", "Lmao", "Lmfao", "Omg",
+    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+    "January", "February", "March", "April", "May", "June", "July", "August",
+    "September", "October", "November", "December", "Today", "Tomorrow", "Yesterday",
+    "Tonight", "Morning", "Night", "Happy", "Thanks", "Thank", "Sorry", "Please",
+    "Maybe", "Actually", "Literally", "Honestly", "Probably", "Definitely", "Think",
+    "Know", "Need", "Want", "Have", "Will", "Would", "Could", "Should", "Might",
+    "From", "With", "About", "After", "Before", "Into", "Over", "Under", "Back",
+    "Here", "Some", "More", "Most", "Much", "Many", "Very", "Only", "Just", "Been",
+    "Being", "Going", "Gonna", "Gotta", "Dont", "Cant", "Wont", "Didnt", "Doesnt",
+}
+PROPER_NOUN_RE = re.compile(r"\b([A-Z][a-zA-Z0-9&'-]{2,}(?:\s+[A-Z][a-zA-Z0-9&'-]{2,}){0,2})\b")
+
+
+def extract_proper_noun_candidates(excerpts: list, exclude_words: set, limit: int = 35) -> list:
+    """
+    Deterministically surface frequent capitalized words/phrases across redacted
+    excerpts so Option B agents can spot employers/workplaces to redact with ████
+    in one glance instead of scanning tens of thousands of rows.
+    """
+    counts = {}
+    excl_l = {w.lower() for w in exclude_words if w}
+    for ex in excerpts:
+        txt = ex.get("text") or ""
+        if not txt or "http" in txt.lower():
+            continue
+        for m in PROPER_NOUN_RE.finditer(txt):
+            # Skip position 0 of sentence unless multi-word or all-caps-like
+            phrase = m.group(1).strip()
+            if m.start() == 0 and " " not in phrase and not any(c.isupper() for c in phrase[1:]):
+                continue
+            if phrase in COMMON_CAP_STOP or phrase.lower() in excl_l:
+                continue
+            if "█" in phrase:
+                continue
+            counts[phrase] = counts.get(phrase, 0) + 1
+    ranked = sorted(
+        [(term, cnt) for term, cnt in counts.items() if cnt >= 3],
+        key=lambda kv: (-kv[1], kv[0]),
+    )
+    return [{"term": term, "count": cnt} for term, cnt in ranked[:limit]]
+
+
+def build_analysis_brief(
+    *,
+    year: int,
+    member_ids: list,
+    totals: dict,
+    world_cities: list,
+    top_domains: list,
+    daily_map: dict,
+    month_counts: list,
+    clean_excerpts: list,
+    top_reacted_quotes: list,
+    monthly_top_quotes: dict,
+    peak_bursts: list,
+    photo_context: list,
+) -> dict:
+    """
+    Compact (~35-55 KB) high-signal Option B synthesis brief so any coding agent
+    gets balanced 12-month coverage, top quotes, chaos bursts, photo context, and
+    redaction candidates in ONE single file read instead of slicing multi-MB logs.
+    """
+    # Compute per-month member message counts and peak days
+    mo_member = {m: {mid: 0 for mid in member_ids} for m in range(1, 13)}
+    mo_peak_day = {}
+    for ds, row in daily_map.items():
+        mo_i = int(ds[5:7])
+        tot = int(row.get("total", 0))
+        if mo_i not in mo_peak_day or tot > mo_peak_day[mo_i]["msgs"]:
+            mo_peak_day[mo_i] = {"date": ds, "msgs": tot}
+        for mid in member_ids:
+            mo_member[mo_i][mid] += int(row.get(mid, 0))
+
+    photos_by_mo = {m: [] for m in range(1, 13)}
+    for pc in photo_context:
+        mo_s = str(pc.get("month") or "")
+        if len(mo_s) == 7 and mo_s[5:7].isdigit():
+            photos_by_mo[int(mo_s[5:7])].append(pc)
+
+    months_brief = []
+    for m in range(1, 13):
+        mo_key = f"{m:02d}"
+        mo_photos = sorted(
+            photos_by_mo[m],
+            key=lambda p: (-(int(p.get("reacts", 0)) * 3 + (2 if p.get("sameMsgText") else 0) + (1 if p.get("nearby") else 0)), p.get("date", "")),
+        )
+        city_cnt = {}
+        for p in photos_by_mo[m]:
+            c = p.get("city")
+            if c and c != "Unmapped":
+                city_cnt[c] = city_cnt.get(c, 0) + 1
+        top_mo_cities = [c for c, _ in sorted(city_cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:3]]
+
+        months_brief.append({
+            "month": f"{year}-{mo_key}",
+            "name": MONTH_NAMES[m - 1],
+            "msgCount": month_counts[m - 1],
+            "peakDay": mo_peak_day.get(m, {"date": f"{year}-{mo_key}-15", "msgs": 0}),
+            "topCities": top_mo_cities,
+            "memberCounts": mo_member[m],
+            "topQuotes": [
+                {
+                    "date": q.get("date", ""),
+                    "time": q.get("time", ""),
+                    "who": q.get("who", ""),
+                    "reacts": q.get("reacts", 0),
+                    "replies": q.get("replies", 0),
+                    "text": (q.get("text") or "")[:200],
+                }
+                for q in (monthly_top_quotes.get(mo_key) or [])[:12]
+            ],
+            "topPhotoContexts": [
+                {
+                    "src": p.get("src", ""),
+                    "date": p.get("date", ""),
+                    "who": p.get("who", ""),
+                    "city": p.get("city", ""),
+                    "reacts": p.get("reacts", 0),
+                    "sameMsgText": p.get("sameMsgText", ""),
+                    "nearby": (p.get("nearby") or [])[:3],
+                }
+                for p in mo_photos[:4]
+            ],
+        })
+
+    # Deduplicate global top quotes and trim bursts compactly
+    seen_q = set()
+    global_quotes = []
+    for q in top_reacted_quotes:
+        norm = re.sub(r"\s+", " ", (q.get("text") or "").strip().lower())
+        if not norm or norm in seen_q:
+            continue
+        seen_q.add(norm)
+        global_quotes.append({
+            "date": q.get("date", ""),
+            "time": q.get("time", ""),
+            "who": q.get("who", ""),
+            "reacts": q.get("reacts", 0),
+            "replies": q.get("replies", 0),
+            "text": (q.get("text") or "")[:220],
+        })
+        if len(global_quotes) >= 60:
+            break
+
+    compact_bursts = []
+    for b in peak_bursts[:14]:
+        lines = b.get("lines") or []
+        compact_bursts.append({
+            "date": b.get("date", ""),
+            "month": str(b.get("date", ""))[:7],
+            "stat": b.get("stat", ""),
+            "lineCount": len(lines),
+            "lines": [
+                {
+                    "who": ln.get("who", ""),
+                    "time": ln.get("time", ""),
+                    "text": (ln.get("text") or "")[:180],
+                    "react": ln.get("react", ""),
+                }
+                for ln in lines[:12]
+            ],
+        })
+
+    excl = set(member_ids) | {c.get("city", "") for c in world_cities}
+    proper_nouns = extract_proper_noun_candidates(clean_excerpts, excl, limit=35)
+
+    return {
+        "schema": "analysis-brief-v1",
+        "year": year,
+        "members": member_ids,
+        "totals": totals,
+        "topCities": [{"city": c["city"], "count": c["count"]} for c in world_cities[:12]],
+        "topVaultDomains": [{"dom": d, "count": cnt} for d, cnt in top_domains[:10]],
+        "months": months_brief,
+        "globalTopQuotes": global_quotes,
+        "peakBursts": compact_bursts,
+        "properNounCandidates": proper_nouns,
+    }
 
 
 def run_coarse_gps(manifest_path: pathlib.Path, out_path: pathlib.Path, modcache_dir: pathlib.Path) -> tuple:
@@ -1779,33 +2105,30 @@ def main(argv=None):
                         progress=prog_start,
                         year=year,
                     )
-                    max_workers = max(1, min(6, os.cpu_count() or 2))
-                    export_results = [False] * total_imgs
-
-                    def _export_one(item):
-                        pos, src_p, abs_dst = item
-                        return pos, export_stripped_jpeg(src_p, abs_dst)
-
                     jobs = [
                         (pos, cand[2], out_root / f"media/extracted/p-{pos + 1:04d}.jpg")
                         for pos, cand in enumerate(image_candidates)
                     ]
-                    done_count = 0
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-                        for pos, ok in pool.map(_export_one, jobs):
-                            export_results[pos] = ok
-                            done_count += 1
-                            if done_count % 4 == 0 or done_count == total_imgs:
-                                pct_now = prog_start + (prog_end - prog_start) * (done_count / float(total_imgs))
-                                write_build_status(
-                                    scratch_dir,
-                                    "extracting_media",
-                                    2,
-                                    total_steps,
-                                    f"Developing camera roll & stripping EXIF ({done_count} / {total_imgs})...",
-                                    progress=pct_now,
-                                    year=year,
-                                )
+
+                    def _on_media_progress(done_n, tot_n):
+                        pct_now = prog_start + (prog_end - prog_start) * (done_n / float(max(1, tot_n)))
+                        write_build_status(
+                            scratch_dir,
+                            "extracting_media",
+                            2,
+                            total_steps,
+                            f"Developing camera roll & stripping EXIF ({done_n} / {tot_n})...",
+                            progress=pct_now,
+                            year=year,
+                        )
+
+                    export_results = export_media_batch_fast(
+                        jobs,
+                        scratch_dir=scratch_dir,
+                        modcache_dir=scratch_dir / "swift-modcache",
+                        max_dim=1200,
+                        progress_cb=_on_media_progress,
+                    )
 
                     for pos, (mid, aid, src_p, mime_l, who, ds, mo) in enumerate(image_candidates):
                         if not export_results[pos]:
@@ -2053,6 +2376,23 @@ def main(argv=None):
                 mode=0o600,
             )
             files_written.append("scratch/redacted-excerpts.json")
+
+            analysis_brief = build_analysis_brief(
+                year=year,
+                member_ids=member_ids,
+                totals=wrapped_data["totals"],
+                world_cities=wrapped_data["worldCities"],
+                top_domains=top_domains,
+                daily_map=daily_map,
+                month_counts=month_counts,
+                clean_excerpts=clean_excerpts,
+                top_reacted_quotes=top_reacted_quotes,
+                monthly_top_quotes=monthly_top_quotes,
+                peak_bursts=peak_bursts,
+                photo_context=photo_context,
+            )
+            write_json_atomic(scratch_dir / "analysis-brief.json", analysis_brief, mode=0o600)
+            files_written.append("scratch/analysis-brief.json")
 
         if local_vault_manifest:
             write_json_atomic(scratch_dir / "local-vault-manifest.json", local_vault_manifest, mode=0o600)

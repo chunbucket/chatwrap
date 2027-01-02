@@ -15,10 +15,16 @@ import argparse
 import datetime
 import json
 import math
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
 from collections import Counter
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+CONTACT_SHEET_SWIFT = REPO_ROOT / "scripts" / "contact-sheet.swift"
 
 STOPWORDS = {
     "about", "after", "again", "against", "all", "almost", "also", "always",
@@ -347,6 +353,95 @@ def build_queries_from_wrapped(wrapped: dict) -> list[dict]:
     return queries
 
 
+def ensure_contact_sheet_bin(scratch_dir: pathlib.Path):
+    swiftc = shutil.which("swiftc")
+    if not swiftc or not CONTACT_SHEET_SWIFT.is_file():
+        return None
+    bin_path = scratch_dir / "contact-sheet-bin"
+    try:
+        if bin_path.is_file() and os.access(str(bin_path), os.X_OK) and bin_path.stat().st_mtime >= CONTACT_SHEET_SWIFT.stat().st_mtime:
+            return bin_path
+    except OSError:
+        pass
+    scratch_dir.mkdir(parents=True, exist_ok=True)
+    modcache = scratch_dir / "swift-modcache"
+    modcache.mkdir(parents=True, exist_ok=True)
+    tmp_bin = scratch_dir / f"contact-sheet-bin.{os.getpid()}.tmp"
+    try:
+        r = subprocess.run(
+            [swiftc, "-O", "-module-cache-path", str(modcache), str(CONTACT_SHEET_SWIFT), "-o", str(tmp_bin)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=60,
+        )
+        if r.returncode == 0 and tmp_bin.is_file():
+            os.chmod(tmp_bin, 0o700)
+            os.replace(tmp_bin, bin_path)
+            return bin_path
+    except Exception:
+        pass
+    finally:
+        tmp_bin.unlink(missing_ok=True)
+    return None
+
+
+def render_contact_sheets(root: pathlib.Path, results: list, out_dir: pathlib.Path, rows_per_sheet: int = 4) -> list:
+    """
+    Group search result rows into labeled 4-column JPEG contact sheets so a
+    multimodal agent can visually inspect 16 candidates per image read.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    scratch_dir = root / "scratch"
+    bin_path = ensure_contact_sheet_bin(scratch_dir)
+    if bin_path is None:
+        return []
+
+    non_empty = [r for r in results if r.get("candidates")]
+    if not non_empty:
+        return []
+
+    specs = []
+    manifest = []
+    letters = "ABCDEFGHIJKL"
+    chunk_size = max(1, min(6, int(rows_per_sheet)))
+
+    for s_idx in range(0, len(non_empty), chunk_size):
+        chunk = non_empty[s_idx : s_idx + chunk_size]
+        sheet_num = (s_idx // chunk_size) + 1
+        out_path = out_dir / f"sheet-{sheet_num:02d}.jpg"
+        spec_rows = []
+        label_map = {}
+
+        for row in chunk:
+            rid = str(row.get("id") or "item")
+            prefix = rid.replace("landmark-", "M").replace("burst-", "B").upper()
+            title = f"{row.get('month') or ''} · {row.get('title') or rid}".strip(" ·")
+            tiles = []
+            for t_idx, cand in enumerate(row.get("candidates") or []):
+                lbl = f"{prefix}-{letters[t_idx] if t_idx < len(letters) else t_idx + 1}"
+                rel_src = str(cand.get("src") or "")
+                abs_src = str((root / rel_src).resolve()) if rel_src else ""
+                sub_parts = [cand.get("date", "")[5:], cand.get("city", ""), f"{cand.get('reacts', 0)}★" if cand.get("reacts") else ""]
+                sub = " · ".join(p for p in sub_parts if p and p != "Unmapped")
+                tiles.append({"label": lbl, "src": abs_src, "sub": sub or rel_src})
+                label_map[lbl] = {"id": rid, "month": row.get("month", ""), "src": rel_src, "score": cand.get("score", 0)}
+            spec_rows.append({"title": title, "tiles": tiles})
+
+        specs.append({"outPath": str(out_path.resolve()), "rows": spec_rows})
+        manifest.append({"sheet": str(out_path), "rows": [r.get("id") for r in chunk], "labels": label_map})
+
+    spec_file = out_dir / f".spec-{os.getpid()}.json"
+    try:
+        spec_file.write_text(json.dumps(specs), encoding="utf-8")
+        r = subprocess.run(
+            [str(bin_path), str(spec_file)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=60,
+        )
+        if r.returncode != 0:
+            return []
+        return [m for m in manifest if pathlib.Path(m["sheet"]).is_file()]
+    finally:
+        spec_file.unlink(missing_ok=True)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Smart local photo candidate search for chatwrap Option B.")
     parser.add_argument("--root", default=".", help="Repo or chat root directory (default: .)")
@@ -362,6 +457,8 @@ def main(argv=None) -> int:
     parser.add_argument("--from-wrapped", action="store_true", help="Auto-generate candidate shortlists for all landmarks & peakMoments in wrapped-data.json")
     parser.add_argument("--metadata-only", action="store_true", help="Rank by date/city/reacts only without reading redacted-excerpts.json")
     parser.add_argument("--allow-cross-month", action="store_true", help="Fall back across all months if target month has no photos")
+    parser.add_argument("--contact-sheet", default="", help="Output directory to render labeled 4-column JPEG contact sheets for batch visual inspection")
+    parser.add_argument("--rows-per-sheet", type=int, default=4, help="Rows per contact sheet JPEG (default: 4 = 16 photos/sheet)")
     args = parser.parse_args(argv)
 
     root = pathlib.Path(args.root).resolve()
@@ -399,7 +496,10 @@ def main(argv=None) -> int:
                 "currentPhoto": q["currentPhoto"],
                 "candidates": cands,
             })
-        print(json.dumps({"ok": True, "mode": "from_wrapped", "totalPhotos": len(docs), "results": results}, indent=2, ensure_ascii=False))
+        out_obj = {"ok": True, "mode": "from_wrapped", "totalPhotos": len(docs), "results": results}
+        if args.contact_sheet:
+            out_obj["contactSheets"] = render_contact_sheets(root, results, pathlib.Path(args.contact_sheet), rows_per_sheet=args.rows_per_sheet)
+        print(json.dumps(out_obj, indent=2, ensure_ascii=False))
         return 0
 
     if args.batch:
@@ -417,8 +517,11 @@ def main(argv=None) -> int:
                 top=int(q.get("top", top_k)),
                 allow_cross_month=bool(q.get("allowCrossMonth", args.allow_cross_month)),
             )
-            results.append({"id": q.get("id", f"q-{i + 1:02d}"), "candidates": cands})
-        print(json.dumps({"ok": True, "mode": "batch", "totalPhotos": len(docs), "results": results}, indent=2, ensure_ascii=False))
+            results.append({"id": q.get("id", f"q-{i + 1:02d}"), "month": q.get("month", ""), "title": q.get("title", ""), "candidates": cands})
+        out_obj = {"ok": True, "mode": "batch", "totalPhotos": len(docs), "results": results}
+        if args.contact_sheet:
+            out_obj["contactSheets"] = render_contact_sheets(root, results, pathlib.Path(args.contact_sheet), rows_per_sheet=args.rows_per_sheet)
+        print(json.dumps(out_obj, indent=2, ensure_ascii=False))
         return 0
 
     cands = search_candidates(

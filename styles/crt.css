@@ -202,18 +202,34 @@ html[data-crt-motion="off"] .crt-phosphor {
     inset 0 1px 0 rgba(255, 255, 255, 0.44);
 }
 
-/* Phosphor color & gamma response (applied to content containers so fixed layers stay viewport-pinned) */
-html[data-crt="on"] .xp-desktop-wrap,
+/* Phosphor color & gamma response (avoid filter on .xp-desktop-wrap so Safari/WebKit never re-allocates a giant CAFilter backing store or spazzes on tab switches) */
 html[data-crt="on"] .xp-taskbar,
 html[data-crt="on"] .viewer-backdrop,
 html[data-crt="on"] .xp-dialog,
 html[data-crt="on"] .win,
-html[data-crt="deep"] .xp-desktop-wrap,
 html[data-crt="deep"] .xp-taskbar,
 html[data-crt="deep"] .viewer-backdrop,
 html[data-crt="deep"] .xp-dialog,
 html[data-crt="deep"] .win {
   filter:
+    contrast(calc(1 + var(--crt-contrast-delta, 0.055) * var(--crt-punch, 1)))
+    brightness(calc(1 + var(--crt-bright-delta, 0.02) * var(--crt-punch, 1)))
+    saturate(calc(1 + var(--crt-sat-delta, 0.10) * var(--crt-punch, 1)));
+}
+
+/* Optional CRT geometric H-sync deflection ripple + curved-glass micro-refraction (driven by js/crt-warp.js; opt-in only) */
+html[data-crt-warp="on"][data-crt="on"]:not(.merlin-open) .xp-desktop-wrap,
+html[data-crt-warp="on"][data-crt="on"] .xp-taskbar,
+html[data-crt-warp="on"][data-crt="on"] .viewer-backdrop,
+html[data-crt-warp="on"][data-crt="on"] .xp-dialog,
+html[data-crt-warp="on"][data-crt="on"] .win,
+html[data-crt-warp="on"][data-crt="deep"]:not(.merlin-open) .xp-desktop-wrap,
+html[data-crt-warp="on"][data-crt="deep"] .xp-taskbar,
+html[data-crt-warp="on"][data-crt="deep"] .viewer-backdrop,
+html[data-crt-warp="on"][data-crt="deep"] .xp-dialog,
+html[data-crt-warp="on"][data-crt="deep"] .win {
+  filter:
+    url(#crt-warp-filter)
     contrast(calc(1 + var(--crt-contrast-delta, 0.055) * var(--crt-punch, 1)))
     brightness(calc(1 + var(--crt-bright-delta, 0.02) * var(--crt-punch, 1)))
     saturate(calc(1 + var(--crt-sat-delta, 0.10) * var(--crt-punch, 1)));

@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <!-- Classic Windows XP My Computer isometric CRT + beige desktop tower -->
+    <linearGradient id="towerTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#d7d2c0"/>
+    </linearGradient>
+    <linearGradient id="towerFront" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f5f2e6"/>
+      <stop offset="60%" stop-color="#dcd6c4"/>
+      <stop offset="100%" stop-color="#b8b09b"/>
+    </linearGradient>
+    <linearGradient id="towerSide" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#cfc9b6"/>
+      <stop offset="100%" stop-color="#968f7b"/>
+    </linearGradient>
+    <linearGradient id="crtBody" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="55%" stop-color="#e4dfd0"/>
+      <stop offset="100%" stop-color="#afa894"/>
+    </linearGradient>
+    <linearGradient id="xpScreen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#87d2ff"/>
+      <stop offset="48%" stop-color="#2c84ef"/>
+      <stop offset="100%" stop-color="#0b3fa8"/>
+    </linearGradient>
+    <linearGradient id="xpShine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.78"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Subtle ground shadow -->
+  <ellipse cx="16" cy="29" rx="12.5" ry="2.2" fill="#0b1f48" opacity="0.28"/>
+
+  <!-- Classic beige mini-tower (back-right, isometric 3/4) -->
+  <path d="M18.5 5.2l5.8-1.9 5.3 1.7v19.2l-5.3 2.5-5.8-1.6z" fill="url(#towerSide)" stroke="#474e5e" stroke-width="1.35" stroke-linejoin="round"/>
+  <path d="M18.5 5.2l5.8-1.9 5.3 1.7-5.5 2z" fill="url(#towerTop)" stroke="#474e5e" stroke-width="1.15" stroke-linejoin="round"/>
+  <path d="M24.1 7l5.5-2v19.2l-5.5 2.5z" fill="url(#towerFront)" stroke="#474e5e" stroke-width="1.2" stroke-linejoin="round"/>
+  <!-- CD drive bay & blue XP power button on tower front -->
+  <path d="M25.2 9.4l3.3-1.2v1.6l-3.3 1.2z" fill="#8f9bb0" stroke="#4d586e" stroke-width="0.6"/>
+  <path d="M25.2 12.2l3.3-1.2v1.3l-3.3 1.2z" fill="#b4becf" stroke="#5a657a" stroke-width="0.5"/>
+  <circle cx="26.9" cy="18.2" r="1.15" fill="#2c84ef" stroke="#0d3b8c" stroke-width="0.6"/>
+  <circle cx="26.9" cy="21" r="0.7" fill="#5ce64c"/>
+
+  <!-- CRT monitor swivel base (front-left) -->
+  <path d="M6.2 26.6c0-1.5 2.6-2.6 6.2-2.6s6.2 1.1 6.2 2.6c0 1.2-2.5 2.1-6.2 2.1s-6.2-.9-6.2-2.1z" fill="url(#crtBody)" stroke="#474e5e" stroke-width="1.35"/>
+  <path d="M9.6 22.4h5.6v3.4h-5.6z" fill="url(#towerSide)" stroke="#474e5e" stroke-width="1.2"/>
+
+  <!-- Chunky 3/4 isometric CRT monitor casing -->
+  <path d="M2.2 9.2l3.8-2.4 14.2 1.6 2.8 2.4v12.2l-3.2 2.1L2.2 23.1z" fill="url(#towerSide)" stroke="#424a5a" stroke-width="1.45" stroke-linejoin="round"/>
+  <path d="M2.2 9.2l17.4 1.6v14.3L2.2 23.1z" fill="url(#crtBody)" stroke="#424a5a" stroke-width="1.45" stroke-linejoin="round"/>
+
+  <!-- Glossy XP Luna blue CRT screen -->
+  <path d="M4.2 11.1l13.4 1.2v10.2L4.2 21.1z" fill="url(#xpScreen)" stroke="#163b7a" stroke-width="1.25" stroke-linejoin="round"/>
+  <!-- Iconic diagonal glossy highlight on screen -->
+  <path d="M4.8 11.7l12.2 1.1v3.6c-4.2-.8-8.1-.1-12.2 1.7z" fill="url(#xpShine)"/>
+  <!-- Tiny green LED on CRT front bezel -->
+  <circle cx="17.1" cy="23.6" r="0.9" fill="#5ce64c" stroke="#186b18" stroke-width="0.5"/>
+</svg>

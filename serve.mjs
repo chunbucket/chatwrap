@@ -9,6 +9,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  applyAtomicArchiveAction,
+  detectAgentEngines,
+  handleAgentChatSSE,
+  isTrustedLocalRequest,
+  stopActiveAgentJob,
+  undoAgentEdit,
+} from './scripts/agent-bridge.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 4740);
@@ -37,6 +45,85 @@ function slugifyId(raw) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48) || 'chat';
+}
+
+const UPDATE_REPO = 'chunbucket/chatwrap';
+const UPDATE_CACHE_TTL_MS = 60 * 60 * 1000;
+let updateCheckCache = { ts: 0, data: null };
+
+function execGit(args) {
+  return new Promise((resolve) => {
+    execFile('git', args, { cwd: ROOT, timeout: 3000 }, (err, stdout) => {
+      if (err) resolve(null);
+      else resolve(String(stdout || '').trim());
+    });
+  });
+}
+
+async function checkGithubUpdate(force = false) {
+  const now = Date.now();
+  if (!force && updateCheckCache.data && (now - updateCheckCache.ts) < UPDATE_CACHE_TTL_MS) {
+    return updateCheckCache.data;
+  }
+  const localSha = await execGit(['rev-parse', 'HEAD']);
+  const localShort = localSha ? localSha.slice(0, 7) : '';
+  const baseRes = {
+    ok: false,
+    updateAvailable: false,
+    localSha: localSha || '',
+    localShort,
+    remoteSha: '',
+    remoteShort: '',
+    remoteSubject: '',
+    remoteDate: '',
+    repoUrl: `https://github.com/${UPDATE_REPO}`,
+  };
+  if (!localSha || typeof fetch !== 'function') return baseRes;
+
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    const resp = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/commits/main`, {
+      headers: {
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': 'chatwrap-local-update-check',
+      },
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) return baseRes;
+    const json = await resp.json();
+    const remoteSha = String(json?.sha || '').trim();
+    if (!/^[0-9a-f]{7,40}$/i.test(remoteSha)) return baseRes;
+
+    let updateAvailable = false;
+    if (remoteSha.toLowerCase() !== localSha.toLowerCase()) {
+      // If remote HEAD is already an ancestor of local HEAD (user has local commits ahead), do not nag
+      const isAncestor = await new Promise((resolve) => {
+        execFile('git', ['merge-base', '--is-ancestor', remoteSha, 'HEAD'], { cwd: ROOT, timeout: 3000 }, (err) => {
+          resolve(!err);
+        });
+      });
+      updateAvailable = !isAncestor;
+    }
+
+    const rawMsg = String(json?.commit?.message || '').split('\n')[0].trim();
+    const result = {
+      ok: true,
+      updateAvailable,
+      localSha,
+      localShort,
+      remoteSha,
+      remoteShort: remoteSha.slice(0, 7),
+      remoteSubject: rawMsg.slice(0, 120),
+      remoteDate: String(json?.commit?.committer?.date || '').slice(0, 10),
+      repoUrl: `https://github.com/${UPDATE_REPO}`,
+    };
+    updateCheckCache = { ts: now, data: result };
+    return result;
+  } catch {
+    return baseRes;
+  }
 }
 
 function isValidSlotId(id) {
@@ -110,7 +197,7 @@ function snapshotRootChat(forceActivate = false) {
   const existingSlots = fs.existsSync(CHATS_DIR)
     ? fs.readdirSync(CHATS_DIR).filter(name => isValidSlotId(name) && fs.existsSync(path.join(CHATS_DIR, name, 'wrapped-data.json')))
     : [];
-  const isSyntheticDemo = title === 'SUNSET CLUB' || String(wd.meta.subtitle || '').includes('Synthetic Demo');
+  const isSyntheticDemo = title === 'WAGMI' || title === 'SUNSET CLUB' || String(wd.meta.subtitle || '').includes('Synthetic Demo');
   if (isSyntheticDemo && existingSlots.length > 0) {
     return null;
   }
@@ -126,7 +213,7 @@ function snapshotRootChat(forceActivate = false) {
   const vdFile = path.join(ROOT, 'data', 'vault-data.json');
   if (fs.existsSync(vdFile)) fs.copyFileSync(vdFile, path.join(slotDir, 'vault-data.json'));
 
-  for (const extra of ['local-vault-manifest.json', 'local-link-previews.json', 'local-media-map.json']) {
+  for (const extra of ['local-vault-manifest.json', 'local-link-previews.json', 'local-media-map.json', 'redacted-excerpts.json', 'analysis-brief.json']) {
     const src = path.join(SCRATCH_DIR, extra);
     const dst = path.join(slotDir, extra);
     if (fs.existsSync(src)) fs.copyFileSync(src, dst);
@@ -452,38 +539,114 @@ function startLocalExtraction() {
     try { activeExtractProc.kill('SIGTERM'); } catch {}
   }
   const runId = ++extractRunSeq;
-  const args = [extractScript, '--from-selection'];
-  if (process.env.CHATWRAP_DB) {
-    args.push('--db', process.env.CHATWRAP_DB);
-  }
-  if (process.env.CHATWRAP_CONTACTS_DIR) {
-    args.push('--contacts-dir', process.env.CHATWRAP_CONTACTS_DIR);
-  }
-  const ex = spawn('python3', args, {
-    cwd: ROOT,
-    stdio: ['ignore', 'ignore', 'ignore'],
-  });
-  activeExtractProc = ex;
+  const selPath = path.join(SCRATCH_DIR, 'chat-selection.json');
+  const baseSel = readJsonSafe(selPath);
+  const queue = (baseSel && Array.isArray(baseSel.queue) && baseSel.queue.length > 1)
+    ? baseSel.queue
+    : null;
 
-  ex.on('exit', (exCode) => {
-    if (runId !== extractRunSeq) return;
-    if (activeExtractProc === ex) activeExtractProc = null;
-    if (exCode === 0) {
-      lastRootFingerprint = '';
-      snapshotRootChat(true);
-      lastRootFingerprint = rootDataFingerprint();
-    } else {
-      const curStatus = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json'));
-      if (!curStatus || curStatus.phase !== 'error') {
-        writeBuildStatusSafe({
-          phase: 'error',
-          step: 1,
-          totalSteps: 5,
-          label: 'Local extraction hit a snag — check Messages Full Disk Access or retry from Terminal.',
-        });
+  const spawnOne = () => new Promise((resolve) => {
+    const args = [extractScript, '--from-selection'];
+    if (process.env.CHATWRAP_DB) {
+      args.push('--db', process.env.CHATWRAP_DB);
+    }
+    if (process.env.CHATWRAP_CONTACTS_DIR) {
+      args.push('--contacts-dir', process.env.CHATWRAP_CONTACTS_DIR);
+    }
+    const ex = spawn('python3', args, {
+      cwd: ROOT,
+      stdio: ['ignore', 'ignore', 'ignore'],
+    });
+    activeExtractProc = ex;
+    ex.on('exit', (exCode) => {
+      if (activeExtractProc === ex) activeExtractProc = null;
+      resolve(exCode ?? 1);
+    });
+    ex.on('error', () => {
+      if (activeExtractProc === ex) activeExtractProc = null;
+      resolve(1);
+    });
+  });
+
+  if (!queue) {
+    void spawnOne().then((exCode) => {
+      if (runId !== extractRunSeq) return;
+      if (exCode === 0) {
+        lastRootFingerprint = '';
+        snapshotRootChat(true);
+        lastRootFingerprint = rootDataFingerprint();
+      } else {
+        const curStatus = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json'));
+        if (!curStatus || curStatus.phase !== 'error') {
+          writeBuildStatusSafe({
+            phase: 'error',
+            step: 1,
+            totalSteps: 5,
+            label: 'Local extraction hit a snag — check Messages Full Disk Access or retry from Terminal.',
+          });
+        }
+      }
+    });
+    return;
+  }
+
+  // Multi-select batch queue: extract each selected chat into its own tab slot sequentially
+  void (async () => {
+    let builtCount = 0;
+    const total = queue.length;
+    const totalSteps = baseSel.mode === 'full_consented' ? 5 : 3;
+    for (let i = 0; i < total; i++) {
+      if (runId !== extractRunSeq) return;
+      const item = queue[i];
+      const nextSel = {
+        ...baseSel,
+        chat_id: Number(item.chat_id),
+        title: '',
+      };
+      delete nextSel.queue;
+      try {
+        fs.writeFileSync(selPath, JSON.stringify(nextSel, null, 2) + '\n', { mode: 0o600 });
+      } catch {}
+      writeBuildStatusSafe({
+        phase: 'reading_db',
+        step: Math.min(totalSteps - 1, 1 + Math.floor(((i + 0.5) / total) * (totalSteps - 1))),
+        totalSteps,
+        progress: Math.max(6, Math.min(92, Math.round((i / total) * 90) + 6)),
+        year: Number(baseSel.year || 2026),
+        chatName: item.chat_name || undefined,
+        isDm: Boolean(item.is_dm),
+        batchIndex: i + 1,
+        batchTotal: total,
+        label: `Building chat ${i + 1} of ${total}${item.chat_name ? ` (${item.chat_name})` : ''}...`,
+      });
+      const exCode = await spawnOne();
+      if (runId !== extractRunSeq) return;
+      if (exCode === 0) {
+        builtCount += 1;
+        lastRootFingerprint = '';
+        snapshotRootChat(i === total - 1);
+        lastRootFingerprint = rootDataFingerprint();
       }
     }
-  });
+    if (runId !== extractRunSeq) return;
+    if (builtCount > 0) {
+      writeBuildStatusSafe({
+        phase: 'ready',
+        step: totalSteps,
+        totalSteps,
+        progress: 100,
+        year: Number(baseSel.year || 2026),
+        label: `Built ${builtCount} Chatwrap${builtCount === 1 ? '' : 's'} — opening now!`,
+      });
+    } else {
+      writeBuildStatusSafe({
+        phase: 'error',
+        step: 1,
+        totalSteps,
+        label: 'Local extraction hit a snag — check Messages Full Disk Access or retry from Terminal.',
+      });
+    }
+  })();
 }
 
 function ensurePickerSession() {
@@ -638,7 +801,7 @@ function renderPickerErrorPage(reason) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>chatwrap — Picker Unavailable</title>
+  <title>Chatwrap — Picker Unavailable</title>
   <link rel="icon" href="/assets/xp-chat.svg" type="image/svg+xml">
   <style>
     * { box-sizing: border-box; }
@@ -681,14 +844,14 @@ function renderPickerErrorPage(reason) {
 </head>
 <body>
   <main class="win">
-    <header class="tb"><span>chatwrap — Local Chat Picker</span></header>
+    <header class="tb"><span>Chatwrap — Local Chat Picker</span></header>
     <div class="body">
       <h1>${escapeHtml(heading)}</h1>
       <p>${escapeHtml(detail)}</p>
       <p>You can also run the picker directly in macOS Terminal:</p>
       <code class="cmd">${escapeHtml(cmd)}</code>
       <div class="actions">
-        <a class="xp-btn" href="/">← Back to chatwrap</a>
+        <a class="xp-btn" href="/">← Back to Chatwrap</a>
         <a class="xp-btn primary" href="/picker">Retry Picker</a>
       </div>
     </div>
@@ -755,15 +918,20 @@ async function handlePickerGet(req, res, url) {
   }
   if (req.method === 'HEAD') {
     const ok = fs.existsSync(path.join(ROOT, 'scripts', 'select-chat.py'));
+    if (ok && url.searchParams.get('warm') === '1') {
+      ensurePickerSession().catch(() => {});
+    }
     res.writeHead(ok ? 200 : 503, { 'Cache-Control': 'no-store' });
     res.end();
     return;
   }
   const yearParam = url.searchParams.get('year');
+  const embedParam = url.searchParams.get('embed');
   const attempt = async () => {
     const session = await ensurePickerSession();
     const qs = new URLSearchParams({ token: session.token });
     if (yearParam && /^\d{4}$/.test(yearParam)) qs.set('year', yearParam);
+    if (embedParam === '1') qs.set('embed', '1');
     return proxyToPicker(session, 'GET', `/?${qs.toString()}`, req.headers, null, req);
   };
   try {
@@ -823,13 +991,16 @@ async function handlePickerPost(req, res, actionPath) {
     return;
   }
 
+  const isEmbedPost = /(?:^|&)embed=1(?:&|$)/.test(rawBody.toString('utf8'));
+  const embedSuffix = isEmbedPost ? '?embed=1' : '';
+
   const session = pickerSession;
   if (!session || session.closed || !session.port || session.proc.exitCode !== null) {
     // Handle double-click submit or expired picker cleanly without a broken error page
     const st = readJsonSafe(path.join(SCRATCH_DIR, 'build-status.json'));
     const justStarted = actionPath === '/select' && st && (st.phase === 'starting' || st.phase === 'reading_db' || st.phase === 'extracting_media');
     res.writeHead(303, {
-      Location: justStarted ? '/loading.html' : '/picker',
+      Location: justStarted ? `/loading.html${embedSuffix}` : `/picker${embedSuffix}`,
       'Cache-Control': 'no-store',
     });
     res.end();
@@ -868,6 +1039,7 @@ async function handlePickerPost(req, res, actionPath) {
 }
 
 function cleanupChildProcesses() {
+  stopActiveAgentJob();
   if (pickerSession && pickerSession.proc && pickerSession.proc.exitCode === null) {
     try { pickerSession.proc.kill('SIGTERM'); } catch {}
   }
@@ -913,6 +1085,77 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === 'POST' && url.pathname === '/api/agent/chat') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    readBodyJson(req, 8 * 1024 * 1024)
+      .then((body) => {
+        const slotDir = activeChatId ? getSlotDir(activeChatId) : null;
+        return handleAgentChatSSE(req, res, { rootDir: ROOT, activeSlotDir: slotDir, body });
+      })
+      .catch(() => {
+        if (!res.writableEnded) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'invalid_json' }));
+        }
+      });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/agent/stop') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    const stopped = stopActiveAgentJob();
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ ok: true, stopped }));
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/agent/undo') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    readBodyJson(req, 4096)
+      .then((body) => {
+        const result = undoAgentEdit(body?.undoId);
+        res.writeHead(result.ok ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(result));
+      })
+      .catch(() => {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'invalid_json' }));
+      });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/agent/apply-action') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    readBodyJson(req, 16384)
+      .then((body) => {
+        const slotDir = activeChatId ? getSlotDir(activeChatId) : null;
+        const result = applyAtomicArchiveAction({ rootDir: ROOT, activeSlotDir: slotDir, body });
+        res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(result));
+      })
+      .catch(() => {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'invalid_json' }));
+      });
+    return;
+  }
+
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Method Not Allowed');
@@ -922,6 +1165,53 @@ const server = http.createServer((req, res) => {
   // Same-origin local Chat Picker proxy (survives Back/Forward/Refresh; never prints URL or token to stdout)
   if (url.pathname === '/picker' || url.pathname === '/picker/') {
     void handlePickerGet(req, res, url);
+    return;
+  }
+
+  // Local agent companion engine detection (127.0.0.1 only)
+  if (url.pathname === '/api/agent/engines') {
+    if (!isTrustedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden_origin' }));
+      return;
+    }
+    detectAgentEngines()
+      .then((info) => {
+        const slotDir = activeChatId ? getSlotDir(activeChatId) : null;
+        const hasExcerpts = Boolean(
+          (slotDir && fs.existsSync(path.join(slotDir, 'redacted-excerpts.json'))) ||
+          fs.existsSync(path.join(SCRATCH_DIR, 'redacted-excerpts.json'))
+        );
+        const body = JSON.stringify({
+          ok: true,
+          hostEngine: info.hostEngine,
+          defaultEngine: info.defaultEngine,
+          engines: info.engines,
+          hasExcerpts,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(req.method === 'HEAD' ? '' : body);
+      })
+      .catch(() => {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, engines: [], defaultEngine: 'copy' }));
+      });
+    return;
+  }
+
+  // Anonymous GitHub latest-commit check (127.0.0.1 only, 1h cache, zero user/chat data sent)
+  if (url.pathname === '/api/update-check') {
+    const force = url.searchParams.get('force') === '1';
+    checkGithubUpdate(force)
+      .then((info) => {
+        const body = JSON.stringify(info);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(req.method === 'HEAD' ? '' : body);
+      })
+      .catch(() => {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, updateAvailable: false }));
+      });
     return;
   }
 
@@ -949,7 +1239,7 @@ const server = http.createServer((req, res) => {
           phase: String(raw.phase || 'working').slice(0, 40),
           step: Number.isFinite(Number(raw.step)) ? Number(raw.step) : 1,
           totalSteps: Number.isFinite(Number(raw.totalSteps)) ? Number(raw.totalSteps) : 5,
-          label: String(raw.label || 'Booting up chatwrap...').slice(0, 160),
+          label: String(raw.label || 'Booting up Chatwrap...').slice(0, 160),
           ...(Number.isFinite(prog) && prog >= 0 && prog <= 100 ? { progress: Math.round(prog) } : {}),
           ...(Number.isFinite(yr) && yr >= 2008 && yr <= 2100 ? { year: Math.trunc(yr) } : {}),
           ...(chatName ? { chatName } : {}),
@@ -959,7 +1249,7 @@ const server = http.createServer((req, res) => {
           syncRootSnapshotIfChanged(true);
         }
       } catch {
-        payload = { phase: 'working', step: 1, totalSteps: 5, label: 'Booting up chatwrap...' };
+        payload = { phase: 'working', step: 1, totalSteps: 5, label: 'Booting up Chatwrap...' };
       }
     }
     const body = JSON.stringify(payload);

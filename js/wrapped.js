@@ -1,5 +1,6 @@
-import { WORLD_CAMERA } from './map-filters.js';
-import { initShareView } from './share.js';
+import { WORLD_CAMERA } from './map-filters.js?v=8';
+import { initShareView, resetShareView } from './share.js?v=15';
+import { initCrtWarp } from './crt-warp.js?v=8';
 import {
   applyAnchoredZoom,
   applyScreenPan,
@@ -12,7 +13,7 @@ import {
   mercY,
   projectPoint,
   stepCameraAnimation,
-} from './map-gestures.js';
+} from './map-gestures.js?v=8';
 
 const DEFAULT_PALETTE = ['#c84900', '#004eb8', '#6a24d6', '#137a46', '#b8254b', '#0e7488', '#8a4b08', '#2f5d9f', '#7c2d73', '#1f7a68'];
 let COLORS = {};
@@ -70,6 +71,7 @@ function dayOfYear(iso) {
 }
 
 function injectMemberStyles(members) {
+  document.getElementById('dynamic-member-styles')?.remove();
   const styleEl = document.createElement('style');
   styleEl.id = 'dynamic-member-styles';
   styleEl.textContent = members.map(m => {
@@ -91,38 +93,8 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 function initCrtOptics() {
-  const MODES = ['on', 'deep', 'off'];
-  const LABELS = { on: 'CRT', deep: 'CRT+', off: 'LCD' };
-  const TITLES = {
-    on: 'Display optics: CRT Monitor Glow (click to switch to CRT+)',
-    deep: 'Display optics: CRT+ Deep Tube Glow (click to switch to flat LCD)',
-    off: 'Display optics: Flat LCD (click to enable CRT Monitor Glow)',
-  };
-  const btn = document.getElementById('btn-crt-toggle');
-  const lbl = document.getElementById('crt-toggle-lbl');
-  let mode = 'on';
-  try {
-    const saved = localStorage.getItem('chatwrap-crt');
-    if (saved && MODES.includes(saved)) mode = saved;
-  } catch {}
-  const apply = (next) => {
-    mode = MODES.includes(next) ? next : 'on';
-    document.documentElement.dataset.crt = mode;
-    try { localStorage.setItem('chatwrap-crt', mode); } catch {}
-    if (btn) {
-      btn.dataset.mode = mode;
-      btn.title = TITLES[mode];
-      btn.setAttribute('aria-pressed', String(mode !== 'off'));
-    }
-    if (lbl) lbl.textContent = LABELS[mode];
-  };
-  apply(mode);
-  if (btn) {
-    btn.addEventListener('click', () => {
-      const next = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
-      apply(next);
-    });
-  }
+  document.documentElement.dataset.crt = 'on';
+  initCrtWarp();
 }
 
 function startClock() {
@@ -137,13 +109,463 @@ function startClock() {
   setInterval(tick, 15000);
 }
 
+function initWindowControls() {
+  const wrap = document.getElementById('xp-desktop-wrap');
+  const titlebar = document.getElementById('xp-titlebar');
+  const minBtn = document.getElementById('btn-win-min');
+  const maxBtn = document.getElementById('btn-win-max');
+  const clsBtn = document.getElementById('btn-win-cls');
+  const tbApp = document.getElementById('xp-tb-app');
+  const deskIcon = document.getElementById('xp-desk-chatwrap');
+  const startBtn = document.querySelector('.xp-start-btn');
+  if (!wrap) return;
+
+  let winState = 'normal'; // 'normal' | 'minimized' | 'closed'
+  let maximized = false;
+  let winDx = 0;
+  let winDy = 0;
+  let customW = null;
+  let customH = null;
+  const TASKBAR_H = 34;
+  const TITLEBAR_H = 30;
+  const MIN_WIN_W = 720;
+  const MIN_WIN_H = 460;
+  const MIN_VISIBLE_X = 160;
+
+  const applyWinGeometry = () => {
+    const isMax = maximized && winState === 'normal';
+    if (isMax) {
+      wrap.style.transform = '';
+      wrap.style.width = '';
+      wrap.style.height = '';
+      wrap.style.maxWidth = '';
+      return;
+    }
+    if (customW != null) {
+      wrap.style.width = `${Math.round(customW)}px`;
+      wrap.style.maxWidth = 'none';
+    } else {
+      wrap.style.width = '';
+      wrap.style.maxWidth = '';
+    }
+    if (customH != null) {
+      wrap.style.height = `${Math.round(customH)}px`;
+    } else {
+      wrap.style.height = '';
+    }
+    if (winDx !== 0 || winDy !== 0) {
+      wrap.style.transform = `translate3d(${Math.round(winDx)}px, ${Math.round(winDy)}px, 0)`;
+    } else {
+      wrap.style.transform = '';
+    }
+  };
+
+  const clampWinOffset = () => {
+    if (maximized || winState !== 'normal') return;
+    const rect = wrap.getBoundingClientRect();
+    const baseLeft = rect.left - winDx;
+    const baseTop = rect.top - winDy;
+    const minDx = (MIN_VISIBLE_X - rect.width) - baseLeft;
+    const maxDx = (window.innerWidth - MIN_VISIBLE_X) - baseLeft;
+    const minDy = -baseTop;
+    const maxDy = Math.max(minDy, (window.innerHeight - TASKBAR_H - TITLEBAR_H) - baseTop);
+    winDx = Math.max(minDx, Math.min(maxDx, winDx));
+    winDy = Math.max(minDy, Math.min(maxDy, winDy));
+    applyWinGeometry();
+  };
+
+  const sync = (triggerResize = false) => {
+    const isMax = maximized && winState === 'normal';
+    wrap.classList.toggle('is-minimized', winState === 'minimized');
+    wrap.classList.toggle('is-closed', winState === 'closed');
+    wrap.classList.toggle('is-maximized', isMax);
+    document.body.classList.toggle('win-maximized', isMax);
+    applyWinGeometry();
+    if (maxBtn) {
+      maxBtn.classList.toggle('is-restorable', maximized);
+      maxBtn.setAttribute('aria-pressed', String(maximized));
+      maxBtn.title = maximized ? 'Restore Down' : 'Maximize';
+      maxBtn.setAttribute('aria-label', maximized ? 'Restore window' : 'Maximize window');
+    }
+    if (tbApp) {
+      tbApp.hidden = winState === 'closed';
+      const active = winState === 'normal';
+      tbApp.classList.toggle('on', active);
+      tbApp.setAttribute('aria-pressed', String(active));
+    }
+    if (triggerResize && winState === 'normal') {
+      setTimeout(() => { window.dispatchEvent(new Event('resize')); }, 160);
+    }
+  };
+
+  minBtn?.addEventListener('click', () => {
+    winState = 'minimized';
+    sync(false);
+  });
+
+  const toggleMaximize = () => {
+    if (winState !== 'normal') winState = 'normal';
+    maximized = !maximized;
+    sync(true);
+  };
+  maxBtn?.addEventListener('click', toggleMaximize);
+  titlebar?.addEventListener('dblclick', (e) => {
+    if (e.target.closest('button')) return;
+    toggleMaximize();
+  });
+
+  // Draggable Windows XP Titlebar (with authentic tear-off from maximized)
+  let dragState = null;
+  titlebar?.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest('button, a, input')) return;
+    if (winState !== 'normal') return;
+    const rect = wrap.getBoundingClientRect();
+    dragState = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startDx: winDx,
+      startDy: winDy,
+      baseLeft: rect.left - winDx,
+      baseTop: rect.top - winDy,
+      winW: rect.width,
+      startedMax: maximized,
+      toreOff: false,
+      active: false,
+    };
+    try { titlebar.setPointerCapture(e.pointerId); } catch {}
+  });
+  titlebar?.addEventListener('pointermove', (e) => {
+    if (!dragState || e.pointerId !== dragState.pointerId) return;
+    const rawDx = e.clientX - dragState.startX;
+    const rawDy = e.clientY - dragState.startY;
+    if (!dragState.active) {
+      const thresh = dragState.startedMax ? 6 : 3;
+      if (Math.hypot(rawDx, rawDy) < thresh) return;
+      if (dragState.startedMax) {
+        const rx = e.clientX / Math.max(1, window.innerWidth);
+        maximized = false;
+        winDx = 0;
+        winDy = 0;
+        sync(false);
+        const restored = wrap.getBoundingClientRect();
+        dragState.baseLeft = restored.left;
+        dragState.baseTop = restored.top;
+        dragState.winW = restored.width;
+        dragState.startDx = (e.clientX - rx * restored.width) - restored.left;
+        dragState.startDy = (e.clientY - 15) - restored.top;
+        dragState.startX = e.clientX;
+        dragState.startY = e.clientY;
+        dragState.startedMax = false;
+        dragState.toreOff = true;
+      }
+      dragState.active = true;
+      wrap.classList.add('is-dragging');
+      document.body.classList.add('win-dragging');
+      deskIcon?.classList.remove('selected');
+    }
+    const nextDx = dragState.startDx + (e.clientX - dragState.startX);
+    const nextDy = dragState.startDy + (e.clientY - dragState.startY);
+    const minDx = (MIN_VISIBLE_X - dragState.winW) - dragState.baseLeft;
+    const maxDx = (window.innerWidth - MIN_VISIBLE_X) - dragState.baseLeft;
+    const minDy = -dragState.baseTop;
+    const maxDy = Math.max(minDy, (window.innerHeight - TASKBAR_H - TITLEBAR_H) - dragState.baseTop);
+    winDx = Math.max(minDx, Math.min(maxDx, nextDx));
+    winDy = Math.max(minDy, Math.min(maxDy, nextDy));
+    applyWinGeometry();
+  });
+  const endWindowDrag = (e) => {
+    if (!dragState || (e && e.pointerId !== dragState.pointerId)) return;
+    const wasTornOff = dragState.toreOff;
+    try { titlebar?.releasePointerCapture(dragState.pointerId); } catch {}
+    dragState = null;
+    wrap.classList.remove('is-dragging');
+    document.body.classList.remove('win-dragging');
+    if (wasTornOff) window.dispatchEvent(new Event('resize'));
+  };
+  titlebar?.addEventListener('pointerup', endWindowDrag);
+  titlebar?.addEventListener('pointercancel', endWindowDrag);
+
+  // Authentic Windows XP Edge & Corner Resizing
+  let resizeState = null;
+  let resizeRaf = 0;
+  wrap.querySelectorAll('.xp-resize-h').forEach(handle => {
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || maximized || winState !== 'normal') return;
+      e.preventDefault();
+      const rect = wrap.getBoundingClientRect();
+      resizeState = {
+        handle,
+        dir: handle.dataset.dir || '',
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startW: rect.width,
+        startH: rect.height,
+        startLeft: rect.left,
+        startTop: rect.top,
+      };
+      wrap.classList.add('is-resizing');
+      document.body.classList.add('win-resizing');
+      try { handle.setPointerCapture(e.pointerId); } catch {}
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (!resizeState || e.pointerId !== resizeState.pointerId) return;
+      const { dir, startX, startY, startW, startH, startLeft, startTop } = resizeState;
+      const dmx = e.clientX - startX;
+      const dmy = e.clientY - startY;
+      const maxW = Math.max(MIN_WIN_W, window.innerWidth - 12);
+      const maxH = Math.max(MIN_WIN_H, window.innerHeight - TASKBAR_H - 8);
+      let nextW = startW;
+      let nextH = startH;
+      let targetLeft = startLeft;
+      let targetTop = startTop;
+
+      if (dir.includes('e')) {
+        nextW = Math.max(MIN_WIN_W, Math.min(maxW, startW + dmx));
+      }
+      if (dir.includes('w')) {
+        nextW = Math.max(MIN_WIN_W, Math.min(maxW, startW - dmx));
+        targetLeft = startLeft + (startW - nextW);
+      }
+      if (dir.includes('s')) {
+        nextH = Math.max(MIN_WIN_H, Math.min(maxH, startH + dmy));
+      }
+      if (dir.includes('n')) {
+        const clampedH = Math.max(MIN_WIN_H, Math.min(maxH, startH - dmy));
+        const candTop = startTop + (startH - clampedH);
+        if (candTop < 0) {
+          targetTop = 0;
+          nextH = Math.max(MIN_WIN_H, Math.min(maxH, startTop + startH));
+        } else {
+          targetTop = candTop;
+          nextH = clampedH;
+        }
+      }
+
+      customW = nextW;
+      customH = nextH;
+      applyWinGeometry();
+      const after = wrap.getBoundingClientRect();
+      const newBaseLeft = after.left - winDx;
+      const newBaseTop = after.top - winDy;
+      winDx = targetLeft - newBaseLeft;
+      winDy = Math.max(-newBaseTop, targetTop - newBaseTop);
+      applyWinGeometry();
+
+      if (!resizeRaf) {
+        resizeRaf = requestAnimationFrame(() => {
+          resizeRaf = 0;
+          window.dispatchEvent(new Event('resize'));
+        });
+      }
+    });
+    const endResize = (e) => {
+      if (!resizeState || (e && e.pointerId !== resizeState.pointerId)) return;
+      try { resizeState.handle.releasePointerCapture(resizeState.pointerId); } catch {}
+      resizeState = null;
+      wrap.classList.remove('is-resizing');
+      document.body.classList.remove('win-resizing');
+      if (resizeRaf) { cancelAnimationFrame(resizeRaf); resizeRaf = 0; }
+      clampWinOffset();
+      window.dispatchEvent(new Event('resize'));
+    };
+    handle.addEventListener('pointerup', endResize);
+    handle.addEventListener('pointercancel', endResize);
+  });
+
+  window.addEventListener('resize', () => {
+    if (!resizeState && !dragState && !maximized && (winDx !== 0 || winDy !== 0)) {
+      clampWinOffset();
+    }
+  });
+
+  clsBtn?.addEventListener('click', () => {
+    winState = 'closed';
+    maximized = false;
+    winDx = 0;
+    winDy = 0;
+    customW = null;
+    customH = null;
+    sync(false);
+  });
+
+  tbApp?.addEventListener('click', () => {
+    winState = winState === 'normal' ? 'minimized' : 'normal';
+    sync(winState === 'normal');
+  });
+
+  deskIcon?.addEventListener('click', () => {
+    if (winState !== 'normal') {
+      winState = 'normal';
+      sync(true);
+    } else {
+      deskIcon.classList.add('selected');
+    }
+  });
+  deskIcon?.addEventListener('dblclick', () => {
+    winState = 'normal';
+    sync(true);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (deskIcon && !e.target.closest('#xp-desk-chatwrap')) {
+      deskIcon.classList.remove('selected');
+    }
+  });
+
+  startBtn?.addEventListener('click', () => {
+    if (winState !== 'normal') {
+      winState = 'normal';
+      sync(true);
+    }
+  });
+
+  sync(false);
+}
+
+let cachedLandGeo = null;
+let pristineStageHtml = '';
+let activeAppAbort = null;
+let activeCleanupFns = [];
+let chatSwitchSeq = 0;
+
+function teardownChatSession() {
+  if (activeAppAbort) {
+    try { activeAppAbort.abort(); } catch {}
+    activeAppAbort = null;
+  }
+  const fns = activeCleanupFns;
+  activeCleanupFns = [];
+  for (const fn of fns) {
+    try { fn(); } catch {}
+  }
+  resetShareView();
+  const pv = document.getElementById('photo-viewer');
+  if (pv) pv.hidden = true;
+  const vm = document.getElementById('vault-modal');
+  if (vm) vm.hidden = true;
+  const phHelp = document.getElementById('photos-help-modal');
+  if (phHelp) phHelp.hidden = true;
+  const mainWin = document.getElementById('main-window');
+  if (mainWin) mainWin.classList.remove('is-picker-home');
+  const stage = document.querySelector('.xp-stage');
+  if (stage && pristineStageHtml) {
+    stage.innerHTML = pristineStageHtml;
+  }
+}
+
+function initUpdateChecker() {
+  if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') return;
+  const btn = document.getElementById('xp-update-btn');
+  const balloon = document.getElementById('xp-update-balloon');
+  const bodyEl = document.getElementById('xp-ub-body');
+  const closeBtn = document.getElementById('xp-ub-close');
+  const copyBtn = document.getElementById('xp-ub-copy');
+  const linkEl = document.getElementById('xp-ub-link');
+  if (!btn || !balloon) return;
+
+  const DISMISS_KEY = 'chatwrap-dismissed-update-sha';
+  let latestSha = '';
+
+  const alignBalloonTail = () => {
+    if (balloon.hidden || btn.hidden) return;
+    const br = btn.getBoundingClientRect();
+    const bl = balloon.getBoundingClientRect();
+    if (!br.width || !bl.width) return;
+    const fromRight = Math.max(18, Math.min(bl.width - 28, Math.round(bl.right - (br.left + br.width * 0.5) - 5)));
+    balloon.style.setProperty('--ub-tail-right', `${fromRight}px`);
+  };
+
+  const showUpdate = (info, autoPop = true) => {
+    latestSha = String(info.remoteSha || '');
+    btn.hidden = false;
+    const shortSha = info.remoteShort ? `<code>${esc(info.remoteShort)}</code>` : '';
+    const subj = info.remoteSubject ? ` — ${esc(info.remoteSubject)}` : '';
+    if (bodyEl) {
+      bodyEl.innerHTML = `A newer Chatwrap build is on GitHub ${shortSha}${subj}. Run <code>git pull origin main</code> to update.`;
+    }
+    if (linkEl && info.repoUrl) linkEl.href = info.repoUrl;
+    let dismissedSha = '';
+    try { dismissedSha = localStorage.getItem(DISMISS_KEY) || ''; } catch {}
+    if (autoPop && (!latestSha || dismissedSha !== latestSha)) {
+      balloon.hidden = false;
+      requestAnimationFrame(alignBalloonTail);
+    }
+  };
+
+  btn.addEventListener('click', () => {
+    balloon.hidden = !balloon.hidden;
+    if (!balloon.hidden) requestAnimationFrame(alignBalloonTail);
+  });
+  closeBtn?.addEventListener('click', () => {
+    balloon.hidden = true;
+    if (latestSha) {
+      try { localStorage.setItem(DISMISS_KEY, latestSha); } catch {}
+    }
+  });
+  copyBtn?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText('git pull origin main');
+      const prev = copyBtn.textContent;
+      copyBtn.textContent = 'Copied!';
+      setTimeout(() => { copyBtn.textContent = prev; }, 1500);
+    } catch {
+      window.prompt('Run in your chatwrap folder:', 'git pull origin main');
+    }
+  });
+
+  if (new URLSearchParams(location.search).get('preview-update') === '1') {
+    showUpdate({
+      remoteSha: 'preview-demo',
+      remoteShort: 'a4c9f12',
+      remoteSubject: 'Latest Archive OS & Merlin improvements',
+      repoUrl: 'https://github.com/chunbucket/chatwrap',
+    }, true);
+    return;
+  }
+
+  // Check quietly after initial render so startup stays instant
+  setTimeout(() => {
+    fetch('/api/update-check', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(info => {
+        if (info && info.ok && info.updateAvailable) {
+          showUpdate(info, true);
+        }
+      })
+      .catch(() => {});
+  }, 900);
+}
+
 async function boot() {
   initCrtOptics();
+  initWindowControls();
   startClock();
-  const [data, landGeo] = await Promise.all([
-    fetch('data/wrapped-data.json', { cache: 'no-store' }).then(r => r.json()),
-    fetch('data/land.geojson').then(r => r.json()),
-  ]);
+  initUpdateChecker();
+  const stageEl = document.querySelector('.xp-stage');
+  if (stageEl && !pristineStageHtml) pristineStageHtml = stageEl.innerHTML;
+  cachedLandGeo = await fetch('data/land.geojson').then(r => r.json());
+  await mountChatSession();
+}
+
+async function mountChatSession({ preserveView = null } = {}) {
+  const mySeq = ++chatSwitchSeq;
+  const data = await fetch('data/wrapped-data.json', { cache: 'no-store' }).then(r => r.json());
+  if (mySeq !== chatSwitchSeq) return;
+  const landGeo = cachedLandGeo;
+
+  const abortCtrl = new AbortController();
+  activeAppAbort = abortCtrl;
+  const sig = abortCtrl.signal;
+  const on = (el, ev, fn, opts) => {
+    if (!el) return;
+    const o = typeof opts === 'object' && opts !== null
+      ? { ...opts, signal: sig }
+      : (opts ? { capture: true, signal: sig } : { signal: sig });
+    el.addEventListener(ev, fn, o);
+  };
+  const onCleanup = (fn) => { activeCleanupFns.push(fn); };
 
   const daily = data.daily || [];
   const meta = data.meta || {};
@@ -182,9 +604,13 @@ async function boot() {
     : (MEMBER_IDS.length > 1
       ? `${MEMBER_IDS.slice(0, -1).join(', ')} & ${MEMBER_IDS[MEMBER_IDS.length - 1]}`
       : (MEMBER_IDS[0] || ''));
-  document.title = `chatwrap — ${CHAT_TITLE} ${WRAP_YEAR}`;
+  document.title = `Chatwrap — ${CHAT_TITLE} ${WRAP_YEAR}`;
   const winTitleEl = document.getElementById('xp-window-title');
-  if (winTitleEl) winTitleEl.textContent = 'chatwrap';
+  if (winTitleEl) winTitleEl.textContent = 'Chatwrap';
+  const tbAppLbl = document.getElementById('xp-tb-app-label');
+  const tbAppBtn = document.getElementById('xp-tb-app');
+  if (tbAppLbl) tbAppLbl.textContent = `Chatwrap — ${CHAT_TITLE}`;
+  if (tbAppBtn) tbAppBtn.title = `Chatwrap — ${CHAT_TITLE} ${WRAP_YEAR}`;
   const msgTapTotal = Number(data.totals?.messages || 0) + Number(data.totals?.tapbacks || 0);
   const tbMsgEl = document.getElementById('tb-msg-count');
   if (tbMsgEl) tbMsgEl.textContent = `${fmtNum(msgTapTotal)} msgs & tapbacks`;
@@ -197,10 +623,14 @@ async function boot() {
 
   // Hydrate local multi-chat tabs & Back-to-Picker controls when running on local serve.mjs
   if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+    const stripInit = document.getElementById('xp-chat-strip');
+    try {
+      if (stripInit && sessionStorage.getItem('cw-chat-strip-vis') === '1') stripInit.hidden = false;
+    } catch {}
     fetch('/api/chats', { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then(info => {
-        if (!info || !Array.isArray(info.chats)) return;
+        if (sig.aborted || !info || !Array.isArray(info.chats)) return;
         const stripEl = document.getElementById('xp-chat-strip');
         const tabsEl = document.getElementById('xp-chat-tabs');
         const backBtn = document.getElementById('btn-pick-chat');
@@ -208,6 +638,27 @@ async function boot() {
         if (!stripEl || !tabsEl) return;
         if (backBtn) backBtn.hidden = !info.canPick;
         if (addBtn) addBtn.hidden = !info.canPick;
+        if (info.canPick) {
+          let warmedPicker = false;
+          const warmPicker = () => {
+            if (warmedPicker) return;
+            warmedPicker = true;
+            fetch('/picker?warm=1', { method: 'HEAD', cache: 'no-store' }).catch(() => {});
+          };
+          [backBtn, addBtn].filter(Boolean).forEach(el => {
+            on(el, 'pointerenter', warmPicker, { once: true, passive: true });
+            on(el, 'focus', warmPicker, { once: true });
+            on(el, 'click', (e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              if (pickerInlineOpen && el === backBtn) {
+                closeInlinePicker();
+              } else {
+                openInlinePicker();
+              }
+            });
+          });
+        }
         tabsEl.innerHTML = info.chats.map(c => {
           const isOn = c.id === info.activeId;
           const isDmChat = Array.isArray(c.members) && c.members.length <= 2;
@@ -220,9 +671,22 @@ async function boot() {
           </button>`;
         }).join('');
         tabsEl.querySelectorAll('.xp-chat-tab').forEach(btn => {
-          btn.addEventListener('click', async () => {
+          on(btn, 'click', async () => {
             const targetId = btn.dataset.chatId;
-            if (!targetId || targetId === info.activeId) return;
+            if (!targetId) return;
+            if (targetId === info.activeId) {
+              if (pickerInlineOpen) closeInlinePicker();
+              return;
+            }
+            const nextView = pickerInlineOpen
+              ? (VIEW_ORDER.includes(lastContentView) ? lastContentView : 'map')
+              : (VIEW_ORDER.includes(activeView) ? activeView : 'map');
+            tabsEl.querySelectorAll('.xp-chat-tab').forEach(b => {
+              const isTarget = b === btn;
+              b.classList.toggle('on', isTarget);
+              b.setAttribute('aria-selected', String(isTarget));
+            });
+            if (mainWinEl) mainWinEl.classList.remove('is-picker-home');
             btn.disabled = true;
             try {
               const resp = await fetch('/api/chats/activate', {
@@ -231,21 +695,25 @@ async function boot() {
                 body: JSON.stringify({ id: targetId }),
               });
               if (resp.ok) {
-                location.reload();
+                teardownChatSession();
+                await mountChatSession({ preserveView: nextView });
                 return;
               }
             } catch {}
             btn.disabled = false;
           });
         });
-        stripEl.hidden = !info.canPick && info.chats.length <= 1;
+        const showStrip = Boolean(info.canPick || info.chats.length > 1);
+        stripEl.hidden = !showStrip;
+        try { sessionStorage.setItem('cw-chat-strip-vis', showStrip ? '1' : '0'); } catch {}
       })
       .catch(() => {});
   }
 
   document.getElementById('tb-photo-count').textContent = `${photos.length} photos`;
   document.getElementById('tab-photos-lbl').textContent = `02 Photos (${photos.length})`;
-  document.getElementById('tb-photos-pill').textContent = `02 Photos (${photos.length})`;
+  const tbPhotosPill = document.getElementById('tb-photos-pill');
+  if (tbPhotosPill) tbPhotosPill.textContent = `02 Photos (${photos.length})`;
 
   const photoSenders = new Set(photos.map(p => p.who).filter(Boolean));
   const filterMembers = members.length > 8
@@ -294,17 +762,26 @@ async function boot() {
     if (!src) return null;
     if (!imgCache.has(src)) {
       const im = new Image();
-      im.onload = () => scheduleMapDraw();
+      im.onload = () => { if (!sig.aborted) scheduleMapDraw(); };
       im.src = src;
       imgCache.set(src, im);
     }
     return imgCache.get(src);
   };
+  onCleanup(() => {
+    for (const im of imgCache.values()) {
+      im.onload = null;
+      im.onerror = null;
+    }
+    imgCache.clear();
+  });
   // Preload the 12 monthly breakdown hero photos
   landmarks.forEach(l => { if (l.photo) getImg(l.photo); });
 
   // App state (starts on January 2026 in sync across map, timeline & breakdown — zero autoplay!)
   let activeView = 'map';
+  let lastContentView = 'map';
+  let pickerInlineOpen = false;
   const firstActiveLm = landmarks.findIndex(lm => Number(lm.msgCount || 0) > 0 || Boolean(lm.photo));
   let activeLmIdx = firstActiveLm >= 0 ? firstActiveLm : 0;
   let currentDay = landmarks[activeLmIdx] ? landmarks[activeLmIdx].dayIdx : 0;
@@ -341,40 +818,117 @@ async function boot() {
   const tourBtn = document.getElementById('btn-tour');
 
   // Unified Key Moments Slideshow DOM refs
+  const lmSlideshowEl = document.getElementById('landmark-slideshow');
   const lmSlideHdr = document.getElementById('lm-slide-hdr');
   const lmSlideMedia = document.getElementById('lm-slide-media');
   const lmSlideCopy = document.getElementById('lm-slide-copy');
   const lmSlideDots = document.getElementById('lm-slide-dots');
+  const lmMoreMeta = document.getElementById('lm-more-meta');
+  const lmMoreBtn = document.getElementById('lm-more-btn');
+  const lmTimelineEl = document.getElementById('lm-month-timeline');
+  const lmTlBackBtn = document.getElementById('lm-tl-back');
+  const lmTlMeta = document.getElementById('lm-tl-meta');
+  const lmTlScroll = document.getElementById('lm-tl-scroll');
+
+  let lmTimelineOpen = false;
+  let lastRenderedLmMetaKey = '';
+  let lastRenderedLmTimelineKey = '';
+  let vaultAllItems = [];
 
   daySlider.max = String(daily.length - 1);
   daySlider.value = String(currentDay);
 
   // ── Single-Viewport Instant View Switcher ──────────────────────
+  const mainWinEl = document.getElementById('main-window');
+  const pickerFrameEl = document.getElementById('picker-frame');
+  const pickBtnEl = document.getElementById('btn-pick-chat');
+  const addChatBtnEl = document.getElementById('btn-add-chat');
+
+  function openInlinePicker() {
+    if (!pickerFrameEl) {
+      window.location.href = '/picker';
+      return;
+    }
+    if (!pickerInlineOpen && VIEW_ORDER.includes(activeView)) {
+      lastContentView = activeView;
+    }
+    pickerInlineOpen = true;
+    activeView = 'picker';
+    stopVaultAutoScroll();
+    if (mainWinEl) mainWinEl.classList.add('is-picker-home');
+    document.querySelectorAll('.xp-view').forEach(v => {
+      v.classList.toggle('active', v.id === 'view-picker');
+    });
+    document.querySelectorAll('.xp-tab').forEach(t => {
+      t.classList.remove('on');
+      t.setAttribute('aria-selected', 'false');
+    });
+    if (pickBtnEl) pickBtnEl.classList.add('on');
+    if (addChatBtnEl) addChatBtnEl.classList.add('on');
+    if (addrEl) addrEl.textContent = 'Chatwrap \\ Pick a Chat';
+    pickerFrameEl.src = `/picker?embed=1&_t=${Date.now()}`;
+  }
+
+  function closeInlinePicker() {
+    if (!pickerInlineOpen) return;
+    pickerInlineOpen = false;
+    if (mainWinEl) mainWinEl.classList.remove('is-picker-home');
+    if (pickBtnEl) pickBtnEl.classList.remove('on');
+    if (addChatBtnEl) addChatBtnEl.classList.remove('on');
+    switchView(VIEW_ORDER.includes(lastContentView) ? lastContentView : 'map');
+  }
+
+  on(window, 'message', (e) => {
+    if (e.origin !== window.location.origin || !e.data || typeof e.data !== 'object') return;
+    if (e.data.type === 'chatwrap-picker-cancel') {
+      closeInlinePicker();
+    } else if (e.data.type === 'chatwrap-build-ready') {
+      teardownChatSession();
+      void mountChatSession({ preserveView: 'map' });
+    }
+  });
+
   function switchView(viewId) {
     if (!VIEW_ORDER.includes(viewId)) return;
+    pickerInlineOpen = false;
+    if (mainWinEl) mainWinEl.classList.remove('is-picker-home');
+    if (pickBtnEl) pickBtnEl.classList.remove('on');
+    if (addChatBtnEl) addChatBtnEl.classList.remove('on');
     activeView = viewId;
+    lastContentView = viewId;
     document.querySelectorAll('.xp-view').forEach(v => {
       const isMe = v.id === `view-${viewId}`;
       v.classList.toggle('active', isMe);
-      if (isMe && addrEl) addrEl.textContent = `${CHAT_TITLE} ${WRAP_YEAR} \\ ${v.dataset.label}`;
+      if (isMe) {
+        v.scrollTop = 0;
+        if (addrEl) addrEl.textContent = `${CHAT_TITLE} ${WRAP_YEAR} \\ ${v.dataset.label}`;
+      }
     });
     document.querySelectorAll('.xp-tab').forEach(t => {
       const on = t.dataset.view === viewId;
       t.classList.toggle('on', on);
       t.setAttribute('aria-selected', String(on));
     });
-    document.querySelectorAll('.xp-tb-pill').forEach(p => {
+    document.querySelectorAll('.xp-tb-pill[data-view]').forEach(p => {
       p.classList.toggle('on', p.dataset.view === viewId);
     });
+    const stageEl = document.querySelector('.xp-stage');
+    if (stageEl) stageEl.scrollTop = 0;
     if (viewId !== 'vault') {
       stopVaultAutoScroll();
     }
     if (viewId === 'map') {
-      requestAnimationFrame(() => { syncMapSize(); drawWave(); });
+      syncMapSize();
+      drawWave();
     } else if (viewId === 'photos') {
+      ensurePhotosRendered();
       requestAnimationFrame(updateActiveRailMonth);
     } else if (viewId === 'vault') {
-      void ensureVaultLoaded().then(() => requestAnimationFrame(syncAllGalleryMasonry));
+      void ensureVaultLoaded().then(() => {
+        if (sig.aborted) return;
+        ensureVaultRendered();
+        requestAnimationFrame(syncAllGalleryMasonry);
+      });
     } else if (viewId === 'share') {
       initShareView({
         data,
@@ -389,13 +943,30 @@ async function boot() {
   }
 
   document.querySelectorAll('[data-view]').forEach(el => {
-    el.addEventListener('click', () => switchView(el.dataset.view));
+    on(el, 'click', () => switchView(el.dataset.view));
   });
-  document.getElementById('btn-view-prev').addEventListener('click', () => {
+
+  // Expose read-only in-memory archive & view hooks for Merlin's 0ms actions & custom tabs
+  window.__chatwrapApp = {
+    data,
+    members,
+    photos,
+    landmarks,
+    getVault: () => vaultData,
+    ensureVaultLoaded: () => ensureVaultLoaded(),
+    switchView: (id) => switchView(id),
+    registerView: (id) => { if (id && !VIEW_ORDER.includes(id)) VIEW_ORDER.push(id); },
+    unregisterView: (id) => { const idx = VIEW_ORDER.indexOf(id); if (idx !== -1) VIEW_ORDER.splice(idx, 1); },
+    openPhotoBySrc: (src) => {
+      const idx = photos.findIndex(p => p.src === src);
+      if (idx !== -1) openViewer(idx);
+    },
+  };
+  on(document.getElementById('btn-view-prev'), 'click', () => {
     const idx = (VIEW_ORDER.indexOf(activeView) - 1 + VIEW_ORDER.length) % VIEW_ORDER.length;
     switchView(VIEW_ORDER[idx]);
   });
-  document.getElementById('btn-view-next').addEventListener('click', () => {
+  on(document.getElementById('btn-view-next'), 'click', () => {
     const idx = (VIEW_ORDER.indexOf(activeView) + 1) % VIEW_ORDER.length;
     switchView(VIEW_ORDER[idx]);
   });
@@ -455,11 +1026,11 @@ async function boot() {
     }
   }
 
-  document.getElementById('viewer-close').addEventListener('click', closeViewer);
-  viewerEl.addEventListener('click', e => { if (e.target === viewerEl) closeViewer(); });
-  document.getElementById('viewer-prev').addEventListener('click', () => stepViewer(-1));
-  document.getElementById('viewer-next').addEventListener('click', () => stepViewer(1));
-  viewerShowMap.addEventListener('click', () => {
+  on(document.getElementById('viewer-close'), 'click', closeViewer);
+  on(viewerEl, 'click', e => { if (e.target === viewerEl) closeViewer(); });
+  on(document.getElementById('viewer-prev'), 'click', () => stepViewer(-1));
+  on(document.getElementById('viewer-next'), 'click', () => stepViewer(1));
+  on(viewerShowMap, 'click', () => {
     const ph = viewerCurrentPhoto;
     closeViewer();
     if (!ph) return;
@@ -492,8 +1063,346 @@ async function boot() {
   }
   const ro = new ResizeObserver(() => { if (activeView === 'map') syncMapSize(); });
   ro.observe(mapStageWrap);
+  onCleanup(() => ro.disconnect());
 
   // ── Month-by-Month Breakdown Renderer (Jan - Dec 2026) ─────────
+  function fmtShortDay(isoDate) {
+    if (!isoDate || isoDate.length < 10) return isoDate || '';
+    const mo = Math.max(0, Math.min(11, parseInt(isoDate.slice(5, 7), 10) - 1));
+    const day = parseInt(isoDate.slice(8, 10), 10);
+    return `${MONTHS[mo]} ${day}`;
+  }
+
+  function buildMonthTimelineGroups(mIdx) {
+    const moKey = `${WRAP_YEAR}-${String(mIdx + 1).padStart(2, '0')}`;
+    const lm = landmarks[mIdx];
+    const items = [];
+    const seenQuotes = new Set();
+
+    const monthPhotos = photos.filter(p => (p.month || (p.date || '').slice(0, 7)) === moKey);
+    for (const ph of monthPhotos) {
+      items.push({
+        kind: 'photo',
+        date: ph.date || `${moKey}-01`,
+        priority: 2,
+        photo: ph,
+        monthPhotos,
+      });
+    }
+
+    for (let ai = 0; ai < peakMoments.length; ai++) {
+      const pm = peakMoments[ai];
+      if ((pm.date || '').startsWith(moKey)) {
+        items.push({
+          kind: 'burst',
+          date: pm.date,
+          priority: 1,
+          aimIdx: ai,
+          moment: pm,
+        });
+      }
+    }
+
+    for (let pi = 0; pi < principles.length; pi++) {
+      const pr = principles[pi];
+      const cites = Array.isArray(pr.citations) ? pr.citations : [];
+      for (const c of cites) {
+        if ((c.date || '').startsWith(moKey) && c.quote) {
+          const norm = String(c.quote).trim().toLowerCase();
+          if (seenQuotes.has(norm)) continue;
+          seenQuotes.add(norm);
+          items.push({
+            kind: 'quote',
+            date: c.date,
+            priority: 3,
+            who: c.who,
+            quote: c.quote,
+            badge: c.badge || `Principle ${pr.num || pi + 1}`,
+            principleIdx: pi,
+          });
+        }
+      }
+    }
+
+    if (lm && lm.quote) {
+      const cleanQ = String(lm.quote).trim().replace(/^["“]+|["”]+$/g, '');
+      const norm = cleanQ.toLowerCase();
+      if (cleanQ && !seenQuotes.has(norm)) {
+        seenQuotes.add(norm);
+        items.push({
+          kind: 'quote',
+          date: lm.quoteDate || lm.date || `${moKey}-15`,
+          priority: 3,
+          who: lm.quoteWho || '',
+          quote: cleanQ,
+          badge: 'Top quote',
+          principleIdx: -1,
+        });
+      }
+    }
+
+    const monthVault = vaultAllItems
+      .filter(it => !it.isPrivateLocal && (it.month || (it.date || '').slice(0, 7)) === moKey)
+      .sort((a, b) => (b.reacts || 0) - (a.reacts || 0) || (a.date || '').localeCompare(b.date || ''))
+      .slice(0, 12);
+    for (const it of monthVault) {
+      items.push({
+        kind: 'vault',
+        date: it.date || `${moKey}-15`,
+        priority: 4,
+        item: it,
+      });
+    }
+
+    // Add busiest chat days from daily[] so every month has an honest chronological pulse
+    const coveredDates = new Set(items.map(x => x.date));
+    const monthDays = daily
+      .map((d, idx) => ({ d, idx }))
+      .filter(x => (x.d.date || '').startsWith(moKey) && Number(x.d.total || 0) > 0);
+    const rankedDays = [...monthDays].sort((a, b) => (b.d.total || 0) - (a.d.total || 0));
+    const maxDayItems = items.length === 0 ? 8 : 3;
+    let addedDays = 0;
+    for (const { d, idx } of rankedDays) {
+      if (addedDays >= maxDayItems) break;
+      if (items.length > 0 && coveredDates.has(d.date)) continue;
+      items.push({
+        kind: 'day',
+        date: d.date,
+        priority: 5,
+        dayIdx: idx,
+        dayRow: d,
+      });
+      coveredDates.add(d.date);
+      addedDays += 1;
+    }
+
+    items.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.priority - b.priority);
+
+    // Group chronologically by date so each active day gets one clean node on the rail
+    const dayVolMap = new Map(monthDays.map(x => [x.d.date, Number(x.d.total || 0)]));
+    const groupMap = new Map();
+    for (const it of items) {
+      if (!groupMap.has(it.date)) {
+        groupMap.set(it.date, {
+          date: it.date,
+          dayIdx: dayOfYear(it.date),
+          dayVol: dayVolMap.get(it.date) || 0,
+          items: [],
+        });
+      }
+      groupMap.get(it.date).items.push(it);
+    }
+
+    const groups = [...groupMap.values()];
+    return {
+      moKey,
+      groups,
+      totalItems: items.length,
+      photoCount: monthPhotos.length,
+      burstCount: items.filter(x => x.kind === 'burst').length,
+      vaultCount: monthVault.length,
+    };
+  }
+
+  function syncTimelineActiveDay() {
+    if (!lmTimelineOpen || !lmTlScroll) return;
+    const curDate = daily[Math.max(0, Math.min(daily.length - 1, Math.floor(currentDay)))]?.date || '';
+    lmTlScroll.querySelectorAll('.lm-tl-day').forEach(el => {
+      el.classList.toggle('is-current-day', el.dataset.date === curDate);
+    });
+  }
+
+  function renderMonthTimeline(mIdx, { resetScroll = false } = {}) {
+    if (!lmTimelineEl || !lmTlScroll) return;
+    const lm = landmarks[mIdx];
+    const moName = FULL_MONTHS[mIdx] || lm?.dateLabel || '';
+    const built = buildMonthTimelineGroups(mIdx);
+    const curDate = daily[Math.max(0, Math.min(daily.length - 1, Math.floor(currentDay)))]?.date || '';
+
+    const metaBits = [];
+    if (lm && lm.msgCount) metaBits.push(`${fmtNum(lm.msgCount)} texts`);
+    metaBits.push(`${built.totalItems} moment${built.totalItems === 1 ? '' : 's'}`);
+    if (lmTlMeta) lmTlMeta.textContent = metaBits.join(' · ');
+
+    if (!built.groups.length) {
+      lmTlScroll.innerHTML = `<div class="lm-tl-empty">No messages, photos, or links recorded in ${esc(moName)} ${WRAP_YEAR}.</div>`;
+      return;
+    }
+
+    const flatItems = [];
+    const html = `<div class="lm-tl-list">${built.groups.map(g => {
+      const leadKind = g.items.some(x => x.kind === 'burst') ? 'burst'
+        : g.items.some(x => x.kind === 'photo') ? 'photo'
+        : g.items.some(x => x.kind === 'quote') ? 'quote'
+        : g.items.some(x => x.kind === 'vault') ? 'vault' : 'day';
+      const isCur = g.date === curDate;
+      const rowsHtml = g.items.map(it => {
+        const itemId = flatItems.length;
+        flatItems.push(it);
+        if (it.kind === 'photo') {
+          const ph = it.photo;
+          const city = (ph.city || 'Unmapped').split(' / ')[0];
+          const who = ph.who || MEMBER_IDS[0] || 'A';
+          const cap = ph.caption ? colorize(ph.caption) : `${esc(city)} photo`;
+          return `
+            <button type="button" class="lm-tl-item" data-tl-id="${itemId}" aria-label="View photo from ${esc(city)} on ${esc(g.date)}">
+              <div class="lm-tl-body">
+                <div class="lm-tl-line1">
+                  <span>${esc(city)}</span>
+                  <span class="c-${memberCssKey(who)}">${esc(who)}</span>
+                  ${ph.reacts >= 1 ? `<span class="lm-tl-react">❤️ ${ph.reacts}</span>` : ''}
+                </div>
+                <div class="lm-tl-text">${cap}</div>
+              </div>
+              <img class="lm-tl-thumb" src="${esc(ph.src)}" alt="${esc(city)}" loading="lazy" decoding="async">
+            </button>
+          `;
+        }
+        if (it.kind === 'burst') {
+          const pm = it.moment;
+          const firstLine = pm.lines && pm.lines[0] ? `${pm.lines[0].who}: ${pm.lines[0].text}` : '';
+          return `
+            <button type="button" class="lm-tl-item" data-tl-id="${itemId}" aria-label="Open highlight burst ${esc(pm.title)}">
+              <div class="lm-tl-body">
+                <div class="lm-tl-line1">
+                  <span class="lm-tl-kind burst">AIM</span>
+                  <span>${colorize(pm.title)}</span>
+                </div>
+                ${firstLine ? `<div class="lm-tl-text">${colorize(firstLine)}</div>` : ''}
+                <div class="lm-tl-sub">${colorize(pm.stat || 'Open highlight log →')}</div>
+              </div>
+            </button>
+          `;
+        }
+        if (it.kind === 'quote') {
+          const qText = String(it.quote || '').trim().replace(/^["“]+|["”]+$/g, '');
+          return `
+            <button type="button" class="lm-tl-item" data-tl-id="${itemId}" aria-label="Quote on ${esc(g.date)}">
+              <div class="lm-tl-body">
+                <div class="lm-tl-line1">
+                  <span class="lm-tl-kind quote">${esc(it.badge)}</span>
+                  ${it.who ? `<span class="c-${memberCssKey(it.who)}">${esc(it.who)}</span>` : ''}
+                </div>
+                <div class="lm-tl-quote-box">“${colorize(qText)}”</div>
+              </div>
+            </button>
+          `;
+        }
+        if (it.kind === 'vault') {
+          const vit = it.item;
+          const isFile = vit.kind === 'file';
+          const label = isFile ? (vit.name || 'File') : (vit.dom || vit.url || 'Link');
+          const who = vit.who || MEMBER_IDS[0] || 'A';
+          return `
+            <button type="button" class="lm-tl-item" data-tl-id="${itemId}" aria-label="Open ${esc(label)} in Vault">
+              <div class="lm-tl-body">
+                <div class="lm-tl-line1">
+                  <span class="lm-tl-kind vault">${isFile ? 'File' : 'Link'}</span>
+                  <span>${esc(label)}</span>
+                  <span class="c-${memberCssKey(who)}">${esc(who)}</span>
+                  ${vit.reacts >= 1 ? `<span class="lm-tl-react">❤️ ${vit.reacts}</span>` : ''}
+                </div>
+                ${vit.note ? `<div class="lm-tl-text">${colorize(vit.note)}</div>` : ''}
+              </div>
+            </button>
+          `;
+        }
+        // Peak chat day row (total is already shown on the date header right)
+        const dRow = it.dayRow;
+        const topMembers = MEMBER_IDS
+          .map(id => ({ id, n: Number(dRow[id] || 0) }))
+          .filter(x => x.n > 0)
+          .sort((a, b) => b.n - a.n)
+          .slice(0, 3)
+          .map(x => `${x.id} ${x.n}`)
+          .join(' · ');
+        return `
+          <button type="button" class="lm-tl-item" data-tl-id="${itemId}" aria-label="Jump timeline to ${esc(g.date)} (${fmtNum(dRow.total)} texts)">
+            <div class="lm-tl-body">
+              <div class="lm-tl-line1">
+                <span class="lm-tl-kind day">Peak day</span>
+                <span class="lm-tl-sub">${esc(topMembers || `${fmtNum(dRow.total)} texts`)}</span>
+              </div>
+            </div>
+          </button>
+        `;
+      }).join('');
+
+      return `
+        <div class="lm-tl-day dot-${leadKind} ${isCur ? 'is-current-day' : ''}" data-date="${esc(g.date)}">
+          <span class="lm-tl-dot" aria-hidden="true"></span>
+          <div class="lm-tl-day-hdr">
+            <button type="button" class="lm-tl-date-btn" data-day-idx="${g.dayIdx}" title="Scrub map & waveform to ${esc(g.date)}">${esc(fmtShortDay(g.date))}</button>
+            ${g.dayVol > 0 ? `<span class="lm-tl-day-vol">${fmtNum(g.dayVol)} texts</span>` : ''}
+          </div>
+          <div class="lm-tl-items">${rowsHtml}</div>
+        </div>
+      `;
+    }).join('')}</div>`;
+
+    lmTlScroll.innerHTML = html;
+    if (resetScroll) lmTlScroll.scrollTop = 0;
+
+    lmTlScroll.querySelectorAll('.lm-tl-date-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        stopTour();
+        setDay(Number(btn.dataset.dayIdx), false);
+      });
+    });
+
+    lmTlScroll.querySelectorAll('.lm-tl-item').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const it = flatItems[Number(btn.dataset.tlId)];
+        if (!it) return;
+        stopTour();
+        if (it.kind === 'photo') {
+          setDay(it.photo.dayIdx, false);
+          if (it.photo.lon != null && it.photo.lat != null) {
+            setTargetCamera({ lon: it.photo.lon, lat: it.photo.lat, zoom: Math.max(cam.zoom, 9.5) });
+          }
+          openViewer(it.photo.idx, it.monthPhotos);
+        } else if (it.kind === 'burst') {
+          renderAimLog(it.aimIdx);
+          switchView('aim');
+        } else if (it.kind === 'quote') {
+          if (it.principleIdx >= 0) {
+            switchView('principles');
+          } else {
+            setDay(dayOfYear(it.date), true);
+          }
+        } else if (it.kind === 'vault') {
+          vaultMonth = built.moKey;
+          vaultCat = 'all';
+          vaultDom = '';
+          vaultQuery = '';
+          if (vaultSearchEl) vaultSearchEl.value = '';
+          switchView('vault');
+          void ensureVaultLoaded().then(() => {
+            renderVaultSidebar();
+            renderVaultList();
+          });
+        } else if (it.kind === 'day') {
+          setDay(it.dayIdx, true);
+        }
+      });
+    });
+  }
+
+  function setLmTimelineOpen(open) {
+    lmTimelineOpen = Boolean(open);
+    if (lmSlideshowEl) lmSlideshowEl.classList.toggle('is-timeline', lmTimelineOpen);
+    if (lmTimelineEl) lmTimelineEl.hidden = !lmTimelineOpen;
+    if (lmMoreBtn) lmMoreBtn.setAttribute('aria-expanded', String(lmTimelineOpen));
+    if (lmTimelineOpen) {
+      lastRenderedLmTimelineKey = '';
+      renderMonthTimeline(activeLmIdx, { resetScroll: true });
+      lastRenderedLmTimelineKey = `${activeLmIdx}:${vaultAllItems.length}`;
+    }
+  }
+
+  if (lmMoreBtn) lmMoreBtn.addEventListener('click', () => setLmTimelineOpen(true));
+  if (lmTlBackBtn) lmTlBackBtn.addEventListener('click', () => setLmTimelineOpen(false));
+
   function renderLandmarkSlideshow() {
     const lm = landmarks[activeLmIdx];
     if (!lm) return;
@@ -567,6 +1476,31 @@ async function boot() {
     const lm = landmarks[activeLmIdx];
     setDay(lm.dayIdx, true);
     renderLandmarkSlideshow();
+    syncLandmarkTimelineUI();
+  }
+
+  function syncLandmarkTimelineUI() {
+    const metaKey = `${activeLmIdx}:${vaultAllItems.length}`;
+    if (lmMoreMeta && metaKey !== lastRenderedLmMetaKey) {
+      lastRenderedLmMetaKey = metaKey;
+      const built = buildMonthTimelineGroups(activeLmIdx);
+      const bits = [];
+      if (built.photoCount) bits.push(`${built.photoCount} photo${built.photoCount === 1 ? '' : 's'}`);
+      if (built.burstCount) bits.push(`${built.burstCount} burst${built.burstCount === 1 ? '' : 's'}`);
+      if (built.vaultCount) bits.push(`${built.vaultCount} link${built.vaultCount === 1 ? '' : 's'}`);
+      lmMoreMeta.textContent = bits.length
+        ? `${MONTHS[activeLmIdx]} timeline · ${bits.join(' · ')}`
+        : `${MONTHS[activeLmIdx]} timeline · ${built.totalItems} day${built.totalItems === 1 ? '' : 's'}`;
+    }
+    if (lmTimelineOpen) {
+      const tlKey = `${activeLmIdx}:${vaultAllItems.length}`;
+      if (tlKey !== lastRenderedLmTimelineKey) {
+        lastRenderedLmTimelineKey = tlKey;
+        renderMonthTimeline(activeLmIdx, { resetScroll: true });
+      } else {
+        syncTimelineActiveDay();
+      }
+    }
   }
 
   document.getElementById('lm-prev').addEventListener('click', () => jumpToLandmark(activeLmIdx - 1));
@@ -619,6 +1553,7 @@ async function boot() {
       activeLmIdx = mIdx;
     }
     renderLandmarkSlideshow();
+    syncLandmarkTimelineUI();
   }
 
   // ── MapQuest Atlas Renderer ────────────────────────────────────
@@ -1329,8 +2264,22 @@ async function boot() {
   const railTooltip = document.getElementById('rail-tooltip');
 
   let monthMetaMap = {};
+  let photosRendered = false;
+
+  photosBody.addEventListener('click', (e) => {
+    const btn = e.target.closest('.p-tile');
+    if (btn) openViewer(Number(btn.dataset.idx));
+  });
+
+  function ensurePhotosRendered() {
+    if (!photosRendered) {
+      photosRendered = true;
+      renderPhotosTimeline();
+    }
+  }
 
   function renderPhotosTimeline() {
+    photosRendered = true;
     const filtered = photos.filter(p => {
       if (photoFilterWho !== 'all' && p.who !== photoFilterWho) return false;
       return true;
@@ -1415,10 +2364,6 @@ async function boot() {
     photosBody.innerHTML = html || '<div style="padding:36px;text-align:center;color:#4c5664;">No photos match this filter.</div>';
     photosCountLbl.textContent = `${filtered.length} photos · ${activeMonths.length} month${activeMonths.length === 1 ? '' : 's'}`;
 
-    photosBody.querySelectorAll('.p-tile').forEach(btn => {
-      btn.addEventListener('click', () => openViewer(Number(btn.dataset.idx)));
-    });
-
     // Build right-edge Apple Photos-style Jan -> Dec scrubber rail
     railTrack.innerHTML = MONTHS.map((m, i) => {
       const moKey = `${WRAP_YEAR}-${String(i + 1).padStart(2, '0')}`;
@@ -1482,6 +2427,7 @@ async function boot() {
     btn.addEventListener('click', () => {
       photoFilterWho = btn.dataset.who;
       document.querySelectorAll('#photo-who-filters button[data-who]').forEach(b => b.classList.toggle('on', b === btn));
+      photosRendered = true;
       renderPhotosTimeline();
     });
   });
@@ -1493,7 +2439,17 @@ async function boot() {
       photosScroll.classList.add(`dens-${photoDensity}`);
     });
   });
-  renderPhotosTimeline();
+  const photosHelpBtn = document.getElementById('photos-help-btn');
+  const photosHelpModal = document.getElementById('photos-help-modal');
+  const closePhotosHelp = () => { if (photosHelpModal) photosHelpModal.hidden = true; };
+  if (photosHelpBtn && photosHelpModal) {
+    photosHelpBtn.addEventListener('click', () => { photosHelpModal.hidden = false; });
+    on(document.getElementById('photos-help-close'), 'click', closePhotosHelp);
+    on(document.getElementById('photos-help-ok'), 'click', closePhotosHelp);
+    on(photosHelpModal, 'click', e => { if (e.target === photosHelpModal) closePhotosHelp(); });
+  }
+  // Defer building full Photos DOM until 02 Photos is opened (keeps boot & chat switches instant)
+  if (photosCountLbl) photosCountLbl.textContent = `${photos.length} photo${photos.length === 1 ? '' : 's'}`;
 
   // ── View 03: 2004 AOL / AIM Highlights ─────────────────────────
   const aimTabsEl = document.getElementById('aim-tabs');
@@ -1747,7 +2703,6 @@ async function boot() {
   const vmCountEl = document.getElementById('vm-count');
 
   let vaultData = null;
-  let vaultAllItems = [];
   let vaultFilteredItems = [];
   let localVaultManifest = {};
   let localVaultExtended = null;
@@ -1896,14 +2851,14 @@ async function boot() {
       else startVaultAutoScroll();
     });
   }
-  reducedMotionMQ.addEventListener?.('change', () => {
+  on(reducedMotionMQ, 'change', () => {
     if (reducedMotionMQ.matches && vaultAutoScrolling) {
       stopVaultAutoScroll('Auto-scroll paused for Reduce Motion.');
     } else {
       syncAutoScrollBtn();
     }
   });
-  document.addEventListener('visibilitychange', () => {
+  on(document, 'visibilitychange', () => {
     if (document.hidden && vaultAutoScrolling) stopVaultAutoScroll('Auto-scroll paused.');
   });
 
@@ -1916,8 +2871,8 @@ async function boot() {
     vaultWrapEl.addEventListener('touchstart', () => yieldAutoScroll('Auto-scroll paused on touch.'), { passive: true });
     vaultWrapEl.addEventListener('pointerdown', () => yieldAutoScroll('Auto-scroll paused on interaction.'), { passive: true });
   }
-  window.addEventListener('wheel', () => yieldAutoScroll('Auto-scroll paused on manual scroll.'), { passive: true });
-  window.addEventListener('touchstart', e => {
+  on(window, 'wheel', () => yieldAutoScroll('Auto-scroll paused on manual scroll.'), { passive: true });
+  on(window, 'touchstart', e => {
     if (autoScrollBtn && autoScrollBtn.contains(e.target)) return;
     yieldAutoScroll('Auto-scroll paused on touch.');
   }, { passive: true });
@@ -1935,6 +2890,12 @@ async function boot() {
     for (const entry of entries) {
       syncMasonrySpan(entry.target);
     }
+  });
+  onCleanup(() => {
+    galleryMasonryRO.disconnect();
+    stopVaultAutoScroll();
+    clearGalleryStls();
+    if (modalStlCleanup) { try { modalStlCleanup(); } catch {} modalStlCleanup = null; }
   });
 
   function syncAllGalleryMasonry() {
@@ -2463,10 +3424,10 @@ async function boot() {
     openVaultModal(modalItems[modalIdx]);
   }
 
-  document.getElementById('vm-close').addEventListener('click', closeVaultModal);
-  document.getElementById('vm-prev').addEventListener('click', () => stepVaultModal(-1));
-  document.getElementById('vm-next').addEventListener('click', () => stepVaultModal(1));
-  vaultModalEl.addEventListener('click', e => { if (e.target === vaultModalEl) closeVaultModal(); });
+  on(document.getElementById('vm-close'), 'click', closeVaultModal);
+  on(document.getElementById('vm-prev'), 'click', () => stepVaultModal(-1));
+  on(document.getElementById('vm-next'), 'click', () => stepVaultModal(1));
+  on(vaultModalEl, 'click', e => { if (e.target === vaultModalEl) closeVaultModal(); });
 
   function badgeForVault(it) {
     if (it.isPrivateLocal) {
@@ -3122,6 +4083,15 @@ async function boot() {
   }
 
   let vaultLoadPromise = null;
+  let vaultRendered = false;
+
+  function ensureVaultRendered() {
+    if (!vaultRendered && vaultData) {
+      vaultRendered = true;
+      renderVaultSidebar();
+      renderVaultList();
+    }
+  }
 
   async function ensureVaultLoaded() {
     if (vaultData) return;
@@ -3135,6 +4105,7 @@ async function boot() {
           isLocal ? fetch('/api/local-vault-extended', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null),
           isLocal ? fetch('/api/local-link-previews', { cache: 'no-store' }).then(r => (r.ok ? r.json() : {})).catch(() => ({})) : Promise.resolve({}),
         ]);
+        if (sig.aborted) return;
         vaultData = vd;
         localVaultManifest = manifest || {};
         localVaultExtended = extData || null;
@@ -3162,10 +4133,16 @@ async function boot() {
           ? `Search ${totalFmt} links, PDFs, audio, videos, GIFs, images, or notes...`
           : `Search ${totalFmt} links, PDFs, audio demos, domains, or chat notes...`;
 
-        renderVaultSidebar();
-        renderVaultList();
+        if (activeView === 'vault') {
+          vaultRendered = true;
+          renderVaultSidebar();
+          renderVaultList();
+        }
+        syncLandmarkTimelineUI();
       } catch (err) {
-        vaultListEl.innerHTML = `<div class="vault-empty">Could not load vault data: ${esc(err.message)}</div>`;
+        if (!sig.aborted && vaultListEl) {
+          vaultListEl.innerHTML = `<div class="vault-empty">Could not load vault data: ${esc(err.message)}</div>`;
+        }
       }
     })();
     return vaultLoadPromise;
@@ -3195,10 +4172,14 @@ async function boot() {
   });
 
   // Global keyboard shortcuts (1-5 views, ←/→ for viewer / vault modal / map slideshow / principles!)
-  window.addEventListener('keydown', e => {
+  on(window, 'keydown', e => {
     if (vaultAutoScrolling && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Escape', ' '].includes(e.key)) {
       stopVaultAutoScroll('Auto-scroll paused.');
       if (e.key === 'Escape') return;
+    }
+    if (photosHelpModal && !photosHelpModal.hidden) {
+      if (e.key === 'Escape') closePhotosHelp();
+      return;
     }
     if (!vaultModalEl.hidden) {
       if (e.key === 'Escape') closeVaultModal();
@@ -3212,8 +4193,16 @@ async function boot() {
       else if (e.key === 'ArrowRight') stepViewer(1);
       return;
     }
+    if (pickerInlineOpen && e.key === 'Escape') {
+      closeInlinePicker();
+      return;
+    }
     if (activeView === 'map' && mapAreaTray && !mapAreaTray.hidden && e.key === 'Escape') {
       closeAreaTray({ keepStack: true });
+      return;
+    }
+    if (activeView === 'map' && lmTimelineOpen && e.key === 'Escape') {
+      setLmTimelineOpen(false);
       return;
     }
     if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
@@ -3237,12 +4226,21 @@ async function boot() {
     }
   });
 
+  onCleanup(() => {
+    stopTour();
+    if (animHandle) { cancelAnimationFrame(animHandle); animHandle = 0; }
+  });
+
   // Initial render (fit cleanly to January 2026's actual available geotagged content)
   updateTelemetry();
   syncMapSize();
   fitMapToSelectedTime({ snap: true });
   drawWave();
+  if (preserveView && preserveView !== 'map' && VIEW_ORDER.includes(preserveView)) {
+    switchView(preserveView);
+  }
   void ensureVaultLoaded();
+  window.dispatchEvent(new CustomEvent('chatwrap:chat-switched'));
 }
 
 boot().catch(err => {

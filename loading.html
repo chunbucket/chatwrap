@@ -3,25 +3,62 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>chatwrap</title>
-  <link rel="icon" href="assets/xp-chat.svg" type="image/svg+xml">
+  <title>Chatwrap</title>
+  <link rel="icon" href="assets/xp-computer.svg?v=2" type="image/svg+xml">
   <link rel="stylesheet" href="styles/crt.css">
   <style>
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      min-height: 100vh;
+      height: 100vh;
+      overflow: hidden;
       font: 13px/1.45 Tahoma, "Segoe UI", -apple-system, sans-serif;
       color: #162238;
       background: #3a7bd5 url("assets/xp-bliss.jpg") center/cover no-repeat fixed;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px;
+      padding: 14px 20px 48px;
+    }
+    .xp-desktop-icons {
+      position: fixed;
+      top: 18px;
+      left: 18px;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      pointer-events: none;
+      user-select: none;
+    }
+    .xp-desk-icon {
+      width: 72px;
+      padding: 5px 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      text-align: center;
+    }
+    .xp-desk-icon img {
+      display: block;
+      width: 44px;
+      height: 44px;
+      filter: drop-shadow(0 2px 3px rgba(0, 14, 42, 0.55));
+    }
+    .xp-desk-icon span {
+      font: 600 11px/1.2 Tahoma, sans-serif;
+      color: #ffffff;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 4px rgba(0, 0, 0, 0.78);
     }
     .xp-dialog {
+      position: relative;
+      z-index: 2;
       width: 100%;
       max-width: 544px;
+      max-height: 100%;
+      display: flex;
+      flex-direction: column;
       background: #ece9d8;
       border: 2px solid #0054e3;
       border-radius: 8px 8px 4px 4px;
@@ -29,24 +66,77 @@
       overflow: hidden;
     }
     .xp-tb {
+      flex: none;
       background: linear-gradient(180deg, #3a83f1 0%, #245edb 18%, #1d52c4 86%, #133c9e 100%);
       color: #fff;
       font-weight: 700;
-      padding: 8px 12px;
+      padding: 6px 8px 6px 10px;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
       text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45);
     }
-    .xp-tb-left { display: flex; align-items: center; gap: 8px; }
+    .xp-tb-left { display: flex; align-items: center; gap: 7px; }
+    .xp-tb-right { display: flex; align-items: center; gap: 8px; }
     .xp-badge {
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 600;
-      background: rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.18);
       padding: 2px 8px;
       border-radius: 10px;
     }
-    .xp-body { padding: 18px; }
+    .xp-caption-btns { display: flex; gap: 3px; }
+    .xp-cap {
+      width: 21px; height: 21px; border-radius: 3px; position: relative;
+      border: 1px solid rgba(255, 255, 255, 0.75);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+      display: inline-block;
+    }
+    .xp-min, .xp-max { background: linear-gradient(180deg, #5ba4ff 0%, #1d64dc 60%, #1248b3 100%); }
+    .xp-cls { background: linear-gradient(180deg, #f07b65 0%, #d4381f 55%, #b5240e 100%); }
+    .xp-min::after { content: ''; position: absolute; left: 5px; right: 5px; bottom: 5px; height: 2px; background: #fff; }
+    .xp-max::after { content: ''; position: absolute; left: 4px; right: 4px; top: 4px; bottom: 4px; border: 2px solid #fff; border-top-width: 3px; }
+    .xp-cls::before, .xp-cls::after { content: ''; position: absolute; left: 9px; top: 4px; width: 2px; height: 11px; background: #fff; }
+    .xp-cls::before { transform: rotate(45deg); }
+    .xp-cls::after { transform: rotate(-45deg); }
+    .xp-taskbar {
+      position: fixed; left: 0; right: 0; bottom: 0; height: 34px; z-index: 40;
+      display: flex; align-items: center; gap: 8px;
+      background: linear-gradient(180deg, #3168d5 0%, #4993e6 8%, #245edb 18%, #2157d5 58%, #1941a5 92%, #14368a 100%);
+      box-shadow: 0 -1px 4px rgba(0, 14, 48, 0.45);
+    }
+    .xp-start-btn {
+      appearance: none; border: 0; cursor: pointer; text-decoration: none;
+      height: 100%; padding: 0 15px 0 10px;
+      display: flex; align-items: center; gap: 6px; color: #ffffff;
+      font: italic 700 14.5px/1 "Trebuchet MS", Tahoma, sans-serif; text-shadow: 1px 1px 2px rgba(8, 52, 4, 0.85);
+      border-radius: 0 12px 12px 0;
+      background: linear-gradient(180deg, #8ae474 0%, #4eb63e 16%, #3c9c2d 55%, #2f8821 90%, #246f18 100%);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.45);
+    }
+    .xp-tb-items { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow: hidden; padding: 0 6px 0 4px; }
+    .xp-tb-pill {
+      appearance: none; cursor: default;
+      height: 25px; width: 196px; max-width: 100%; padding: 0 10px 0 8px; border-radius: 3px;
+      display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px;
+      color: #ffffff; font: 700 11px/1 Tahoma, sans-serif; white-space: nowrap; overflow: hidden;
+      text-shadow: 0 1px 1px rgba(0, 18, 64, 0.72);
+      background: linear-gradient(180deg, #163fa3 0%, #1c4cc0 22%, #245cd0 84%, #1945ae 100%);
+      border: 1px solid #0d2b74;
+      box-shadow: inset 1px 1px 2px rgba(0, 12, 46, 0.48), inset 0 -1px 0 rgba(126, 182, 255, 0.28);
+    }
+    .xp-tb-pill img { flex: none; }
+    .xp-tb-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .xp-tray {
+      height: 100%; padding: 0 11px; display: flex; align-items: center; gap: 7px;
+      color: #ffffff; font: 11px/1 Tahoma, sans-serif; white-space: nowrap;
+      background: linear-gradient(180deg, #1290e9 0%, #19a0f5 12%, #0e7bd6 88%, #0a63b8 100%);
+      border-left: 1px solid #095296;
+    }
+    .tray-dot { width: 8px; height: 8px; border-radius: 50%; background: #64e85c; border: 1px solid #176b12; }
+    .xp-clock { font-weight: 700; }
+    .xp-body { padding: 18px; flex: 1; min-height: 0; overflow-y: auto; }
     .xp-lead {
       display: flex;
       align-items: center;
@@ -54,9 +144,9 @@
       margin-bottom: 12px;
     }
     .xp-icon {
-      width: 42px;
-      height: 42px;
-      border-radius: 6px;
+      width: 44px;
+      height: 44px;
+      border-radius: 4px;
       background: linear-gradient(180deg, #ffffff 0%, #dce7fb 100%);
       border: 1px solid #7f9db9;
       display: grid;
@@ -64,17 +154,7 @@
       flex: none;
     }
     .xp-icon img {
-      transform-origin: center;
-      animation: xpBob 2.4s ease-in-out infinite;
-    }
-    .xp-dialog.is-done .xp-icon img,
-    .xp-dialog.is-error .xp-icon img {
-      animation: none;
-    }
-    @keyframes xpBob {
-      0%, 100% { transform: translateY(0) rotate(0deg); }
-      35% { transform: translateY(-2px) rotate(-3deg); }
-      70% { transform: translateY(1px) rotate(2deg); }
+      display: block;
     }
     h1 { font-size: 16px; margin: 0 0 2px; color: #0a246a; }
     .sub {
@@ -194,19 +274,28 @@
     }
     .steps li.done .dot { background: #26b84e; border-color: #167a32; color: #fff; }
     .steps li.active .dot {
-      background: #245edb;
-      border-color: #0e3885;
+      background: linear-gradient(180deg, #6bb5ff 0%, #2b73f0 55%, #1953c7 100%);
+      border-color: #0c3585;
       color: #fff;
-      animation: dotPulse 1.6s ease-in-out infinite;
+      box-shadow: 0 0 0 2px rgba(74, 154, 255, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+      animation: xpStepBlink 0.9s steps(1, end) infinite;
+    }
+    @keyframes xpStepBlink {
+      0%, 54% {
+        background: linear-gradient(180deg, #6bb5ff 0%, #2b73f0 55%, #1953c7 100%);
+        border-color: #0c3585;
+        box-shadow: 0 0 0 2px rgba(74, 154, 255, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.68);
+      }
+      55%, 100% {
+        background: linear-gradient(180deg, #2d6ad6 0%, #1744a6 100%);
+        border-color: #0e3885;
+        box-shadow: 0 0 0 0 rgba(74, 154, 255, 0), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      }
     }
     .steps li.err .dot { background: #d62828; border-color: #8f1414; color: #fff; animation: none; }
-    @keyframes dotPulse {
-      0%, 100% { box-shadow: 0 0 0 0 rgba(36, 94, 219, 0.38); }
-      50% { box-shadow: 0 0 0 4px rgba(36, 94, 219, 0); }
-    }
     @media (prefers-reduced-motion: reduce) {
-      .xp-icon img, .steps li.active .dot { animation: none; }
       .xp-seg, .sub { transition: none; }
+      .steps li.active .dot { animation: none; }
     }
     .foot {
       display: flex;
@@ -234,22 +323,299 @@
       color: #fff;
       border-color: #0e3885;
     }
+    html.is-embed, html.is-embed body {
+      height: 100%; margin: 0; padding: 16px; overflow: hidden;
+      background: #ece9d8;
+    }
+    html.is-embed .xp-desktop-icons,
+    html.is-embed .xp-taskbar,
+    html.is-embed .crt-optics { display: none !important; }
+    html.is-embed .xp-dialog {
+      z-index: 6;
+      box-shadow: 0 18px 46px rgba(0, 18, 56, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.55);
+    }
+
+    /* Live Progressive Chatwrap Page Assembly Backdrop (embed mode) */
+    .build-stage-bg {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      padding: 9px 10px;
+      background: #ece9d8;
+      grid-template-columns: minmax(0, 1fr) 396px;
+      gap: 10px;
+      pointer-events: none;
+      user-select: none;
+      overflow: hidden;
+    }
+    html.is-embed .build-stage-bg { display: grid; }
+    @media (max-width: 960px) {
+      .build-stage-bg { grid-template-columns: 1fr; }
+      .bg-col-side { display: none !important; }
+    }
+    .build-stage-veil {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 50%, rgba(236, 233, 216, 0.48) 0%, rgba(236, 233, 216, 0.18) 65%, rgba(236, 233, 216, 0.08) 100%);
+    }
+    html.is-embed .build-stage-veil { display: block; }
+
+    .bg-col-main, .bg-col-side {
+      display: flex; flex-direction: column; gap: 7px; min-height: 0; min-width: 0;
+    }
+    .bg-col-side { gap: 9px; }
+
+    .bg-ctrl-bar {
+      flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 3px 2px 4px;
+    }
+    .bg-pills { display: flex; gap: 6px; align-items: center; }
+    .bg-xp-btn {
+      padding: 4px 11px; border-radius: 3px;
+      font: 700 11px/1.1 Tahoma, sans-serif; color: #142238;
+      background: linear-gradient(180deg, #ffffff 0%, #f1efe4 60%, #dedbd0 100%);
+      border: 1px solid #003c74;
+    }
+    .bg-xp-btn.on {
+      background: linear-gradient(180deg, #4b9aff 0%, #1c6ce4 55%, #0e4fc2 100%);
+      color: #ffffff; border-color: #003399;
+    }
+    .bg-date-pill {
+      font: 700 11.5px/1.1 Tahoma, sans-serif; color: #365788; font-variant-numeric: tabular-nums;
+    }
+
+    .bg-map-wrap {
+      flex: 1; min-height: 0; position: relative;
+      border: 2px solid #5a9ed6; border-radius: 5px; overflow: hidden;
+      background: #2b8ee0;
+    }
+    #bg-map-canvas { width: 100%; height: 100%; display: block; }
+
+    .bg-infobar {
+      flex: none; display: flex; align-items: center; gap: 8px;
+      background: #ffffe1; border: 1px solid #9c9874; box-shadow: inset 0 0 0 1px #ffffff;
+      padding: 6px 10px; font: 700 11.5px/1.2 Tahoma, sans-serif; color: #2b3a4e;
+    }
+    .bg-info-ico {
+      width: 17px; height: 17px; border-radius: 50%; flex: none; display: grid; place-items: center;
+      background: #1c63d8; color: #fff; border: 1px solid #fff; font: 700 11px/1 Georgia, serif;
+    }
+    .bg-info-lines { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+
+    .bg-timeline-box {
+      flex: none; background: #ffffff; border: 1px solid #7f9db9; padding: 6px 10px 7px;
+    }
+    .bg-scrub-row {
+      display: flex; align-items: center; gap: 8px; margin-bottom: 4px;
+      font: 700 10.5px/1 Tahoma, sans-serif; color: #4c5664;
+    }
+    .bg-scrub-track {
+      flex: 1; height: 5px; background: #dce5f2; border: 1px solid #9cb3d0; border-radius: 3px;
+      position: relative; overflow: hidden;
+    }
+    .bg-scrub-fill {
+      height: 100%; width: 6%; background: #0054e3;
+    }
+    #bg-wave-canvas { width: 100%; height: 46px; display: block; }
+    .bg-month-pills {
+      display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; margin-top: 5px;
+    }
+    .bg-m-pill {
+      padding: 3px 1px; border-radius: 3px; text-align: center;
+      font: 700 10px/1.1 Tahoma, sans-serif; color: #365074;
+      background: linear-gradient(180deg, #ffffff 0%, #edeadd 100%);
+      border: 1px solid #7f9db9;
+    }
+    .bg-m-pill.lit {
+      background: linear-gradient(180deg, #4b9aff 0%, #1c6ce4 60%, #0e4fc2 100%);
+      color: #ffffff; border-color: #003399;
+    }
+
+    .bg-panel {
+      background: #ffffff; border: 1px solid #7f9db9; border-radius: 4px 4px 2px 2px;
+      overflow: hidden; display: flex; flex-direction: column; flex: none;
+    }
+    .bg-panel-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 5px 10px;
+      background: linear-gradient(90deg, #ffffff 0%, #dce8fc 55%, #bdd4f7 100%);
+      border-bottom: 1px solid #9bb6de;
+      font: 700 12px/1.15 Tahoma, sans-serif; color: #003399;
+    }
+    .bg-panel-right { font: 700 10px/1 Tahoma, sans-serif; color: #335790; font-variant-numeric: tabular-nums; }
+    .bg-panel-body { padding: 8px 10px; }
+    .bg-odo { display: flex; align-items: baseline; gap: 7px; margin-bottom: 7px; }
+    .bg-odo-big { font: 700 24px/1 Tahoma, sans-serif; color: #003399; font-variant-numeric: tabular-nums; }
+    .bg-odo-unit { font: 700 10px/1 Tahoma, sans-serif; color: #4c5664; }
+    .bg-lb { display: flex; flex-direction: column; gap: 4px; }
+    .bg-lb-row {
+      display: grid; grid-template-columns: 18px 22px 1fr 38px; align-items: center; gap: 6px;
+      background: #f9fbff; border: 1px solid #d4e0ef; padding: 3px 7px;
+      font: 700 10.5px/1 Tahoma, sans-serif; color: #4c5664; font-variant-numeric: tabular-nums;
+    }
+    .bg-lb-badge {
+      height: 17px; border-radius: 2px; color: #fff; display: grid; place-items: center;
+      font: 700 10px/1 Tahoma, sans-serif;
+    }
+    .bg-lb-track { height: 10px; background: #fff; border: 1px solid #8a9db5; border-radius: 2px; overflow: hidden; }
+    .bg-lb-fill { height: 100%; width: 0%; transition: width 180ms ease; }
+
+    .bg-lm {
+      flex: 1; min-height: 0; display: flex; flex-direction: column;
+      background: #ffffff; border: 2px solid #0054e3; border-radius: 6px 6px 3px 3px; overflow: hidden;
+    }
+    .bg-lm-bar {
+      flex: none; padding: 5px 10px; color: #ffffff;
+      font: 700 12px/1 "Trebuchet MS", Tahoma, sans-serif;
+      background: linear-gradient(180deg, #489cff 0%, #0054e3 55%, #0038a8 100%);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .bg-lm-media {
+      flex: 0 0 138px; position: relative; background: #142b52; overflow: hidden;
+      display: grid; place-items: center;
+    }
+    .bg-lm-photo-grid {
+      position: absolute; inset: 0;
+      background-image:
+        linear-gradient(rgba(124, 186, 255, 0.14) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(124, 186, 255, 0.14) 1px, transparent 1px);
+      background-size: 18px 18px;
+    }
+    .bg-lm-photo-tag {
+      position: relative; z-index: 2; padding: 3px 9px; border-radius: 3px;
+      background: rgba(16, 28, 48, 0.76); border: 1px solid rgba(168, 206, 255, 0.45);
+      color: #dcebff; font: 700 10.5px/1.2 Tahoma, sans-serif;
+    }
+    .bg-lm-copy {
+      flex: 1; min-height: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px;
+      border-top: 1px solid #9bb6de;
+    }
+    .bg-skel {
+      height: 10px; border-radius: 2px; background: #dce6f5;
+      transition: width 260ms ease, background-color 220ms ease;
+    }
+    .bg-skel.title { height: 14px; background: #bdd2f0; }
+    .bg-skel.redact { background: #141c28; }
+    .bg-lm-quote {
+      margin-top: 4px; padding: 8px; background: #ffffe1; border: 1px solid #c4b054;
+      display: flex; flex-direction: column; gap: 5px;
+    }
+    .bg-lm-dots {
+      flex: none; display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px;
+      padding: 6px 8px 7px; background: #f3f1e6; border-top: 1px solid #d4d0c0;
+    }
+    .bg-lm-dot {
+      padding: 4px 2px; border-radius: 3px; background: #ffffff; border: 1px solid #9bb6de;
+      font: 700 9.5px/1 Tahoma, sans-serif; color: #335790; text-align: center;
+    }
+    .bg-lm-dot.on {
+      background: linear-gradient(180deg, #4b9aff 0%, #1c6ce4 60%, #0e4fc2 100%);
+      color: #ffffff; border-color: #003399;
+    }
   </style>
 </head>
 <body>
+  <!-- Live Progressive Chatwrap Assembly Backdrop (visible behind progress dialog when embedded) -->
+  <div class="build-stage-bg" id="build-stage-bg" aria-hidden="true">
+    <div class="bg-col-main">
+      <div class="bg-ctrl-bar">
+        <div class="bg-pills">
+          <span class="bg-xp-btn on">Selected Month</span>
+          <span class="bg-xp-btn">Year to Date</span>
+        </div>
+        <div class="bg-pills">
+          <span class="bg-date-pill" id="bg-date-pill">2026.01.01</span>
+          <span class="bg-xp-btn">Play Tour</span>
+        </div>
+      </div>
+      <div class="bg-map-wrap">
+        <canvas id="bg-map-canvas"></canvas>
+      </div>
+      <div class="bg-infobar">
+        <span class="bg-info-ico">i</span>
+        <div class="bg-info-lines" id="bg-info-lines">
+          <span class="bg-skel" style="width:42%;height:9px;background:#dfd298;"></span>
+          <span class="bg-skel" style="width:28%;height:9px;background:#e6dbb0;"></span>
+        </div>
+      </div>
+      <div class="bg-timeline-box">
+        <div class="bg-scrub-row">
+          <span>Jan 1</span>
+          <div class="bg-scrub-track"><div class="bg-scrub-fill" id="bg-scrub-fill"></div></div>
+          <span>Dec 31</span>
+        </div>
+        <canvas id="bg-wave-canvas" width="840" height="46"></canvas>
+        <div class="bg-month-pills" id="bg-month-pills"></div>
+      </div>
+    </div>
+    <div class="bg-col-side">
+      <div class="bg-panel">
+        <div class="bg-panel-head">
+          <span>Messages &amp; Leaderboard</span>
+          <span class="bg-panel-right" id="bg-odo-pace">SCANNING...</span>
+        </div>
+        <div class="bg-panel-body">
+          <div class="bg-odo">
+            <span class="bg-odo-big" id="bg-odo-total">0</span>
+            <span class="bg-odo-unit">TEXTS</span>
+          </div>
+          <div class="bg-lb" id="bg-lb-rows"></div>
+        </div>
+      </div>
+      <div class="bg-lm">
+        <div class="bg-lm-bar">
+          <span id="bg-lm-hdr">January 2026 · 1 / 12</span>
+          <span style="font-size:10px;opacity:0.85;">◀ &nbsp; ▶</span>
+        </div>
+        <div class="bg-lm-media">
+          <div class="bg-lm-photo-grid"></div>
+          <span class="bg-lm-photo-tag" id="bg-lm-photo-tag">Scanning camera roll...</span>
+        </div>
+        <div class="bg-lm-copy" id="bg-lm-copy">
+          <div class="bg-skel title" style="width:68%;"></div>
+          <div class="bg-skel" style="width:44%;height:8px;"></div>
+          <div class="bg-skel" style="width:94%;"></div>
+          <div class="bg-skel" style="width:82%;"></div>
+          <div class="bg-lm-quote">
+            <div class="bg-skel" style="width:88%;background:#d8ca7c;"></div>
+            <div class="bg-skel" style="width:52%;height:8px;background:#e0d494;"></div>
+          </div>
+        </div>
+        <div class="bg-lm-dots" id="bg-lm-dots"></div>
+      </div>
+    </div>
+  </div>
+  <div class="build-stage-veil" aria-hidden="true"></div>
+  <div class="xp-desktop-icons" aria-hidden="true">
+    <div class="xp-desk-icon">
+      <img src="assets/chatwrap-icon.svg" alt="" width="44" height="44">
+      <span>Chatwrap</span>
+    </div>
+  </div>
   <main class="xp-dialog" id="xp-dialog" aria-live="polite">
     <header class="xp-tb">
       <div class="xp-tb-left">
-        <img src="assets/xp-chat.svg" alt="" width="18" height="18">
-        <span>chatwrap</span>
+        <img src="assets/chatwrap-icon.svg" alt="" width="18" height="18">
+        <span>Chatwrap</span>
       </div>
-      <span class="xp-badge">127.0.0.1 · local</span>
+      <div class="xp-tb-right">
+        <span class="xp-badge">127.0.0.1 · local</span>
+        <div class="xp-caption-btns" aria-hidden="true">
+          <span class="xp-cap xp-min"></span>
+          <span class="xp-cap xp-max"></span>
+          <span class="xp-cap xp-cls"></span>
+        </div>
+      </div>
     </header>
     <div class="xp-body">
       <div class="xp-lead">
-        <div class="xp-icon"><img id="status-lead-icon" src="assets/xp-friends.svg" alt="" width="28" height="28"></div>
+        <div class="xp-icon"><img id="status-lead-icon" src="assets/chatwrap-icon.svg" alt="" width="32" height="32"></div>
         <div>
-          <h1 id="status-title">Booting up chatwrap...</h1>
+          <h1 id="status-title">Booting up Chatwrap...</h1>
           <p class="sub" id="status-label">Dialing into your local Messages archive...</p>
         </div>
       </div>
@@ -268,18 +634,36 @@
         <li data-step="2"><span class="dot">2</span><span class="step-text">Developing the camera roll &amp; pinning the MapQuest atlas</span></li>
         <li data-step="3"><span class="dot">3</span><span class="step-text">Scrubbing numbers, handles &amp; EXIF locally</span></li>
         <li data-step="4"><span class="dot">4</span><span class="step-text">Pulling the funniest bursts, best quotes &amp; unwritten rules</span></li>
-        <li data-step="5"><span class="dot">5</span><span class="step-text">Final privacy check &amp; booting up chatwrap</span></li>
+        <li data-step="5"><span class="dot">5</span><span class="step-text">Final privacy check &amp; booting up Chatwrap</span></li>
       </ul>
 
       <div class="foot" id="status-foot-wrap">
         <span id="status-foot">You can return to the picker anytime.</span>
         <div style="display:flex;gap:6px;flex:none;">
           <a class="xp-btn" id="pick-again-btn" href="/picker">← Pick Chat</a>
-          <a class="xp-btn primary" id="open-now-btn" href="/" hidden>Open chatwrap →</a>
+          <a class="xp-btn primary" id="open-now-btn" href="/" hidden>Open Chatwrap →</a>
         </div>
       </div>
     </div>
   </main>
+
+  <!-- Authentic Windows XP Blue Taskbar (single active app slot inside Archive OS) -->
+  <footer class="xp-taskbar" aria-label="Windows XP Taskbar">
+    <a class="xp-start-btn" href="/" title="Return to Chatwrap">
+      <img src="assets/xp-flag.svg" alt="" width="18" height="18">
+      <span>start</span>
+    </a>
+    <div class="xp-tb-items">
+      <button type="button" class="xp-tb-pill on" id="xp-tb-app" aria-pressed="true" title="Chatwrap">
+        <img src="assets/chatwrap-icon.svg" alt="" width="16" height="16">
+        <span id="xp-tb-app-label">Chatwrap</span>
+      </button>
+    </div>
+    <div class="xp-tray">
+      <span class="tray-dot" aria-hidden="true"></span>
+      <span id="xp-clock" class="xp-clock"></span>
+    </div>
+  </footer>
 
   <div class="crt-optics" aria-hidden="true">
     <div class="crt-bloom"></div>
@@ -289,13 +673,42 @@
     <div class="crt-glass"></div>
   </div>
 
+  <script type="module">
+    import { initCrtWarp } from './js/crt-warp.js';
+    initCrtWarp();
+  </script>
   <script>
-    try {
-      const savedCrt = localStorage.getItem('chatwrap-crt');
-      if (savedCrt === 'on' || savedCrt === 'deep' || savedCrt === 'off') {
-        document.documentElement.dataset.crt = savedCrt;
+    const isEmbedLoading = new URLSearchParams(window.location.search).get('embed') === '1';
+    if (isEmbedLoading) {
+      document.documentElement.classList.add('is-embed');
+      document.documentElement.dataset.crt = 'off';
+    }
+    (function initChrome() {
+      if (!isEmbedLoading) document.documentElement.dataset.crt = 'on';
+      const clockEl = document.getElementById('xp-clock');
+      const tickClock = () => {
+        if (!clockEl) return;
+        const d = new Date();
+        const h = d.getHours();
+        const m = String(d.getMinutes()).padStart(2, '0');
+        clockEl.textContent = `${h % 12 || 12}:${m} ${h >= 12 ? 'PM' : 'AM'}`;
+      };
+      tickClock();
+      setInterval(tickClock, 15000);
+      if (isEmbedLoading) {
+        const pickAgain = document.getElementById('pick-again-btn');
+        if (pickAgain) pickAgain.setAttribute('href', '/picker?embed=1');
+        const openNow = document.getElementById('open-now-btn');
+        if (openNow) {
+          openNow.addEventListener('click', (e) => {
+            if (window.parent && window.parent !== window) {
+              e.preventDefault();
+              window.parent.postMessage({ type: 'chatwrap-build-ready' }, window.location.origin);
+            }
+          });
+        }
       }
-    } catch {}
+    })();
     const SEG_COUNT = 40;
     const dialogEl = document.getElementById('xp-dialog');
     const blocksWrap = document.getElementById('xp-blocks');
@@ -312,6 +725,380 @@
     const stepItems = [...document.querySelectorAll('#step-list li')];
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const isPreviewDemo = new URLSearchParams(location.search).get('preview') === '1';
+
+    // ── Live Assembling Chatwrap Page Backdrop (embedded mode) ────────────
+    const bgStage = (function initBuildBackdrop() {
+      const wrap = document.getElementById('build-stage-bg');
+      if (!isEmbedLoading || !wrap) return { update: () => {} };
+
+      const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      const PALETTE = ['#c84900', '#004eb8', '#6a24d6', '#137a46'];
+      const DEMO_PINS = [
+        { lon: -74.0, lat: 40.7, city: 'New York' },
+        { lon: -118.2, lat: 34.0, city: 'LA' },
+        { lon: -122.4, lat: 37.8, city: 'SF' },
+        { lon: -87.6, lat: 41.9, city: 'Chicago' },
+        { lon: -99.1, lat: 19.4, city: 'CDMX' },
+        { lon: -0.1, lat: 51.5, city: 'London' },
+        { lon: 2.3, lat: 48.9, city: 'Paris' },
+        { lon: 139.7, lat: 35.7, city: 'Tokyo' },
+        { lon: 127.0, lat: 37.6, city: 'Seoul' },
+        { lon: -73.6, lat: 45.5, city: 'Montreal' },
+      ];
+
+      const mapCv = document.getElementById('bg-map-canvas');
+      const mapCtx = mapCv?.getContext('2d');
+      const waveCv = document.getElementById('bg-wave-canvas');
+      const waveCtx = waveCv?.getContext('2d');
+      const datePill = document.getElementById('bg-date-pill');
+      const scrubFill = document.getElementById('bg-scrub-fill');
+      const monthPillsEl = document.getElementById('bg-month-pills');
+      const lmDotsEl = document.getElementById('bg-lm-dots');
+      const odoTotalEl = document.getElementById('bg-odo-total');
+      const odoPaceEl = document.getElementById('bg-odo-pace');
+      const lbRowsEl = document.getElementById('bg-lb-rows');
+      const lmHdrEl = document.getElementById('bg-lm-hdr');
+      const lmPhotoTag = document.getElementById('bg-lm-photo-tag');
+      const lmCopyEl = document.getElementById('bg-lm-copy');
+      const infoLinesEl = document.getElementById('bg-info-lines');
+
+      if (monthPillsEl) {
+        monthPillsEl.innerHTML = MONTHS.map((m, i) => `<span class="bg-m-pill" data-m="${i}">${m}</span>`).join('');
+      }
+      if (lmDotsEl) {
+        lmDotsEl.innerHTML = MONTHS.map((m, i) => `<span class="bg-lm-dot" data-m="${i}">${m}</span>`).join('');
+      }
+      if (lbRowsEl) {
+        const initShares = [0.36, 0.29, 0.21, 0.14];
+        lbRowsEl.innerHTML = initShares.map((_, i) => `
+          <div class="bg-lb-row">
+            <span>#${i + 1}</span>
+            <span class="bg-lb-badge" style="background:${PALETTE[i]};">—</span>
+            <div class="bg-lb-track"><div class="bg-lb-fill" data-lb="${i}" style="background:${PALETTE[i]};width:0%;"></div></div>
+            <span data-lb-pct="${i}">0%</span>
+          </div>
+        `).join('');
+      }
+
+      // Deterministic organic 365-day synthetic wave until real wrapped-data.json is ready
+      const synthWave = Array.from({ length: 365 }, (_, d) => {
+        const a = Math.max(2, Math.round(14 + 12 * Math.sin(d * 0.09) + 9 * Math.sin(d * 0.41 + 1.2) + ((d * 37) % 13)));
+        const b = Math.max(1, Math.round(10 + 9 * Math.cos(d * 0.13) + ((d * 29) % 11)));
+        const c = Math.max(1, Math.round(7 + 6 * Math.sin(d * 0.23 + 2.4) + ((d * 19) % 9)));
+        return [a, b, c];
+      });
+
+      let landRings = [];
+      let projCacheKey = '';
+      let projRings = [];
+      let baseMapCache = null;
+      let baseMapCacheKey = '';
+      let realData = null;
+      let realFetchTried = false;
+      let lastDrawTs = 0;
+      let lastPhaseStep = -1;
+
+      fetch('data/land.geojson')
+        .then(r => (r.ok ? r.json() : null))
+        .then(geo => {
+          if (!geo || !Array.isArray(geo.features)) return;
+          const rings = [];
+          for (const f of geo.features) {
+            const g = f.geometry;
+            if (!g) continue;
+            if (g.type === 'Polygon') {
+              for (const r of g.coordinates) rings.push(r);
+            } else if (g.type === 'MultiPolygon') {
+              for (const poly of g.coordinates) for (const r of poly) rings.push(r);
+            }
+          }
+          landRings = rings;
+          projCacheKey = '';
+          baseMapCacheKey = '';
+        })
+        .catch(() => {});
+
+      const project = (lon, lat, W, H) => {
+        const x = ((lon + 180) / 360) * W;
+        const cl = Math.max(-58, Math.min(74, lat));
+        const my = Math.log(Math.tan(Math.PI / 4 + (cl * Math.PI) / 360));
+        const myMin = Math.log(Math.tan(Math.PI / 4 + (-58 * Math.PI) / 360));
+        const myMax = Math.log(Math.tan(Math.PI / 4 + (74 * Math.PI) / 360));
+        const y = H * (0.06 + 0.88 * (1 - (my - myMin) / (myMax - myMin)));
+        return [x, y];
+      };
+
+      const ensureProjectedRings = (W, H) => {
+        const key = `${Math.round(W)}x${Math.round(H)}:${landRings.length}`;
+        if (projCacheKey === key) return;
+        projCacheKey = key;
+        projRings = landRings.map(ring => ring.map(pt => project(pt[0], pt[1], W, H)));
+        baseMapCacheKey = '';
+      };
+
+      const drawBaseOceanAndGrid = (ctx, W, H) => {
+        const og = ctx.createLinearGradient(0, 0, 0, H);
+        og.addColorStop(0, '#5fb8f7');
+        og.addColorStop(0.55, '#46a4ef');
+        og.addColorStop(1, '#318ce2');
+        ctx.fillStyle = og;
+        ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+        ctx.lineWidth = 1;
+        for (let i = 1; i < 12; i++) {
+          const gx = (i / 12) * W;
+          ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+        }
+        for (let j = 1; j < 6; j++) {
+          const gy = (j / 6) * H;
+          ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+        }
+      };
+
+      const drawMap = (pct, step, now) => {
+        if (!mapCv || !mapCtx) return;
+        const rect = mapCv.getBoundingClientRect();
+        if (rect.width < 40 || rect.height < 40) return;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const W = rect.width, H = rect.height;
+        const pw = Math.round(W * dpr), ph = Math.round(H * dpr);
+        if (mapCv.width !== pw || mapCv.height !== ph) {
+          mapCv.width = pw; mapCv.height = ph;
+        }
+        mapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ensureProjectedRings(W, H);
+
+        // Progressive coastline assembly (cached to offscreen bitmap once fully plotted at >= 30%)
+        const landReveal = Math.max(0.18, Math.min(1, pct / 30));
+        const ringCount = Math.ceil(projRings.length * landReveal);
+        if (landReveal >= 1 && projRings.length > 0) {
+          const bKey = `${pw}x${ph}:${projRings.length}`;
+          if (baseMapCacheKey !== bKey) {
+            baseMapCacheKey = bKey;
+            baseMapCache = document.createElement('canvas');
+            baseMapCache.width = pw;
+            baseMapCache.height = ph;
+            const bctx = baseMapCache.getContext('2d');
+            bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            drawBaseOceanAndGrid(bctx, W, H);
+            bctx.fillStyle = '#f3edd3';
+            bctx.strokeStyle = '#6f8ea8';
+            bctx.lineWidth = 0.85;
+            for (let i = 0; i < projRings.length; i++) {
+              const ring = projRings[i];
+              if (!ring || ring.length < 3) continue;
+              bctx.beginPath();
+              for (let k = 0; k < ring.length; k++) {
+                if (k === 0) bctx.moveTo(ring[k][0], ring[k][1]);
+                else bctx.lineTo(ring[k][0], ring[k][1]);
+              }
+              bctx.closePath();
+              bctx.fill();
+              bctx.stroke();
+            }
+          }
+          mapCtx.drawImage(baseMapCache, 0, 0, W, H);
+        } else {
+          drawBaseOceanAndGrid(mapCtx, W, H);
+          if (ringCount > 0) {
+            mapCtx.fillStyle = '#f3edd3';
+            mapCtx.strokeStyle = '#6f8ea8';
+            mapCtx.lineWidth = 0.85;
+            for (let i = 0; i < ringCount; i++) {
+              const ring = projRings[i];
+              if (!ring || ring.length < 3) continue;
+              mapCtx.beginPath();
+              for (let k = 0; k < ring.length; k++) {
+                if (k === 0) mapCtx.moveTo(ring[k][0], ring[k][1]);
+                else mapCtx.lineTo(ring[k][0], ring[k][1]);
+              }
+              mapCtx.closePath();
+              mapCtx.fill();
+              mapCtx.stroke();
+            }
+          }
+        }
+
+        // Animated scanner meridian sweep while building
+        if (!reducedMotion && pct < 99) {
+          const sx = ((now * 0.085) % (W + 120)) - 60;
+          const sg = mapCtx.createLinearGradient(sx - 50, 0, sx + 12, 0);
+          sg.addColorStop(0, 'rgba(255,255,255,0)');
+          sg.addColorStop(0.85, 'rgba(210,240,255,0.22)');
+          sg.addColorStop(1, 'rgba(255,255,255,0.45)');
+          mapCtx.fillStyle = sg;
+          mapCtx.fillRect(sx - 50, 0, 62, H);
+        }
+
+        // Progressive Polaroid pins popping in during Step 2+
+        const pinSource = (realData && Array.isArray(realData.photos) && realData.photos.some(p => p.lat != null && p.lon != null))
+          ? realData.photos.filter(p => p.lat != null && p.lon != null).slice(0, 14)
+          : DEMO_PINS;
+        const pinFrac = Math.max(0, Math.min(1, (pct - 14) / 52));
+        const visiblePins = Math.floor(pinSource.length * pinFrac);
+        const pts = [];
+        for (let i = 0; i < visiblePins; i++) {
+          const p = pinSource[i];
+          const [px, py] = project(p.lon, p.lat, W, H);
+          pts.push([px, py, (p.city || '').split(' / ')[0] || 'Pin']);
+        }
+        if (pts.length > 1) {
+          mapCtx.save();
+          mapCtx.strokeStyle = 'rgba(0, 62, 168, 0.45)';
+          mapCtx.lineWidth = 1.4;
+          mapCtx.setLineDash([4, 4]);
+          mapCtx.beginPath();
+          pts.forEach(([px, py], i) => { if (i === 0) mapCtx.moveTo(px, py); else mapCtx.lineTo(px, py); });
+          mapCtx.stroke();
+          mapCtx.restore();
+        }
+        for (const [px, py, lbl] of pts) {
+          mapCtx.save();
+          mapCtx.fillStyle = '#c84900';
+          mapCtx.beginPath(); mapCtx.arc(px, py, 3.2, 0, Math.PI * 2); mapCtx.fill();
+          mapCtx.fillStyle = '#ffffff';
+          mapCtx.strokeStyle = '#30578e';
+          mapCtx.lineWidth = 1.1;
+          mapCtx.fillRect(px - 17, py - 32, 34, 26);
+          mapCtx.strokeRect(px - 17, py - 32, 34, 26);
+          mapCtx.fillStyle = '#c8dcf5';
+          mapCtx.fillRect(px - 14, py - 29, 28, 15);
+          mapCtx.fillStyle = '#18283e';
+          mapCtx.font = '700 8px Tahoma, sans-serif';
+          mapCtx.textAlign = 'center';
+          mapCtx.fillText(lbl.slice(0, 8), px, py - 8);
+          mapCtx.restore();
+        }
+
+        // MapQuest badge top-left
+        mapCtx.save();
+        mapCtx.fillStyle = 'rgba(255,255,225,0.92)';
+        mapCtx.strokeStyle = '#b99d40';
+        mapCtx.lineWidth = 1.2;
+        mapCtx.fillRect(10, 10, 134, 30);
+        mapCtx.strokeRect(10, 10, 134, 30);
+        mapCtx.fillStyle = '#003399';
+        mapCtx.font = '700 11px "Trebuchet MS", Tahoma, sans-serif';
+        mapCtx.fillText('MapQuest® Atlas', 18, 25);
+        mapCtx.restore();
+      };
+
+      const drawWave = (pct) => {
+        if (!waveCv || !waveCtx) return;
+        const W = waveCv.width, H = waveCv.height;
+        waveCtx.clearRect(0, 0, W, H);
+        waveCtx.fillStyle = '#ffffff';
+        waveCtx.fillRect(0, 0, W, H);
+        const padL = 6, padR = 6, top = 4, bot = H - 14, pw = W - padL - padR, ph = bot - top;
+        waveCtx.strokeStyle = '#c4d4e8';
+        waveCtx.lineWidth = 1;
+        waveCtx.beginPath(); waveCtx.moveTo(padL, bot); waveCtx.lineTo(W - padR, bot); waveCtx.stroke();
+
+        const revealedDays = Math.max(4, Math.round((pct / 100) * 365));
+        const daily = (realData && Array.isArray(realData.daily) && realData.daily.length >= 300) ? realData.daily : null;
+        const members = (realData && Array.isArray(realData.meta?.members) && realData.meta.members.length)
+          ? realData.meta.members.slice(0, 4)
+          : null;
+        const maxT = daily ? Math.max(10, ...daily.map(d => Number(d.total || 0))) : 55;
+        const barW = Math.max(1.5, pw / 365 - 0.35);
+
+        for (let i = 0; i < revealedDays; i++) {
+          const x = padL + (i / 364) * pw;
+          let y = bot;
+          if (daily && members) {
+            const row = daily[i] || {};
+            for (let m = 0; m < members.length; m++) {
+              const v = Number(row[members[m].id] || 0);
+              if (!v) continue;
+              const bh = (v / maxT) * ph;
+              y -= bh;
+              waveCtx.fillStyle = members[m].color || PALETTE[m % PALETTE.length];
+              waveCtx.fillRect(x - barW * 0.5, y, barW, Math.max(1, bh));
+            }
+          } else {
+            const segs = synthWave[i];
+            for (let m = 0; m < segs.length; m++) {
+              const bh = (segs[m] / maxT) * ph;
+              y -= bh;
+              waveCtx.fillStyle = PALETTE[m];
+              waveCtx.fillRect(x - barW * 0.5, y, barW, Math.max(1, bh));
+            }
+          }
+        }
+        const px = padL + ((revealedDays - 1) / 364) * pw;
+        waveCtx.strokeStyle = '#0054e3';
+        waveCtx.lineWidth = 2;
+        waveCtx.beginPath(); waveCtx.moveTo(px, top - 2); waveCtx.lineTo(px, bot + 2); waveCtx.stroke();
+      };
+
+      const update = (pct, step, year, now) => {
+        if (now - lastDrawTs < 45) return;
+        lastDrawTs = now;
+
+        // Pull real wrapped-data.json once extraction reaches Step 3+ so the real waveform & pins assemble!
+        if (!isPreviewDemo && step >= 3 && !realFetchTried) {
+          realFetchTried = true;
+          fetch('data/wrapped-data.json', { cache: 'no-store' })
+            .then(r => (r.ok ? r.json() : null))
+            .then(wd => { if (wd && wd.daily) realData = wd; })
+            .catch(() => {});
+        }
+
+        const moIdx = Math.max(0, Math.min(11, Math.floor((pct / 100) * 12)));
+        const dayNum = Math.max(1, Math.min(28, Math.floor(((pct * 3.1) % 28) + 1)));
+        if (datePill) datePill.textContent = `${year}.${String(moIdx + 1).padStart(2, '0')}.${String(dayNum).padStart(2, '0')}`;
+        if (scrubFill) scrubFill.style.width = `${Math.max(4, Math.min(100, pct)).toFixed(1)}%`;
+
+        monthPillsEl?.querySelectorAll('.bg-m-pill').forEach((el, i) => el.classList.toggle('lit', i === moIdx));
+        lmDotsEl?.querySelectorAll('.bg-lm-dot').forEach((el, i) => el.classList.toggle('on', i === moIdx));
+        if (lmHdrEl) lmHdrEl.textContent = `${FULL_MONTHS[moIdx]} ${year}  ·  ${moIdx + 1} / 12`;
+
+        // Live odometer + leaderboard assembly
+        const targetMsgs = Number(realData?.totals?.messages || 4820);
+        const shownMsgs = Math.round(targetMsgs * Math.min(1, pct / 92));
+        if (odoTotalEl) odoTotalEl.textContent = shownMsgs.toLocaleString('en-US');
+        if (odoPaceEl) odoPaceEl.textContent = step <= 1 ? 'INDEXING...' : step === 2 ? 'MAPPING...' : step === 3 ? 'REDACTING...' : 'SYNTHESIZING...';
+
+        const shares = [0.36, 0.29, 0.21, 0.14];
+        const barGrow = Math.min(1, pct / 75);
+        for (let i = 0; i < 4; i++) {
+          const f = lbRowsEl?.querySelector(`[data-lb="${i}"]`);
+          const pEl = lbRowsEl?.querySelector(`[data-lb-pct="${i}"]`);
+          const w = Math.round((shares[i] / shares[0]) * 100 * barGrow);
+          if (f) f.style.width = `${w}%`;
+          if (pEl) pEl.textContent = `${Math.round(shares[i] * 100)}%`;
+        }
+
+        if (step !== lastPhaseStep) {
+          lastPhaseStep = step;
+          if (lmPhotoTag) {
+            lmPhotoTag.textContent = step <= 1
+              ? 'Scanning camera roll...'
+              : step === 2 ? 'Stripping EXIF & pinning 0.1°...'
+              : step === 3 ? 'Redacting handles & tokens...'
+              : step === 4 ? 'Matching milestone photos...'
+              : 'Ready to launch';
+          }
+          if (lmCopyEl) {
+            const redacting = step === 3;
+            lmCopyEl.querySelectorAll('.bg-skel').forEach((s, idx) => {
+              s.classList.toggle('redact', redacting && idx % 2 === 1);
+            });
+          }
+          if (infoLinesEl) {
+            infoLinesEl.innerHTML = step >= 3
+              ? '<span class="bg-skel" style="width:26%;height:9px;background:#141c28;"></span><span class="bg-skel" style="width:46%;height:9px;background:#d8ca7c;"></span>'
+              : '<span class="bg-skel" style="width:42%;height:9px;background:#dfd298;"></span><span class="bg-skel" style="width:28%;height:9px;background:#e6dbb0;"></span>';
+          }
+        }
+
+        drawMap(pct, step, now);
+        drawWave(pct);
+      };
+
+      return { update };
+    })();
 
     const GROUP_STEP_QUIPS = {
       1: [
@@ -393,6 +1180,7 @@
     let stepStartedAt = performance.now();
     let activeStep = 1;
     let activeTotal = 5;
+    let activeYear = 2026;
     let lastStepKey = '';
     let quipIdx = 0;
     let backendSpecificLabel = '';
@@ -446,13 +1234,13 @@
 
       if (st.chatName && String(st.chatName).trim()) {
         lastChatName = String(st.chatName).trim().slice(0, 64);
+        const tbLbl = document.getElementById('xp-tb-app-label');
+        const tbBtn = document.getElementById('xp-tb-app');
+        if (tbLbl) tbLbl.textContent = `Chatwrap — ${lastChatName}`;
+        if (tbBtn) tbBtn.title = `Chatwrap — ${lastChatName}`;
       }
       if (typeof st.isDm === 'boolean') {
         lastIsDm = st.isDm;
-      }
-      if (leadIconEl) {
-        const wantedIcon = lastIsDm ? 'assets/xp-buddy-pair.svg' : 'assets/xp-friends.svg';
-        if (leadIconEl.getAttribute('src') !== wantedIcon) leadIconEl.setAttribute('src', wantedIcon);
       }
       if (!nextReady && !nextError) {
         if (lastChatName && lastIsDm) {
@@ -460,10 +1248,11 @@
         } else if (lastChatName) {
           titleEl.textContent = `Booting up ${lastChatName}...`;
         } else {
-          titleEl.textContent = 'Booting up chatwrap...';
+          titleEl.textContent = 'Booting up Chatwrap...';
         }
       }
 
+      if (st.year) activeYear = Number(st.year) || 2026;
       // Preserve live numeric progress labels like "(24 / 51)", otherwise let fun quips rotate
       const rawLbl = String(st.label || '').trim();
       const hasLiveCount = /\(\d+\s*\/\s*\d+\)/.test(rawLbl) || nextError || nextReady;
@@ -484,7 +1273,7 @@
       // In 3-step Metadata-Only mode, relabel step 3 cleanly
       if (total <= 3 && stepItems[2]) {
         const s3 = stepItems[2].querySelector('.step-text');
-        if (s3) s3.textContent = 'Final privacy check & booting up chatwrap';
+        if (s3) s3.textContent = 'Final privacy check & booting up Chatwrap';
       }
 
       stepItems.forEach((li, idx) => {
@@ -519,7 +1308,7 @@
           pickAgainBtn.textContent = 'Retry Picker';
           pickAgainBtn.hidden = false;
         }
-        openBtn.textContent = '← Back to chatwrap';
+        openBtn.textContent = '← Back to Chatwrap';
         openBtn.classList.remove('primary');
         openBtn.hidden = false;
         return;
@@ -535,13 +1324,13 @@
         } else if (lastChatName) {
           titleEl.textContent = `${lastChatName} is ready!`;
         } else {
-          titleEl.textContent = 'chatwrap is ready!';
+          titleEl.textContent = 'Chatwrap is ready!';
         }
-        setSubtitleSmooth('All receipts verified — opening chatwrap...');
-        footEl.textContent = 'Launching chatwrap...';
+        setSubtitleSmooth('All receipts verified — opening Chatwrap...');
+        footEl.textContent = 'Launching Chatwrap...';
         footWrapEl.hidden = false;
         if (pickAgainBtn) pickAgainBtn.hidden = true;
-        openBtn.textContent = 'Open chatwrap →';
+        openBtn.textContent = 'Open Chatwrap →';
         openBtn.classList.add('primary');
         openBtn.hidden = false;
         return;
@@ -643,7 +1432,13 @@
       if (isReady && displayedPct >= 99.6 && !redirected && !isPreviewDemo) {
         redirected = true;
         stopTimers();
-        setTimeout(() => { window.location.replace('/'); }, 340);
+        setTimeout(() => {
+          if (isEmbedLoading && window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'chatwrap-build-ready' }, window.location.origin);
+          } else {
+            window.location.replace('/');
+          }
+        }, 340);
         return;
       }
 
@@ -651,6 +1446,8 @@
         stopTimers();
         return;
       }
+
+      bgStage.update(displayedPct, activeStep, activeYear, now);
 
       requestAnimationFrame(tick);
     }
@@ -669,14 +1466,14 @@
             idlePolls++;
             if (idlePolls >= 5) {
               titleEl.textContent = 'No active build running';
-              setSubtitleSmooth('Pick a chat to start a new build, or open your saved chatwrap.');
+              setSubtitleSmooth('Pick a chat to start a new build, or open your saved Chatwrap.');
               footEl.textContent = 'Ready when you are.';
               footWrapEl.hidden = false;
               if (pickAgainBtn) {
                 pickAgainBtn.textContent = '← Pick Chat';
                 pickAgainBtn.hidden = false;
               }
-              openBtn.textContent = 'Open chatwrap →';
+              openBtn.textContent = 'Open Chatwrap →';
               openBtn.classList.add('primary');
               openBtn.hidden = false;
             }

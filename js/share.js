@@ -2275,6 +2275,13 @@ function drawMovieAt(ctx, state, t, dt, snapSprings = false) {
 
 let shareController = null;
 
+export function resetShareView() {
+  if (shareController && typeof shareController.destroy === 'function') {
+    try { shareController.destroy(); } catch {}
+  }
+  shareController = null;
+}
+
 export function initShareView({ data, landGeo, members, colors, chatTitle, year, openViewer }) {
   const rootEl = document.getElementById('view-share');
   if (!rootEl) return;
@@ -2287,6 +2294,7 @@ export function initShareView({ data, landGeo, members, colors, chatTitle, year,
 
 export function mountShareStudio({ rootEl, data, landGeo, members, colors, chatTitle, year, openViewer }) {
   if (!rootEl) return;
+  let destroyed = false;
 
   const state = buildShareState({ data, landGeo, members, colors, chatTitle, year });
   const slug = slugify(`${chatTitle}-${year}`);
@@ -2606,10 +2614,11 @@ export function mountShareStudio({ rootEl, data, landGeo, members, colors, chatT
     loadImage('assets/xp-max.svg'),
     loadImage('assets/xp-close.svg'),
     loadImage('assets/aim-runner.svg'),
-    loadImage('assets/xp-chat.svg'),
+    loadImage('assets/chatwrap-icon.svg'),
     loadImage('assets/xp-flag.svg'),
     ...state.preloadSrcs.map((src) => loadImage(src).then((img) => [src, img])),
   ]).then(([bliss, xpMin, xpMax, xpCls, aimRun, chatIcon, xpFlag, ...photoPairs]) => {
+    if (destroyed) return;
     state.blissImg = bliss;
     state.xpMinImg = xpMin;
     state.xpMaxImg = xpMax;
@@ -2636,6 +2645,7 @@ export function mountShareStudio({ rootEl, data, landGeo, members, colors, chatT
     fetch('/api/share-assets', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((info) => {
+        if (destroyed) return;
         if (info && info.hasFilm && info.filmUrl) {
           localFilmUrl = info.filmUrl;
           applyFilmMode(true);
@@ -2647,6 +2657,14 @@ export function mountShareStudio({ rootEl, data, landGeo, members, colors, chatT
   return {
     onActivate() {
       if (!useLocalMp4 && !prefersReduced && !playing && !recording) startMovie(false);
+    },
+    destroy() {
+      destroyed = true;
+      try { pauseMovie(); } catch {}
+      try { filmVideo?.pause?.(); } catch {}
+      try { obs.disconnect(); } catch {}
+      try { state.imgCache.clear(); } catch {}
+      state.desktopCache = null;
     },
   };
 }

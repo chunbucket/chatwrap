@@ -18,19 +18,30 @@ const DEFAULTS = {
   vignette: 1.0,
   dust: 0.6,
   punch: 2.0,
+  warpType: 'both',
+  warp: 0.35,
+  warpSpeed: 0.55,
 };
 
 const SLIDERS = [
-  { key: 'grain',      label: 'CRT Grain',   min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
-  { key: 'grainScale', label: 'Grain Size',  min: 0.35, max: 2.0, step: 0.05, fmt: v => `${v.toFixed(2)}x` },
-  { key: 'motion',     label: 'Grain Motion',min: 0,    max: 2.0, step: 0.05, fmt: v => (v <= 0.001 ? 'still' : `${v.toFixed(2)}x`) },
-  { key: 'scanlines',  label: 'Scanlines',   min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
-  { key: 'bloom',      label: 'Phosphor Glow',min: 0,   max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
-  { key: 'chroma',     label: 'RGB Chroma',  min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
-  { key: 'glare',      label: 'Glass Glare', min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
-  { key: 'vignette',   label: 'Tube Vignette',min: 0,   max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
-  { key: 'dust',       label: 'Glass Dust',  min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
-  { key: 'punch',      label: 'Color Punch', min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
+  { key: 'warp',       label: 'Optical Warp', min: 0,    max: 4.0, step: 0.1,  fmt: v => `${v.toFixed(1)}px` },
+  { key: 'warpSpeed',  label: 'Warp Motion',  min: 0,    max: 2.0, step: 0.05, fmt: v => (v <= 0.001 ? 'still' : `${v.toFixed(2)}x`) },
+  { key: 'grain',      label: 'CRT Grain',    min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
+  { key: 'grainScale', label: 'Grain Size',   min: 0.35, max: 2.0, step: 0.05, fmt: v => `${v.toFixed(2)}x` },
+  { key: 'motion',     label: 'Grain Motion', min: 0,    max: 2.0, step: 0.05, fmt: v => (v <= 0.001 ? 'still' : `${v.toFixed(2)}x`) },
+  { key: 'scanlines',  label: 'Scanlines',    min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
+  { key: 'bloom',      label: 'Phosphor Glow',min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
+  { key: 'chroma',     label: 'RGB Chroma',   min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
+  { key: 'glare',      label: 'Glass Glare',  min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
+  { key: 'vignette',   label: 'Tube Vignette',min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
+  { key: 'dust',       label: 'Glass Dust',   min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
+  { key: 'punch',      label: 'Color Punch',  min: 0,    max: 2.0, step: 0.05, fmt: v => v.toFixed(2) },
+];
+
+const WARP_TYPES = [
+  { id: 'both',    label: 'Both' },
+  { id: 'deflect', label: 'H-Sync' },
+  { id: 'glass',   label: 'Glass' },
 ];
 
 const SHAPES = [
@@ -53,6 +64,7 @@ function loadState() {
     const parsed = JSON.parse(raw);
     const out = { ...DEFAULTS };
     if (SHAPES.some(s => s.id === parsed.grainShape)) out.grainShape = parsed.grainShape;
+    if (WARP_TYPES.some(w => w.id === parsed.warpType)) out.warpType = parsed.warpType;
     for (const s of SLIDERS) {
       const n = Number(parsed[s.key]);
       if (Number.isFinite(n)) out[s.key] = Math.min(s.max, Math.max(s.min, n));
@@ -95,6 +107,14 @@ function applyOptics(state) {
     delete root.dataset.crtGrain;
   } else {
     root.dataset.crtGrain = state.grainShape;
+  }
+
+  if (window.__crtWarp) {
+    window.__crtWarp.update({
+      warpType: state.warpType,
+      warp: state.warp,
+      warpSpeed: state.warpSpeed,
+    });
   }
 }
 
@@ -358,6 +378,12 @@ function mountDials() {
           ${SHAPES.map(s => `<button type="button" data-crt-shape="${s.id}">${s.label}</button>`).join('')}
         </div>
       </div>
+      <div class="crt-dials-group">
+        <span class="crt-dials-lbl">Warp Type</span>
+        <div class="crt-dials-seg" role="group" aria-label="CRT geometric warp type">
+          ${WARP_TYPES.map(w => `<button type="button" data-crt-warp-type="${w.id}">${w.label}</button>`).join('')}
+        </div>
+      </div>
       <div class="crt-dials-sep"></div>
       ${sliderRowsHtml}
       <div class="crt-dials-foot">
@@ -400,6 +426,14 @@ function mountDials() {
     });
   };
 
+  const syncWarpButtons = () => {
+    panel.querySelectorAll('[data-crt-warp-type]').forEach(btn => {
+      const on = btn.dataset.crtWarpType === state.warpType;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+  };
+
   const syncAllSliders = () => {
     for (const s of SLIDERS) {
       const input = panel.querySelector(`#crt-dial-${s.key}`);
@@ -411,6 +445,9 @@ function mountDials() {
 
   syncModeButtons();
   syncShapeButtons();
+  syncWarpButtons();
+  // Ensure warp engine picks up saved dials if wrapped.js initializes slightly after us
+  requestAnimationFrame(() => applyOptics(state));
 
   // Keep mode buttons synced if the user clicks the XP Tray CRT toggle directly
   const modeObs = new MutationObserver(syncModeButtons);
@@ -429,6 +466,15 @@ function mountDials() {
       applyOptics(state);
       saveState(state);
       syncShapeButtons();
+    });
+  });
+
+  panel.querySelectorAll('[data-crt-warp-type]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.warpType = btn.dataset.crtWarpType;
+      applyOptics(state);
+      saveState(state);
+      syncWarpButtons();
     });
   });
 
@@ -461,6 +507,7 @@ function mountDials() {
     applyOptics(state);
     saveState(state);
     syncShapeButtons();
+    syncWarpButtons();
     syncAllSliders();
   });
 
